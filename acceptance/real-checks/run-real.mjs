@@ -14,7 +14,7 @@ const HOST = "git.51vr.local";
 const BASE_URL = `http://${HOST}`;
 const PROJECT_A = "neon/TWE/aes-agent";
 const PROJECT_B = "neon/TWE/AesMetaTool";
-const OUT_ROOT = resolve(PRODUCT_ROOT, `../../.aes-agents/graph-acceptance/real-${randomUUID()}`);
+const OUT_ROOT = resolve(PRODUCT_ROOT, `.aes-agents/graph-acceptance/real-${randomUUID()}`);
 const DATA_DIR = join(OUT_ROOT, "backend-data");
 
 function glab(path) {

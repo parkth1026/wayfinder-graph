@@ -37,7 +37,7 @@ const VANISHED_POOL = "neon/TWE/AesDataCenter";
 const GITHUB_REPO = "parkth1026/parking-agents";
 const OUT_ROOT = resolve(
   PRODUCT_ROOT,
-  `../../.aes-agents/graph-ux-acceptance/real-${randomUUID()}`,
+  `.aes-agents/graph-ux-acceptance/real-${randomUUID()}`,
 );
 const BUILD_DIR = join(PRODUCT_ROOT, "dist-release", "m1-real");
 // 脱离主仓的实体验证目录（契约 AC-004[C] 字面要求；本脚本专用，运行前清理自有残留）

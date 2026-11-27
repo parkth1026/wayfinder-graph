@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 
 const sha = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 const here = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = resolve(PRODUCT_ROOT, "..", "..");
+const REPO_ROOT = PRODUCT_ROOT;
 // 构建目录固定用 dist-release 下的隔离子目录：共享 dist-release 可能含真实用户 data（不可覆盖/删除）。
 const RELEASE_ROOT = join(PRODUCT_ROOT, "dist-release", "acceptance-ux-release");
 const STRIPPED_PATH = "C:\\Windows\\System32;C:\\Windows\\System32\\WindowsPowerShell\\v1.0";

@@ -21,7 +21,8 @@ import { tmpdir } from "node:os";
 import { homedir } from "node:os";
 
 const sha = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
-const REPO_ROOT = resolve(PRODUCT_ROOT, "..", "..");
+// 仓库根即产品根；下方原型锁定数据集在 docs/uiux/design/graph-prototype/ 下随本仓库携带。
+const REPO_ROOT = PRODUCT_ROOT;
 // 隔离构建目录：共享 dist-release 可能含真实用户 data（不可覆盖/删除），与 ux-release 同一处置。
 const RELEASE_ROOT = resolve(
   process.env.GRAPH_RELEASE_DIR ?? join(PRODUCT_ROOT, "dist-release"),

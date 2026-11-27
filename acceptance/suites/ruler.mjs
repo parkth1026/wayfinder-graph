@@ -72,7 +72,10 @@ function copyProductTo(dir) {
   const root = resolve(PRODUCT_ROOT);
   // cpSync 在应用 filter 前就拒绝「目标位于源目录内」，而验收根按 README/契约的记录
   // 常落在产品目录下的 .aes-agents/；按同一过滤规则手工遍历拷贝，绕开该路径前缀守卫。
+  // 产品根即仓库根：.git/ 与 .aes-workflow/（设计记录）不是被测产品，同样跳过。
   const skipped = (rel) =>
+    rel === ".git" ||
+    rel.startsWith(".aes-workflow") ||
     rel.startsWith("node_modules") ||
     rel.startsWith("dist-release") ||
     rel.startsWith("data") ||

@@ -13,7 +13,8 @@ import { ensureFixtures } from "./lib/fixtures.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PRODUCT_ROOT = resolve(here, "..");
-const REPO_ROOT = resolve(PRODUCT_ROOT, "..", "..");
+// 本仓库即产品仓库：仓库根就是产品根（2026-11-27 自 aes-agent 的 products/graph 拆出，不再有上两级的主仓）。
+const REPO_ROOT = PRODUCT_ROOT;
 
 function parseArgs(argv) {
   const out = {};
@@ -127,7 +128,7 @@ if (isUxSuite && hasWebSource && process.env.GRAPH_ACCEPTANCE_SKIP_WEB_BUILD !==
   // Node 安全限制不允许无 shell 直接 spawn .cmd；直接以 node 运行 tsc 入口。
   const tscEntry = join(PRODUCT_ROOT, "node_modules", "typescript", "bin", "tsc");
   if (!existsSync(tscEntry) && !existsSync(`${tscEntry}.js`)) {
-    console.error("typescript devDependency missing; run npm install in products/graph");
+    console.error("typescript devDependency missing; run npm install");
     process.exit(1);
   }
   const tsc = existsSync(tscEntry) ? tscEntry : `${tscEntry}.js`;

@@ -6,7 +6,7 @@ const dir = resolve(".aes-agents/graph-acceptance", `launcher-check-${Date.now()
 mkdirSync(dir, { recursive: true });
 copyFileSync(
   join(
-    resolve(process.env.GRAPH_RELEASE_DIR ?? "products/graph/dist-release"),
+    resolve(process.env.GRAPH_RELEASE_DIR ?? "dist-release"),
     "wayfinder-graph-windows",
     "WayfinderGraph.cmd",
   ),

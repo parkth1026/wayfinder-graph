@@ -20,8 +20,8 @@ const cases={
 };
 function fail(message){console.error('FAIL: '+message);process.exit(1)}
 if(!cases[suite])fail('unknown acceptance suite');
-const runner=join(root,'products/graph/acceptance/run.mjs');
-if(!existsSync(runner))fail('required product acceptance harness has not been delivered: products/graph/acceptance/run.mjs');
+const runner=join(root,'acceptance/run.mjs');
+if(!existsSync(runner))fail('required product acceptance harness has not been delivered: acceptance/run.mjs');
 const revision=spawnSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'});if(revision.status!==0)fail('cannot identify checkout');
 const runId=randomUUID(),outputDir=join(root,'.aes-agents/graph-acceptance',runId);mkdirSync(outputDir,{recursive:true});
 const reportPath=join(outputDir,suite+'.json'),started=Date.now();

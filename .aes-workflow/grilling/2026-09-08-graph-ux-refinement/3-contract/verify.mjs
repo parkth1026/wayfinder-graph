@@ -12,7 +12,7 @@ const spec=JSON.parse(readFileSync(join(here,'verification-spec.json'),'utf8'));
 const name=process.argv[2],required=spec.suites[name];
 if(!required)fail('unknown V3 suite');
 for(const [path,expected]of Object.entries(spec.frozenInputs))if(!existsSync(resolve(root,path))||hash(readFileSync(resolve(root,path)))!==expected)fail('confirmed input changed: '+path);
-const runner=join(root,'products/graph/acceptance/run.mjs');
+const runner=join(root,'acceptance/run.mjs');
 if(!existsSync(runner))fail('product acceptance runner not delivered');
 const rev=spawnSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'});if(rev.status!==0)fail('cannot identify checkout');
 const runId=randomUUID(),outputDir=join(root,'.aes-agents/graph-ux-acceptance',runId),reportPath=join(outputDir,name+'.json');mkdirSync(outputDir,{recursive:true});

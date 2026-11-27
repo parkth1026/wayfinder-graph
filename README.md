@@ -1,6 +1,6 @@
 # wayfinder-graph — Windows 本机只读 GitLab/GitHub Issue 关系工具
 
-独立产品目录：不依赖主仓 apps/packages、不属于主仓 pnpm workspace、运行时零 npm 依赖。
+独立仓库：不依赖 aes-agent 的 apps/packages、不属于任何 pnpm workspace、运行时零 npm 依赖。
 在一个本机后端里绑定一个平台实例（GitLab 自建实例或 github.com）与一套本机认证，多窗口跨项目
 查找 Issue、理解归属与阻塞、连续阅读正文讨论、复制明确目标的 prompt。只读：不创建、不编辑、
 不评论、不关闭任何 Issue。后端只监听 127.0.0.1。
@@ -34,6 +34,8 @@
 - `acceptance/` — 验收（确定性双平台 mock + Playwright 真实浏览器）；`lib/fs-audit.mjs` 是独立写盘审计预加载，
   只在验收里经 `node --import` 挂上，不进产品
 - `release/` — Windows 发行包构建（内置 node.exe v24）
+- `.aes-workflow/grilling/` — 设计记录（访谈、原型、契约）。2026-11-27 产品自 aes-agent 的 `products/graph`
+  拆出为独立仓库时一并带入；其中两份冻结尺子在「验收」一节调用
 
 ## 运行（开发）
 
@@ -71,6 +73,8 @@ node launcher/launcher.ts  # 默认数据根 %LOCALAPPDATA%\AES\wayfinder-graph
 
 ## 验收（2026-09-11 产品化契约，七条 AC）
 
+以下命令都在仓库根目录执行。
+
 ```bash
 node acceptance/run.mjs --suite identity       --run-id ac001 --output .aes-agents/wayfinder-verify/ac001.json
 node acceptance/run.mjs --suite budget        --run-id ac002 --output .aes-agents/wayfinder-verify/ac002.json
@@ -81,12 +85,15 @@ node acceptance/run.mjs --suite ruler         --run-id ac006 --output .aes-agent
 node acceptance/run.mjs --suite typing        --run-id ac007 --output .aes-agents/wayfinder-verify/ac007.json
 ```
 
+`typing`（ac007）在本仓库不可运行：它对比 aes-agent 里 `.mjs` 时代的父提交 `e16aa68a1` 与转 TypeScript 的
+提交 `1c407caec`，这两个提交只存在于 aes-agent 仓库。
+
 冻结验收资产（2026-09-08 契约；performance 预算已按 2026-09-11 契约合规收紧为 120/50/180ms）：
 
 ```bash
-node ../../.aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs credentials
-node ../../.aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs projects
-node ../../.aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs relations
-node ../../.aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs release
-node ../../.aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs performance
+node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs credentials
+node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs projects
+node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs relations
+node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs release
+node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs performance
 ```
