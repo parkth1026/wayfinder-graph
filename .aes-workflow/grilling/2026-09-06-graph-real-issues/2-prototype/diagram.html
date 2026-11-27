@@ -1,0 +1,561 @@
+<!doctype html>
+<!-- 确认版 · 用户确认 2026-09-06 -->
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>架构视图 · graph-real-issues</title>
+    <style>
+      :root {
+        --paper: #f5f5f5;
+        --ink: #2d3142;
+        --muted: #4f5d75;
+        --soft: #7a8399;
+        --accent: #eb6c36;
+        --tint: #fdf1ec;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 24px;
+        background: var(--paper);
+        color: var(--ink);
+        font-family:
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          "Microsoft YaHei",
+          sans-serif;
+      }
+      .mono {
+        font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+      }
+      h1 {
+        font-size: 20px;
+        margin: 0 0 4px;
+      }
+      .lede {
+        font-size: 12px;
+        color: var(--soft);
+        margin: 0 0 16px;
+      }
+      .lede b {
+        color: var(--accent);
+        font-weight: 600;
+      }
+      svg {
+        max-width: 880px;
+        height: auto;
+        display: block;
+      }
+      .ledger {
+        margin-top: 16px;
+        border-top: 1px solid var(--soft);
+        padding-top: 12px;
+        font-size: 12px;
+        line-height: 1.7;
+        color: var(--muted);
+        max-width: 880px;
+      }
+      .ledger strong {
+        color: var(--ink);
+      }
+      .deleted {
+        margin-top: 12px;
+        font-size: 12px;
+        color: var(--muted);
+        max-width: 880px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>graph-real-issues · 架构视图（改后态）</h1>
+    <p class="lede">
+      <b>橙 = 本次新增/变更（2 处）</b>，灰 = 既有（不动）。依赖方向：浏览器 → Vite middleware →
+      live fetcher → glab CLI → GitLab；mock 旁路不变。
+    </p>
+
+    <svg viewBox="0 0 880 456" role="img" aria-labelledby="dg-title dg-desc">
+      <title id="dg-title">prototype 直读真实 GitLab 的改后架构</title>
+      <desc id="dg-desc">
+        七个节点的依赖图：真实模式 UI 层与 live fetcher 为本次新增/变更（橙色标注）；真实模式 UI
+        层调用 Vite middleware 的 /live 端点并打开 Graph shell 中的图视图；Vite middleware 既有读取
+        server/data 静态 JSON，新增进程内调用 live fetcher；live fetcher 以子进程调用 glab CLI，glab
+        CLI 经 HTTPS API 访问 GitLab。
+      </desc>
+      <defs>
+        <marker
+          id="dg-arrow"
+          viewBox="0 0 10 10"
+          refX="9"
+          refY="5"
+          markerWidth="7"
+          markerHeight="7"
+          orient="auto-start-reverse"
+        >
+          <path d="M0,0 L10,5 L0,10 z" fill="#4f5d75" />
+        </marker>
+      </defs>
+
+      <!-- 连线先画（z 序在节点下）；同轴直线 -->
+      <path
+        d="M 224,136 H 316"
+        fill="none"
+        stroke="#4f5d75"
+        stroke-width="1.5"
+        marker-end="url(#dg-arrow)"
+      />
+      <rect x="236" y="122" width="68" height="12" fill="#f5f5f5" />
+      <text
+        x="270"
+        y="131"
+        text-anchor="middle"
+        font-family="ui-monospace,Consolas,monospace"
+        font-size="8"
+        fill="#4f5d75"
+      >
+        fetch /live/*
+      </text>
+
+      <path
+        d="M 512,136 H 612"
+        fill="none"
+        stroke="#4f5d75"
+        stroke-width="1.5"
+        marker-end="url(#dg-arrow)"
+      />
+      <rect x="524" y="122" width="48" height="12" fill="#f5f5f5" />
+      <text
+        x="548"
+        y="131"
+        text-anchor="middle"
+        font-family="ui-monospace,Consolas,monospace"
+        font-size="8"
+        fill="#4f5d75"
+      >
+        进程内
+      </text>
+
+      <path
+        d="M 416,176 V 260"
+        fill="none"
+        stroke="#4f5d75"
+        stroke-width="1.5"
+        marker-end="url(#dg-arrow)"
+      />
+      <rect x="356" y="208" width="52" height="12" fill="#f5f5f5" />
+      <text
+        x="382"
+        y="217"
+        text-anchor="middle"
+        font-family="ui-monospace,Consolas,monospace"
+        font-size="8"
+        fill="#4f5d75"
+      >
+        readFile
+      </text>
+
+      <path
+        d="M 720,176 V 260"
+        fill="none"
+        stroke="#4f5d75"
+        stroke-width="1.5"
+        marker-end="url(#dg-arrow)"
+      />
+      <rect x="732" y="208" width="48" height="12" fill="#f5f5f5" />
+      <text
+        x="756"
+        y="217"
+        text-anchor="middle"
+        font-family="ui-monospace,Consolas,monospace"
+        font-size="8"
+        fill="#4f5d75"
+      >
+        子进程
+      </text>
+
+      <path
+        d="M 128,176 V 260"
+        fill="none"
+        stroke="#4f5d75"
+        stroke-width="1.5"
+        marker-end="url(#dg-arrow)"
+      />
+      <rect x="16" y="208" width="96" height="12" fill="#f5f5f5" />
+      <text
+        x="64"
+        y="217"
+        text-anchor="middle"
+        font-family="ui-monospace,Consolas,monospace"
+        font-size="8"
+        fill="#4f5d75"
+      >
+        打开 map/issue 图
+      </text>
+
+      <path
+        d="M 720,328 V 364"
+        fill="none"
+        stroke="#4f5d75"
+        stroke-width="1.5"
+        marker-end="url(#dg-arrow)"
+      />
+      <rect x="732" y="336" width="48" height="12" fill="#f5f5f5" />
+      <text
+        x="756"
+        y="345"
+        text-anchor="middle"
+        font-family="ui-monospace,Consolas,monospace"
+        font-size="8"
+        fill="#4f5d75"
+      >
+        HTTPS
+      </text>
+
+      <!-- N1 真实模式 UI 层（.changed，accent 1/2） -->
+      <g>
+        <rect
+          x="32"
+          y="96"
+          width="192"
+          height="80"
+          rx="6"
+          fill="#fdf1ec"
+          stroke="#eb6c36"
+          stroke-width="2"
+        />
+        <rect x="40" y="104" width="48" height="12" rx="2" fill="#f7dfd3" />
+        <text
+          x="64"
+          y="113"
+          text-anchor="middle"
+          font-family="ui-monospace,Consolas,monospace"
+          font-size="8"
+          fill="#eb6c36"
+          letter-spacing="1"
+        >
+          React
+        </text>
+        <text
+          x="128"
+          y="136"
+          text-anchor="middle"
+          font-family="system-ui,sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          真实模式 UI 层
+        </text>
+        <text
+          x="128"
+          y="156"
+          text-anchor="middle"
+          font-family="ui-monospace,Consolas,monospace"
+          font-size="9"
+          fill="#eb6c36"
+        >
+          列表 · 导航 · 适配扩展
+        </text>
+      </g>
+
+      <!-- N3 Vite middleware（既有，+ /live 路由） -->
+      <g>
+        <rect
+          x="320"
+          y="96"
+          width="192"
+          height="80"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="328" y="104" width="40" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="348"
+          y="113"
+          text-anchor="middle"
+          font-family="ui-monospace,Consolas,monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          Node
+        </text>
+        <text
+          x="416"
+          y="136"
+          text-anchor="middle"
+          font-family="system-ui,sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          Vite middleware
+        </text>
+        <text
+          x="416"
+          y="156"
+          text-anchor="middle"
+          font-family="ui-monospace,Consolas,monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          既有 · 新增 /live 路由
+        </text>
+      </g>
+
+      <!-- N4 live fetcher（.changed，accent 2/2） -->
+      <g>
+        <rect
+          x="616"
+          y="96"
+          width="208"
+          height="80"
+          rx="6"
+          fill="#fdf1ec"
+          stroke="#eb6c36"
+          stroke-width="2"
+        />
+        <rect x="624" y="104" width="40" height="12" rx="2" fill="#f7dfd3" />
+        <text
+          x="644"
+          y="113"
+          text-anchor="middle"
+          font-family="ui-monospace,Consolas,monospace"
+          font-size="8"
+          fill="#eb6c36"
+          letter-spacing="1"
+        >
+          Node
+        </text>
+        <text
+          x="720"
+          y="136"
+          text-anchor="middle"
+          font-family="system-ui,sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          live fetcher
+        </text>
+        <text
+          x="720"
+          y="156"
+          text-anchor="middle"
+          font-family="ui-monospace,Consolas,monospace"
+          font-size="9"
+          fill="#eb6c36"
+        >
+          关系派生 · 闭包 · 自动布局
+        </text>
+      </g>
+
+      <!-- N2 Graph shell（既有） -->
+      <g>
+        <rect
+          x="32"
+          y="264"
+          width="192"
+          height="80"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="40" y="272" width="48" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="64"
+          y="281"
+          text-anchor="middle"
+          font-family="ui-monospace,Consolas,monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          React
+        </text>
+        <text
+          x="128"
+          y="304"
+          text-anchor="middle"
+          font-family="system-ui,sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          Graph shell
+        </text>
+        <text
+          x="128"
+          y="324"
+          text-anchor="middle"
+          font-family="ui-monospace,Consolas,monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          三栏 · 画布 · Inspector
+        </text>
+      </g>
+
+      <!-- N5 server/data（既有） -->
+      <g>
+        <rect
+          x="320"
+          y="264"
+          width="192"
+          height="80"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="328" y="272" width="40" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="348"
+          y="281"
+          text-anchor="middle"
+          font-family="ui-monospace,Consolas,monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          JSON
+        </text>
+        <text
+          x="416"
+          y="304"
+          text-anchor="middle"
+          font-family="system-ui,sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          server/data
+        </text>
+        <text
+          x="416"
+          y="324"
+          text-anchor="middle"
+          font-family="ui-monospace,Consolas,monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          mock 数据集 · 不动
+        </text>
+      </g>
+
+      <!-- N6 glab CLI（既有环境组件） -->
+      <g>
+        <rect
+          x="616"
+          y="264"
+          width="208"
+          height="64"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="624" y="272" width="64" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="656"
+          y="281"
+          text-anchor="middle"
+          font-family="ui-monospace,Consolas,monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          环境 CLI
+        </text>
+        <text
+          x="720"
+          y="304"
+          text-anchor="middle"
+          font-family="system-ui,sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          glab CLI
+        </text>
+        <text
+          x="720"
+          y="320"
+          text-anchor="middle"
+          font-family="ui-monospace,Consolas,monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          本机已认证 · 只读
+        </text>
+      </g>
+
+      <!-- N7 GitLab（外部，既有） -->
+      <g>
+        <rect
+          x="616"
+          y="368"
+          width="208"
+          height="56"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="624" y="376" width="40" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="644"
+          y="385"
+          text-anchor="middle"
+          font-family="ui-monospace,Consolas,monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          外部
+        </text>
+        <text
+          x="720"
+          y="404"
+          text-anchor="middle"
+          font-family="system-ui,sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          GitLab
+        </text>
+        <text
+          x="720"
+          y="418"
+          text-anchor="middle"
+          font-family="ui-monospace,Consolas,monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          git.51vr.local
+        </text>
+      </g>
+    </svg>
+
+    <footer class="ledger mono">
+      <strong>Fidelity ledger</strong><br />
+      Detail: balanced · 源 = prototype 数据链 7 个组成部分 → 绘制 7 节点 / 6 边<br />
+      Merged: 列表视图 + 图导航 + graphDataSource 扩展 → 「真实模式 UI 层」一节点（同属 React
+      端本次新增）；静态路由与 /live 路由 → 「Vite middleware」一节点<br />
+      Collapsed: live fetcher 内部（glab 调用、Part of/Blocked by/native links
+      解析、闭包计算、自动布局、缓存）→ 单节点 sub 行；加载/刷新/错误态收进 UI 层节点<br />
+      Dropped: 流程视图（behavior.md 变化行已表格锁定；全新旅程无既有对照、全步皆改动使 accent
+      预算语义失效）；两条新增依赖边（UI 层→middleware 的 /live 端点、fetcher→glab）以 muted
+      绘制，改动语义由两个 .changed 节点承担，守住 accent ≤2<br />
+      Kept in full: 依赖方向链 UI → middleware → fetcher → glab → GitLab 与 mock 旁路（middleware →
+      server/data）——Q1=A 的边界事实，宿主 apps/*、extensions/ 零改动
+    </footer>
+    <p class="deleted mono">删除清单：无（README debug chrome 节为文字改写，非能力删除）。</p>
+  </body>
+</html>

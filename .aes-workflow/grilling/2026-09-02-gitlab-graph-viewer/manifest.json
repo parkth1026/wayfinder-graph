@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "slug": "2026-09-02-gitlab-graph-viewer",
+  "created_at": "2026-09-01T20:55:07Z",
+  "updated_at": "2026-09-01T21:10:27Z",
+  "original_request": null,
+  "goal_oneline": null,
+  "target": null,
+  "stage": "2-prototype",
+  "next_action": "核对 Phase 1 独立 AC 的验证深度与数字门槛，完成确认版对照物后进入 Goal Contract。",
+  "stage_gates": {
+    "1-interview": {
+      "status": "done"
+    },
+    "2-prototype": {
+      "status": "pending"
+    },
+    "3-contract": {
+      "status": "pending"
+    }
+  },
+  "validation": null,
+  "blocked": [],
+  "residual_risk": null,
+  "status": "in_progress"
+}

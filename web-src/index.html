@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Graph · 只读本机 Issue 关系</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="app" id="app">
+      <header class="sourcebar">
+        <div class="row">
+          <button id="repository" class="repo quiet" aria-label="选择项目"></button>
+          <span id="identity" class="identity grow"></span>
+          <button
+            id="connectionButton"
+            class="quiet small"
+            title="一个连接 = 平台 + 实例 + 身份；本窗口切换或另开窗口"
+          >
+            切换连接…
+          </button>
+          <button id="settingsButton" class="quiet small">显示</button>
+        </div>
+      </header>
+      <section class="toolbar">
+        <div class="row between">
+          <h1 id="pageTitle">Issues</h1>
+          <nav class="views" aria-label="内容视图">
+            <button data-view="list">列表</button>
+            <button data-view="tree">归属树</button>
+            <button data-view="graph">关系图</button>
+          </nav>
+        </div>
+        <div class="queryrow">
+          <input
+            class="query grow"
+            id="query"
+            aria-label="查找 Issue"
+            placeholder="搜索编号、标题、标签、负责人"
+          />
+          <button id="filtersButton">筛选</button>
+        </div>
+        <div id="chips" class="chips"></div>
+      </section>
+      <section id="bootBar" class="update hidden" aria-live="polite"></section>
+      <section id="updateBar" class="update hidden" aria-live="polite"></section>
+      <div class="summary row between">
+        <span id="resultSummary"></span>
+        <button id="syncButton" class="quiet small"></button>
+      </div>
+      <section id="mainContent" class="content" tabindex="-1"></section>
+      <footer class="footer" id="footer">只读 · 当前窗口独立保存浏览位置</footer>
+    </main>
+
+    <dialog id="filtersDialog" aria-labelledby="filtersTitle">
+      <header class="row between">
+        <h2 id="filtersTitle">筛选 Issues</h2>
+        <button data-close="filtersDialog">取消</button>
+      </header>
+      <div class="dialog-body">
+        <p class="muted small">
+          编辑时不改变当前结果，应用后一次更新。关系图仍保留解释依赖所需的上下文。
+        </p>
+        <div class="field-grid" style="margin-top: 16px">
+          <label
+            >状态<select id="fState">
+              <option value="all">全部</option>
+              <option value="open">未关闭</option>
+              <option value="closed">已关闭</option>
+            </select></label
+          >
+          <label>负责人<select id="fOwner"></select></label>
+          <label
+            >类型<select id="fType">
+              <option value="all">所有类型</option>
+              <option value="map">Map</option>
+              <option value="task">Task</option>
+              <option value="research">Research</option>
+              <option value="prototype">Prototype</option>
+              <option value="grilling">Grilling</option>
+              <option value="issue">普通 Issue</option>
+            </select></label
+          >
+          <label>所属 Map<select id="fMap"></select></label>
+          <label
+            >阻塞状态<select id="fBlocked">
+              <option value="all">全部</option>
+              <option value="yes">有开放 blocker</option>
+              <option value="no">无开放 blocker</option>
+            </select></label
+          >
+          <label
+            >排序<select id="fSort">
+              <option value="updated">最近更新</option>
+              <option value="id">编号升序</option>
+              <option value="title">标题顺序</option>
+            </select></label
+          >
+        </div>
+        <h3 style="margin-top: 20px">标签</h3>
+        <div class="row small" style="margin-top: 8px">
+          <label><input type="radio" name="tagMatch" value="all" /> 同时包含</label>
+          <label><input type="radio" name="tagMatch" value="any" /> 包含任意</label>
+        </div>
+        <div id="filterTags" class="tag-options"></div>
+        <p id="filterPreview" class="small muted"></p>
+      </div>
+      <footer class="row between">
+        <button id="resetDraftFilters">重置条件</button
+        ><button id="applyFilters" class="primary">应用筛选</button>
+      </footer>
+    </dialog>
+
+    <dialog id="reader" aria-labelledby="readerTitle">
+      <header>
+        <div class="row between">
+          <div class="row">
+            <button id="readerBack">返回</button><span id="trail" class="read-trail"></span>
+          </div>
+          <button data-close="reader" aria-label="关闭阅读器">关闭</button>
+        </div>
+        <h2 id="readerTitle"></h2>
+        <div id="readerMeta" class="row small muted"></div>
+        <div id="readerUpdate" class="notice hidden"></div>
+      </header>
+      <nav class="reader-tabs">
+        <button data-reader-tab="body">正文</button>
+        <button data-reader-tab="relations">关系与来源</button>
+        <button data-reader-tab="comments">讨论</button>
+        <button data-reader-tab="prompt">复制 prompt</button>
+      </nav>
+      <div class="dialog-body" id="readerScroll">
+        <div id="readerBody" class="reader-body"></div>
+      </div>
+      <footer class="row between">
+        <div class="row">
+          <button id="readerGraph">在图中查看</button>
+          <button id="copyLink">复制链接</button>
+          <a id="gitlabOriginal" target="_blank" rel="noreferrer">原文</a>
+        </div>
+        <span id="readerStatus" class="small muted" role="status"></span>
+      </footer>
+    </dialog>
+
+    <dialog id="repositoryDialog" aria-labelledby="repositoryTitle">
+      <header class="row between">
+        <h2 id="repositoryTitle">选择项目</h2>
+        <button data-close="repositoryDialog">关闭</button>
+      </header>
+      <div class="dialog-body">
+        <p id="repoScopeNote" class="small muted"></p>
+        <p id="repoBindingNote" class="small muted"></p>
+        <div class="queryrow" style="margin-top: 8px">
+          <input
+            id="projectQuery"
+            class="query grow"
+            type="search"
+            placeholder="按名称或完整路径搜索"
+            aria-label="项目关键词"
+          />
+        </div>
+        <p id="projectFeedback" class="small muted" role="status"></p>
+        <div id="projectDiscoveryResults"></div>
+        <h3 style="margin-top: 20px">已加入项目</h3>
+        <div id="repositoryOptions"></div>
+        <h3 style="margin-top: 20px">添加项目地址</h3>
+        <div class="row" style="margin-top: 8px">
+          <input
+            id="repositoryAddress"
+            class="grow"
+            placeholder="或粘贴本实例项目URL / owner/repo"
+            aria-label="项目地址"
+          />
+          <button id="checkRepository">检测访问</button>
+        </div>
+        <p id="repositoryFeedback" class="small muted" style="margin-top: 10px">
+          地址在绑定实例内且 Issue API 有权读取即可加入，不需要 clone。
+        </p>
+      </div>
+    </dialog>
+
+    <dialog id="displayDialog" aria-labelledby="displayTitle">
+      <header class="row between">
+        <h2 id="displayTitle">显示设置</h2>
+        <button data-close="displayDialog">关闭</button>
+      </header>
+      <div class="dialog-body">
+        <h3>当前连接</h3>
+        <p id="connectionInfo" class="small muted"></p>
+        <p class="small muted">
+          切换身份或平台：用顶部「切换连接…」；尚未启动的连接运行
+          <code>WayfinderGraph.cmd --pick</code> 选择。各连接独立并行，互不影响。
+        </p>
+        <h3 style="margin-top: 16px">诊断</h3>
+        <p id="diagInfo" class="small muted"></p>
+        <div id="diagFields"></div>
+        <p class="small muted" style="margin-top: 8px">
+          出问题时生成一个可以直接发出去的 zip，不含 token。后端起不来时运行
+          <code>WayfinderGraph.cmd --diagnose</code> 同样能生成。
+        </p>
+        <button id="diagButton" class="primary small">生成诊断包</button>
+        <p id="diagResult" class="small muted" role="status"></p>
+        <h3>整体界面缩放</h3>
+        <p class="small muted">改变文字、控件和阅读器大小；不会替你更改图的画布缩放。</p>
+        <div id="scaleOptions" class="settings-options"></div>
+        <p class="small muted">当前窗口独立保存。100% 下也应支持窄面板，不依赖缩小字体。</p>
+      </div>
+    </dialog>
+
+    <dialog id="connectionDialog" aria-labelledby="connectionTitle">
+      <header class="row between">
+        <div>
+          <h2 id="connectionTitle">切换连接</h2>
+          <p class="muted small">
+            一个连接 = 平台 + 实例 +
+            身份。每个后端固定一个连接；选中之后你决定是换掉本窗口，还是另开一个窗口并排看。
+          </p>
+        </div>
+        <button data-close="connectionDialog">关闭</button>
+      </header>
+      <div class="dialog-body">
+        <div id="connectionList" role="list"></div>
+        <p class="small muted" style="margin-top: 12px">
+          添加连接或启动未运行的连接：运行
+          <code>WayfinderGraph.cmd --pick</code>（本工具不在浏览器里输入 token）。
+          缓存按「平台+实例+身份」分目录，切换不会混用，也不会被清空。
+        </p>
+      </div>
+    </dialog>
+
+    <dialog id="changesDialog" aria-labelledby="changesTitle">
+      <header class="row between">
+        <h2 id="changesTitle">外部更新</h2>
+        <button data-close="changesDialog">关闭</button>
+      </header>
+      <div class="dialog-body" id="changesBody"></div>
+    </dialog>
+
+    <dialog id="legacyDialog" aria-labelledby="legacyTitle">
+      <header class="row between">
+        <h2 id="legacyTitle">历史链接</h2>
+        <button data-close="legacyDialog">关闭</button>
+      </header>
+      <div class="dialog-body" id="legacyBody"></div>
+    </dialog>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

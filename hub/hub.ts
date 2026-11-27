@@ -1,0 +1,137 @@
+#!/usr/bin/env node
+// wayfinder-graph hub：常驻固定端口（默认 17600）的唯一浏览器入口。
+// 职责：连接首屏（/ 静态）、/api/hub/* 连接管理、/c/{connectionId}/ 反代与 spawn 编排。
+// 不变量：hub 零上游请求（C4）；只代理 backend.json 带 trustProxy 的后端（K13）；
+// Host/Origin 来源校验覆盖全部入口（H1）。数据根与身份目录布局不变（K4/K5）。
+import { mkdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import process from "node:process";
+import os from "node:os";
+import { PRODUCT_NAME, PRODUCT_VERSION } from "../server/lib/product.ts";
+import { FileLogger } from "../server/lib/logger.ts";
+import { writeHubRuntime } from "../server/lib/registry.ts";
+import { HubServer } from "./lib/server.ts";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const PACKAGE_ROOT = resolve(here, "..");
+const SERVER_ENTRY = join(PACKAGE_ROOT, "server", "index.ts");
+const WEB_ROOT = join(here, "web");
+
+function parseArgs(argv: string[]): Record<string, string | boolean> {
+  const out: Record<string, string | boolean> = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const key = argv[i];
+    if (key?.startsWith("--"))
+      out[key.slice(2)] = argv[i + 1]?.startsWith("--") || !argv[i + 1] ? true : argv[i + 1];
+  }
+  return out;
+}
+
+const args = parseArgs(process.argv.slice(2));
+
+if (args.help) {
+  console.log(`${PRODUCT_NAME} hub — 浏览器唯一入口（连接首屏 + 反代 /c/{id}/ + spawn 编排）
+  --data-root <dir>    数据根（默认 %LOCALAPPDATA%\\AES\\wayfinder-graph）
+  --port <n>           覆盖监听端口（默认 17600，占用顺延至 17609；测试隔离用）
+只监听 127.0.0.1；停止：Stop-WayfinderGraph.cmd（无参）或 POST /api/hub/shutdown。`);
+  process.exit(0);
+}
+
+function defaultDataRoot(): string {
+  const base = process.env.LOCALAPPDATA ?? join(os.homedir(), "AppData", "Local");
+  return join(base, "AES", PRODUCT_NAME);
+}
+
+const dataRoot = resolve((args["data-root"] as string) ?? defaultDataRoot());
+mkdirSync(dataRoot, { recursive: true });
+// hub 日志与后端日志同目录（数据根 logs\\），文件名前缀区分。
+const logger = new FileLogger(join(dataRoot, "logs"), "hub");
+const log = (level: "info" | "warn" | "error", message: string, extra?: unknown) =>
+  logger[level]("hub", message, extra);
+
+process.on("uncaughtException", (error) => {
+  log("error", "uncaught exception: " + ((error as Error)?.stack ?? String(error)));
+  console.error(
+    `hub 异常退出：${(error as Error)?.message ?? error}；日志见 ${logger.fileFor(new Date())}`,
+  );
+  process.exit(1);
+});
+process.on("SIGINT", () => process.exit(0));
+process.on("SIGTERM", () => process.exit(0));
+
+const startedAt = performance.now();
+if (typeof args.port === "string") process.env.GRAPH_HUB_PORT = args.port;
+const hub = new HubServer({
+  dataRoot,
+  packageRoot: PACKAGE_ROOT,
+  serverEntry: SERVER_ENTRY,
+  webRoot: WEB_ROOT,
+  productVersion: PRODUCT_VERSION,
+  log,
+});
+
+// 相位上报：写入 hub.json（launcher 轮询后在控制台转述接管/顺延话术；hub 以 stdio ignore 常驻）。
+const initialRuntime = {
+  schemaVersion: 1 as const,
+  port: 0,
+  pid: process.pid,
+  productVersion: PRODUCT_VERSION,
+  startedAt: new Date().toISOString(),
+  phase: "starting" as const,
+  message: null,
+};
+const report = (
+  phase: "starting" | "yielding" | "ready" | "reused" | "failed",
+  message: string,
+) => {
+  writeHubRuntime(dataRoot, {
+    ...initialRuntime,
+    port: hub.port ?? 0,
+    phase,
+    message,
+  });
+};
+
+let result: { port: number; reused: boolean };
+try {
+  result = await hub.bind(report);
+} catch (error) {
+  log("error", `bind failed: ${(error as Error)?.message ?? error}`);
+  console.error(`hub 启动失败：${(error as Error)?.message ?? error}`);
+  process.exit(1);
+}
+const { port, reused } = result;
+if (reused) {
+  // 同版本 hub 已在跑（A9）：不二启，直接退出。hub.json 记录现有实例的端口与 pid，
+  // 供 launcher/验收读取——不写 0（下游会把它当实际端口用）。
+  writeHubRuntime(dataRoot, {
+    schemaVersion: 1,
+    port,
+    pid: process.pid,
+    productVersion: PRODUCT_VERSION,
+    startedAt: new Date().toISOString(),
+    phase: "reused",
+    message: null,
+  });
+  console.log(
+    `${PRODUCT_NAME} ${PRODUCT_VERSION} · hub 已在运行 http://127.0.0.1:${port}/（复用，不二启）`,
+  );
+  process.exit(0);
+}
+writeHubRuntime(dataRoot, {
+  schemaVersion: 1,
+  port,
+  pid: process.pid,
+  productVersion: PRODUCT_VERSION,
+  startedAt: new Date().toISOString(),
+  phase: "ready",
+  message: null,
+});
+log("info", "started", { pid: process.pid, port, dataRoot });
+console.log(`${PRODUCT_NAME} ${PRODUCT_VERSION} · hub`);
+console.log(`  数据    ${dataRoot}\\`);
+console.log(
+  `  hub     http://127.0.0.1:${port}/        [${((performance.now() - startedAt) / 1000).toFixed(2)}s]`,
+);
+console.log(`已就绪。此窗口可关；停止全部服务：Stop-WayfinderGraph.cmd（无参）`);

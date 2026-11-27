@@ -1,0 +1,22 @@
+# verify @ 2026-09-08T09:06:50Z
+# cwd: G:\GIT\AI_WorkFlow\aes-agent-manual
+
+[FAIL] AC-001  exit=1  $ node .aes-workflow/grilling/2026-09-08-graph-productization/3-contract/verify.mjs access
+         FAIL: required product acceptance harness has not been delivered: products/graph/acceptance/run.mjs
+[FAIL] AC-002  exit=1  $ node .aes-workflow/grilling/2026-09-08-graph-productization/3-contract/verify.mjs windows
+         FAIL: required product acceptance harness has not been delivered: products/graph/acceptance/run.mjs
+[FAIL] AC-003  exit=1  $ node .aes-workflow/grilling/2026-09-08-graph-productization/3-contract/verify.mjs discovery
+         FAIL: required product acceptance harness has not been delivered: products/graph/acceptance/run.mjs
+[FAIL] AC-004  exit=1  $ node .aes-workflow/grilling/2026-09-08-graph-productization/3-contract/verify.mjs graph
+         FAIL: required product acceptance harness has not been delivered: products/graph/acceptance/run.mjs
+[FAIL] AC-005  exit=1  $ node .aes-workflow/grilling/2026-09-08-graph-productization/3-contract/verify.mjs reading
+         FAIL: required product acceptance harness has not been delivered: products/graph/acceptance/run.mjs
+[FAIL] AC-006  exit=1  $ node .aes-workflow/grilling/2026-09-08-graph-productization/3-contract/verify.mjs sync
+         FAIL: required product acceptance harness has not been delivered: products/graph/acceptance/run.mjs
+[FAIL] AC-006 [A·内嵌]  exit=1  $ node .aes-workflow/grilling/2026-09-08-graph-productization/3-contract/verify.mjs performance
+         FAIL: required product acceptance harness has not been delivered: products/graph/acceptance/run.mjs
+[FAIL] AC-007  exit=1  $ node .aes-workflow/grilling/2026-09-08-graph-productization/3-contract/verify.mjs release
+         FAIL: required product acceptance harness has not been delivered: products/graph/acceptance/run.mjs
+
+绿 0 / 红 8 / 跑不起来 0
+另有 4 段非 [A] 档没跑：AC-001 [C]·内嵌、AC-004 [C]·内嵌、AC-005 [C]·内嵌、AC-007 [C]·内嵌

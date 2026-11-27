@@ -1,0 +1,239 @@
+{
+  "version": 3,
+  "frozenInputs": {
+    ".aes-workflow/grilling/2026-09-08-graph-ux-refinement/2-prototype/mock.html": "824af841bd752781ee4583054a2c0c9bcaf628a5eb3daa0d0282a171aad1cbfb",
+    ".aes-workflow/grilling/2026-09-08-graph-ux-refinement/2-prototype/behavior.md": "c62f414767bfcb2a13196f323b69ecf1d80964c503556511ec9b1b9e93c34036",
+    ".aes-workflow/grilling/2026-09-08-graph-ux-refinement/2-prototype/api-mock.md": "c5a386fc01a1c554945e99c4f3dd2071541c8b12c03a9f2bf3ad8cb0763fa4e6",
+    ".aes-workflow/grilling/2026-09-08-graph-ux-refinement/2-prototype/example-run.md": "454a94410595d446dc6382e4356d785d580293ffc3ed0017af1e38bcf37c37fe",
+    ".aes-workflow/grilling/2026-09-08-graph-ux-refinement/2-prototype/diagram.html": "5b8e1ef6d4d97dda21f37de0b5ec218e41ea0bcd08ee14c7ba07f67b211158e3"
+  },
+  "suites": {
+    "credentials": {
+      "cases": [
+        "native-glab-windows",
+        "native-gh-windows",
+        "single-enter",
+        "multiple-and-cancel",
+        "missing-expired-retry",
+        "identity-change-no-fallback",
+        "secret-not-exposed"
+      ],
+      "evidence": [
+        "runtime-metadata",
+        "assertions",
+        "process-log"
+      ]
+    },
+    "projects": {
+      "cases": [
+        "gitlab-membership-all-entries",
+        "github-affiliation-pagination",
+        "same-name-qualified",
+        "immediate-enter-latest-query",
+        "late-response-ignored",
+        "issue-access-independent",
+        "nonmember-url-deeplink",
+        "empty-error-distinct"
+      ],
+      "evidence": [
+        "runtime-metadata",
+        "assertions",
+        "browser-trace",
+        "request-log"
+      ]
+    },
+    "relations": {
+      "cases": [
+        "platform-host-repo-iid-isolation",
+        "github-pr-excluded-all-pages",
+        "native-parent-map-conflict",
+        "blocks-direction-relates-undirected",
+        "cross-repo-unknown",
+        "relation-pagination-deletion",
+        "ordinary-issue-without-map"
+      ],
+      "evidence": [
+        "runtime-metadata",
+        "assertions",
+        "browser-trace",
+        "request-log"
+      ]
+    },
+    "release": {
+      "cases": [
+        "native-runtime-without-gh-glab",
+        "prebuilt-typescript-web",
+        "independent-windows-package",
+        "healthy-identity-reuse",
+        "two-platform-backends",
+        "unknown-port-not-killed",
+        "stop-only-owned",
+        "legacy-config-link-snapshot"
+      ],
+      "evidence": [
+        "runtime-metadata",
+        "assertions",
+        "process-log"
+      ]
+    },
+    "discovery": {
+      "cases": [
+        "full-ten-thousand-search-600",
+        "tags-and-or",
+        "filters-draft-cancel-apply",
+        "sort-count-empty",
+        "tree-ancestor-not-hit",
+        "tree-cycle-safe",
+        "list-tree-graph-same-query"
+      ],
+      "evidence": [
+        "runtime-metadata",
+        "assertions",
+        "browser-trace"
+      ]
+    },
+    "graph": {
+      "cases": [
+        "focus-neighbors-upstream-downstream",
+        "visible-omitted-unknown-count",
+        "edge-source-conflict",
+        "wheel-pointer-anchor",
+        "blank-space-middle-pan",
+        "fit-and-100-reset",
+        "ui-scale-independent",
+        "keyboard-focus-open-return",
+        "v3-viewport-state-layout"
+      ],
+      "evidence": [
+        "runtime-metadata",
+        "assertions",
+        "browser-trace"
+      ]
+    },
+    "reading": {
+      "cases": [
+        "real-markdown-safe-render",
+        "full-comment-pagination",
+        "body-link-internal-known-external-unknown",
+        "a-b-a-scroll-restore",
+        "reader-close-origin",
+        "attachment-unavailable-explicit",
+        "long-content-reachable"
+      ],
+      "evidence": [
+        "runtime-metadata",
+        "assertions",
+        "browser-trace"
+      ]
+    },
+    "handoff": {
+      "cases": [
+        "read-focus-target-independent",
+        "explicit-retarget",
+        "original-body-preserved",
+        "comments-opt-in",
+        "identity-source-freshness",
+        "actual-clipboard-equals-preview",
+        "clipboard-error-feedback",
+        "no-automatic-send"
+      ],
+      "evidence": [
+        "runtime-metadata",
+        "assertions",
+        "browser-trace"
+      ]
+    },
+    "windows": {
+      "cases": [
+        "five-real-pages-isolated",
+        "late-response-project-safe",
+        "reload-restores-per-window",
+        "deep-link-qualified",
+        "history-restores-context",
+        "shared-data-not-navigation"
+      ],
+      "evidence": [
+        "runtime-metadata",
+        "assertions",
+        "browser-trace"
+      ]
+    },
+    "baseline": {
+      "cases": [
+        "first-load-not-change",
+        "per-window-last-seen",
+        "view-and-ack-changes",
+        "changed-body-keeps-reading",
+        "update-keeps-viewport",
+        "new-window-baseline"
+      ],
+      "evidence": [
+        "runtime-metadata",
+        "assertions",
+        "browser-trace"
+      ]
+    },
+    "sync": {
+      "cases": [
+        "normal-visible-30s",
+        "foreground-start-within-5s",
+        "hidden-no-consumer-idle",
+        "one-inflight-per-project",
+        "identity-budget-shared",
+        "conditional-incremental-not-full-scan",
+        "relations-deletion-reconcile",
+        "rate-limit-retry-after",
+        "refresh-does-not-bypass-limit",
+        "persistent-cache-reused",
+        "unchanged-poll-no-detail-fanout",
+        "five-window-request-coalescing",
+        "on-demand-relations-comments",
+        "primary-secondary-limit-backoff",
+        "bounded-retries-circuit-breaker",
+        "no-requests-before-retry-time",
+        "api-count-timeline-evidence",
+        "offline-freshness",
+        "confirmed-denied-cache-hidden",
+        "404-unknown-not-empty",
+        "partial-not-no-dependency",
+        "retry-recovery"
+      ],
+      "evidence": [
+        "runtime-metadata",
+        "assertions",
+        "browser-trace",
+        "request-log"
+      ]
+    },
+    "performance": {
+      "cases": [
+        "twenty-projects",
+        "five-windows",
+        "ten-thousand-issues",
+        "five-hundred-rendered-nodes",
+        "twenty-real-input-samples",
+        "hot-switch-p95",
+        "filter-result-p95",
+        "graph-interactive-p95"
+      ],
+      "evidence": [
+        "runtime-metadata",
+        "assertions",
+        "browser-trace"
+      ]
+    }
+  },
+  "performance": {
+    "fixture": {
+      "projects": 20,
+      "windows": 5,
+      "issues": 10000,
+      "graphNodes": 500
+    },
+    "budgets": {
+      "hot-switch": 120,
+      "filter-result": 50,
+      "graph-interactive": 180
+    }
+  }
+}

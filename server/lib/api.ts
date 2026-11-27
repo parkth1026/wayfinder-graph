@@ -1,0 +1,1508 @@
+// Backend：一后端 = 一个平台实例（GitLab / GitHub）+ 一套本机认证 + 一个数据目录。
+// 只监听 127.0.0.1；业务响应携带 backendId/projectId/identityId/platform；错误走闭集 envelope。
+import { createServer } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+import { basename, join, dirname } from "node:path";
+import type { SyncRoundResult } from "./sync.ts";
+import { pidAlive } from "./runtime.ts";
+import { STEADY_BUDGET_PER_HOUR } from "./scheduler.ts";
+import { ApiError, errors } from "./errors.ts";
+import { resolveCredential, verifyIdentity } from "./adapters.ts";
+import { resolveWindowsCredential } from "./credentials.ts";
+import type { AuthConfig } from "./credentials.ts";
+import { createPlatformClient } from "./client.ts";
+import type { GitLabProject, GitHubRepo } from "./client.ts";
+import type { PlatformClient } from "./client.ts";
+import { ProjectStore } from "./store.ts";
+import { SyncEngine, SyncLog } from "./sync.ts";
+import { searchResponse, toRow, filterIssues } from "./search.ts";
+import type { SearchParams } from "./search.ts";
+import { graphScope } from "./graph.ts";
+import { kindOfLabels, deriveIssue } from "./model.ts";
+import { serveStatic } from "./static.ts";
+import { blockingEdges } from "./relations.ts";
+import { PRODUCT_NAME, PRODUCT_VERSION } from "./product.ts";
+import { UpstreamGateway } from "./gateway.ts";
+import { SyncScheduler } from "./scheduler.ts";
+import { generateDiagnosticsPackage } from "./diagnose.ts";
+import type { FileLogger } from "./logger.ts";
+import { registerRuntimeRedaction } from "./logger.ts";
+import { EtagStore, setUpstreamContext, upstreamStats, withUpstreamScope } from "./outlet.ts";
+import { LinksReconciler, STALE_IIDS_CAP, staleIidsOf } from "./reconcile.ts";
+import { statSync } from "node:fs";
+import type { Identity, Platform, ProjectRecord, SyncChanges } from "../../shared/types.ts";
+
+/** backend.json 落盘形状。trustProxy 段仅 hub spawn 时写入（K14：后端任何回写路径不得触碰它）。 */
+export interface BackendConfig {
+  backendId: string;
+  schemaVersion?: number;
+  source: { platform: Platform; baseUrl: string; apiBase?: string };
+  auth: AuthConfig;
+  listen?: { host: string; port: number };
+  sync?: { auditBatchSize?: number; fullEvery?: number; intervalScale?: number };
+  trustProxy?: { proxyToken: string };
+}
+
+function readJsonSafe<T>(file: string, fallback: T): T {
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJsonAtomic(file: string, value: unknown): void {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  writeFileSync(tmp, JSON.stringify(value, null, 2), "utf8");
+  renameSync(tmp, file);
+}
+
+function readBody(request: IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolveBody, reject) => {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > 1024 * 1024) {
+        reject(new ApiError(400, "BAD_REQUEST", "请求体过大"));
+        request.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    request.on("end", () => {
+      if (!chunks.length) return resolveBody({});
+      try {
+        resolveBody(JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>);
+      } catch {
+        reject(new ApiError(400, "BAD_REQUEST", "请求体不是合法 JSON"));
+      }
+    });
+    request.on("error", reject);
+  });
+}
+
+/** 回写 backend.json（K14）：后端任何回写路径不触碰 trustProxy 段——盘上已有的
+ * trustProxy 一律原样保留（只有 hub spawn 时写入/轮换），内存配置缺段时不得抹掉它。 */
+function writeBackendConfigPreservingTrustProxy(dataDir: string, config: BackendConfig): void {
+  const file = join(dataDir, "backend.json");
+  let onDiskTrustProxy: BackendConfig["trustProxy"];
+  try {
+    onDiskTrustProxy = (JSON.parse(readFileSync(file, "utf8")) as BackendConfig).trustProxy;
+  } catch {
+    onDiskTrustProxy = undefined;
+  }
+  const merged: BackendConfig = onDiskTrustProxy
+    ? { ...config, trustProxy: onDiskTrustProxy }
+    : { ...config };
+  writeJsonAtomic(file, merged);
+}
+
+export class Backend {
+  config: BackendConfig;
+  dataDir: string;
+  webRoot: string;
+  startedAt: number;
+  stores: Map<string, ProjectStore>;
+  projectsFile: string;
+  projects: ProjectRecord[];
+  syncLog: SyncLog;
+  syncEngine: SyncEngine;
+  port: number;
+  credential: { token: string; provider: string } | null;
+  authError: ApiError | null;
+  identity: Identity | null;
+  shuttingDown: boolean;
+  client!: PlatformClient;
+  gateway!: UpstreamGateway;
+  scheduler!: SyncScheduler;
+  linksReconciler!: LinksReconciler;
+  authReady: Promise<unknown> | null = null;
+  authSettled = false;
+  server?: ReturnType<typeof createServer>;
+  /** hub spawn 时写入 backend.json 的 trustProxy 段（无该段 = 直连模式后端）。 */
+  readonly trustProxyToken: string | null;
+  private sseClients = new Map<
+    number,
+    {
+      response: ServerResponse;
+      projects: Map<string, number>;
+      keepAlive: ReturnType<typeof setInterval>;
+    }
+  >();
+  private nextSseClientId = 1;
+  /** 每项目已广播到的 revision：手动轮与调度轮合并到同一轮时只广播一次。 */
+  private lastBroadcastRevision = new Map<string, number>();
+  private etags: EtagStore | null = null;
+  private onShutdown: ((reason: string) => void) | null;
+
+  logger: FileLogger | null;
+
+  constructor({
+    config,
+    dataDir,
+    webRoot,
+    portOverride,
+    logger,
+    onShutdown,
+  }: {
+    config: BackendConfig;
+    dataDir: string;
+    webRoot: string;
+    portOverride?: number;
+    logger?: FileLogger;
+    onShutdown?: (reason: string) => void;
+  }) {
+    this.config = config;
+    this.dataDir = dataDir;
+    this.webRoot = webRoot;
+    this.logger = logger ?? null;
+    this.onShutdown = onShutdown ?? null;
+    this.startedAt = Date.now();
+    this.stores = new Map();
+    this.projectsFile = join(dataDir, "projects.json");
+    this.projects = readJsonSafe<ProjectRecord[]>(this.projectsFile, []);
+    this.syncLog = new SyncLog(dataDir);
+    this.syncEngine = new SyncEngine({
+      client: null,
+      syncLog: this.syncLog,
+      auditBatchSize: config.sync?.auditBatchSize ?? 25,
+      fullEvery: config.sync?.fullEvery ?? 10,
+    });
+    this.syncEngine.logger = this.logger;
+    this.port = portOverride ?? config.listen?.port ?? 8176;
+    this.credential = null;
+    this.authError = null;
+    this.identity = null;
+    this.shuttingDown = false;
+    this.trustProxyToken = config.trustProxy?.proxyToken ?? null;
+    if (this.trustProxyToken) registerRuntimeRedaction(this.trustProxyToken);
+  }
+
+  get backendId(): string {
+    return this.config.backendId;
+  }
+
+  get platform(): Platform {
+    return this.config.source.platform ?? "gitlab";
+  }
+
+  set platform(value: Platform) {
+    throw new Error("platform is read-only; it is fixed by backend.json at creation");
+  }
+
+  get apiBase(): string {
+    if (this.platform === "github") {
+      const base = this.config.source.apiBase ?? "https://api.github.com/";
+      return base.endsWith("/") ? base : `${base}/`;
+    }
+    const base =
+      this.config.source.apiBase ?? `${this.config.source.baseUrl.replace(/\/$/, "")}/api/v4/`;
+    return base.endsWith("/") ? base : `${base}/`;
+  }
+
+  store(projectId: string): ProjectStore {
+    const key = String(projectId);
+    if (!this.stores.has(key)) {
+      this.stores.set(key, new ProjectStore(this.dataDir, key));
+    }
+    return this.stores.get(key)!;
+  }
+
+  findProjectByPath(projectPath: string): ProjectRecord | null {
+    return this.projects.find((p) => p.path === projectPath) ?? null;
+  }
+
+  findProject(projectId: string): ProjectRecord | null {
+    return this.projects.find((p) => String(p.id) === String(projectId)) ?? null;
+  }
+
+  async start(): Promise<Backend> {
+    mkdirSync(this.dataDir, { recursive: true });
+    writeBackendConfigPreservingTrustProxy(this.dataDir, this.config);
+    // 上游收口：令牌桶（状态落盘跨重启存活）+ 条件请求验证器（稳定键，排除每轮变动参数）。
+    this.gateway = new UpstreamGateway(join(this.dataDir, "ratelimit.json"));
+    if (this.gateway.wasLoadClamped)
+      this.logger?.warn(
+        "upstream",
+        "令牌桶读回发生 sanity clamp（休眠、改系统时间或状态损坏），补给已封顶",
+      );
+    this.etags = new EtagStore(join(this.dataDir, "upstream-validators.json"));
+    setUpstreamContext({ gateway: this.gateway, etags: this.etags, logger: this.logger });
+    this.client = createPlatformClient({
+      platform: this.platform,
+      apiBase: this.apiBase,
+      getToken: async () => this.requireToken(),
+      cacheFile: join(this.dataDir, "discovery-cache.json"),
+      // 身份闸门（D2）：发现缓存命中前提 = 当前已验证身份与缓存身份一致。
+      getIdentity: () => this.identity,
+    });
+    this.syncEngine.client = this.client;
+
+    // G1：先绑定端口（health 与静态壳立刻可用，浏览器尽早拿到界面），
+    // 认证与身份验证在后台进行；业务路由统一等 authReady，语义与先前一致。
+    this.server = createServer((request, response) => {
+      this.handle(request, response).catch((error) => {
+        this.sendError(response, error);
+      });
+    });
+    // 监听失败（端口被占等）作为启动失败抛出：死因以 startup failed 落盘，而不是变成无上下文的 uncaught exception。
+    await new Promise<void>((resolveListen, rejectListen) => {
+      const onError = (error: Error) => rejectListen(error);
+      this.server!.once("error", onError);
+      this.server!.listen(this.port, "127.0.0.1", () => {
+        this.server!.off("error", onError);
+        resolveListen();
+      });
+    });
+    this.port = (this.server!.address() as { port: number }).port;
+
+    this.scheduler = new SyncScheduler(
+      this,
+      {
+        // heartbeat 只发给订阅了该项目的窗口：它的含义是「这个项目刚成功检查过」。
+        heartbeat: (projectId, info) =>
+          this.broadcastSse(
+            "heartbeat",
+            {
+              at: info.at,
+              lastRoundRequests: info.lastRoundRequests,
+              conditionalHit: info.conditionalHit,
+            },
+            projectId,
+          ),
+        schedule: (projectId, phase) =>
+          this.broadcastSse(
+            "schedule",
+            {
+              projectId,
+              phase: phase.phase,
+              nextSyncInMs: phase.currentIntervalMs,
+              backoffStep: phase.backoffStep,
+            },
+            projectId,
+          ),
+        error: (e) => {
+          // P2：业务错误走 event: error，形状与普通接口逐字段一致；只发给订阅了该项目的窗口。
+          this.broadcastSse(
+            "error",
+            {
+              error: { code: e.code, message: e.message, retryable: true, action: null },
+              backendId: this.backendId,
+            },
+            e.projectId,
+          );
+          // §1d：调度器自身异常 → 发完 error 后关闭流，前端按普通断线重连，不静默挂着。
+          if (e.unexpected) this.closeSseFor(e.projectId);
+        },
+      },
+      this.config.sync?.intervalScale ?? 1,
+    );
+
+    // 后台 links 补齐队列（B1–B7）：图端点即返快照，过期 links 在此补齐并推 SSE 事件。
+    this.linksReconciler = new LinksReconciler({
+      getStore: (projectId) => this.store(projectId),
+      engine: () => this.syncEngine,
+      onReconciled: (event) =>
+        this.broadcastSse(
+          "links-reconciled",
+          {
+            projectId: event.projectId,
+            revision: event.revision,
+            reconciledIids: event.reconciledIids,
+            staleRemaining: event.staleRemaining,
+          },
+          event.projectId,
+        ),
+      onBlocked: (event) =>
+        this.broadcastSse(
+          "links-reconcile-blocked",
+          { projectId: event.projectId, reason: event.reason, retryable: event.retryable },
+          event.projectId,
+        ),
+    });
+
+    // 启动即做一次认证与身份验证（interactive 配额类：用户阻塞等待的读）；失败不致命——
+    // 前端据此给外部处置说明。
+    this.authReady = withUpstreamScope(null, () => this.checkAuth(), {
+      quotaClass: "interactive",
+    }).finally(() => {
+      this.authSettled = true;
+    });
+    return this;
+  }
+
+  /** revision 广播（P10：只在真有变化时发）。同一轮结果被手动刷新与调度轮同时拿到时只广播一次。 */
+  broadcastRevision(projectId: string, result: SyncRoundResult): void {
+    const issues =
+      result.changes.added.length + result.changes.updated.length + result.changes.removed.length;
+    const links = result.changes.linksAdded.length + result.changes.linksRemoved.length;
+    if (issues + links === 0) return;
+    if ((this.lastBroadcastRevision.get(projectId) ?? -1) >= result.revision) return;
+    this.lastBroadcastRevision.set(projectId, result.revision);
+    this.broadcastSse(
+      "revision",
+      {
+        projectId,
+        revision: result.revision,
+        changed: { issues, links },
+        at: new Date().toISOString(),
+      },
+      projectId,
+    );
+  }
+
+  /** 关闭订阅了某项目的 SSE 流（EventSource 会按断线自动重连）。 */
+  private closeSseFor(projectId: string): void {
+    for (const [, client] of this.sseClients) {
+      if (!client.projects.has(projectId)) continue;
+      try {
+        client.response.end();
+      } catch {}
+    }
+  }
+
+  /** 进程退出前落盘：令牌桶与条件请求验证器。 */
+  flush(): void {
+    this.gateway?.flush();
+    this.etags?.flush();
+  }
+
+  /** SSE 广播：targetProjectId 为 null 时发给全部客户端，否则只发给订阅了该项目的。 */
+  private broadcastSse(event: string, data: unknown, targetProjectId: string | null): void {
+    const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    for (const [, client] of this.sseClients) {
+      if (targetProjectId != null && !client.projects.has(targetProjectId)) continue;
+      try {
+        client.response.write(payload);
+      } catch {
+        /* 断开的连接由 close 回调清理 */
+      }
+    }
+  }
+
+  async checkAuth(): Promise<
+    { status: "ready"; identity: Identity } | { status: "error"; error: ApiError }
+  > {
+    try {
+      const auth = this.config.auth;
+      const resolved =
+        auth.adapter === "windows-glab" || auth.adapter === "windows-gh"
+          ? await resolveWindowsCredential(auth, this.apiBase)
+          : await resolveCredential(auth, this.apiBase);
+      if ("error" in resolved && resolved.error) {
+        this.credential = null;
+        this.authError = resolved.error;
+        return { status: "error", error: resolved.error };
+      }
+      const credential = resolved as { token: string; provider: string };
+      const verification = await verifyIdentity(
+        { fetchUser: (cred) => this.client.getCurrentUser(cred.token) as Promise<Identity> },
+        credential,
+        auth.expectedIdentity ?? null,
+      );
+      if ("error" in verification && verification.error) {
+        this.credential = null;
+        this.authError = verification.error;
+        return { status: "error", error: verification.error };
+      }
+      this.credential = credential;
+      this.authError = null;
+      this.identity = (verification as { identity: Identity }).identity;
+      if (!this.config.auth.expectedIdentity) {
+        this.config.auth.expectedIdentity = {
+          id: this.identity.id,
+          username: this.identity.username,
+        };
+        writeBackendConfigPreservingTrustProxy(this.dataDir, this.config);
+      }
+      return { status: "ready", identity: this.identity };
+    } catch (error) {
+      this.credential = null;
+      this.authError = error instanceof ApiError ? error : errors.upstreamUnavailable("内部错误");
+      return { status: "error", error: this.authError };
+    }
+  }
+
+  requireToken(): string {
+    if (this.authError) throw this.authError;
+    if (!this.credential) throw errors.authRequired(this.config.source.baseUrl);
+    return this.credential.token;
+  }
+
+  sendJson(response: ServerResponse, status: number, payload: unknown): void {
+    const body = JSON.stringify(payload);
+    response.writeHead(status, {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+    });
+    response.end(body);
+  }
+
+  sendError(response: ServerResponse, error: unknown): void {
+    if (error instanceof ApiError) {
+      // 认证失效粘住后续请求，直到 /api/auth/check 重新检测；UI 据此给外部处置。
+      if (error.code === "AUTH_EXPIRED" || error.code === "IDENTITY_CHANGED")
+        this.authError = error;
+      this.sendJson(response, error.status, error.payload(this.backendId));
+      return;
+    }
+    const wrapped = errors.upstreamUnavailable((error as Error | undefined)?.message ?? "内部错误");
+    if (!Number((error as { status?: number } | undefined)?.status)) {
+      console.error("[backend] unhandled:", error);
+      this.logger?.error("backend", "unhandled: " + ((error as Error)?.stack ?? String(error)));
+    }
+    this.sendJson(response, 502, wrapped.payload(this.backendId));
+  }
+
+  identityEcho(projectId?: string): Record<string, unknown> {
+    return {
+      backendId: this.backendId,
+      platform: this.platform,
+      identityId: this.identity ? String(this.identity.id) : null,
+      identityUsername: this.identity?.username ?? null,
+      ...(projectId !== undefined ? { projectId: String(projectId) } : {}),
+    };
+  }
+
+  async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const started = Date.now();
+    const url = new URL(request.url ?? "/", `http://127.0.0.1:${this.port}`);
+    const path = url.pathname;
+    const method = request.method ?? "GET";
+    let match: RegExpMatchArray | null;
+
+    // 来源校验（AC-004/K7 不变量）：Host 精确匹配防 DNS rebinding；Origin 头只要出现（含空串）
+    // 就必须同源，防第三方页面 CSRF。全部端点都在它之后，包括 health、静态壳、SSE 与 shutdown。
+    // 代理信任通道（api-mock §5）：带 X-Wayfinder-Proxy 头 → 与 backend.json trustProxy 段精确
+    // 字符串比较；匹配 → 按代理处理（hub 侧已对浏览器执行同标准来源校验）；不符（含重复头拼接）→ 403。
+    const proxyHeaderRaw = request.headers["x-wayfinder-proxy"];
+    let viaProxy = false;
+    if (proxyHeaderRaw !== undefined) {
+      const presented = Array.isArray(proxyHeaderRaw) ? proxyHeaderRaw.join(", ") : proxyHeaderRaw;
+      if (!this.trustProxyToken || presented !== this.trustProxyToken)
+        throw new ApiError(403, "PERMISSION_DENIED", "代理令牌不符");
+      viaProxy = true;
+    }
+    if (
+      !viaProxy &&
+      (request.headers.host !== `127.0.0.1:${this.port}` ||
+        (request.headers.origin !== undefined &&
+          request.headers.origin !== `http://127.0.0.1:${this.port}`))
+    ) {
+      throw new ApiError(403, "PERMISSION_DENIED", "只允许本机同源请求");
+    }
+    // 端口先于认证绑定（G1）：health 与静态壳立刻可用；业务路由等首次认证完成，语义与后置启动一致。
+    const ungated = path === "/api/health" || !path.startsWith("/api/");
+    if (!ungated && this.authReady && !this.authSettled) await this.authReady.catch(() => {});
+    const projectRoute = path.match(/^\/api\/projects\/([^/]+)/);
+    if (projectRoute) {
+      if (this.authError) throw this.authError;
+      const projectId = decodeURIComponent(projectRoute[1]);
+      if (!/^\d+$/.test(projectId) || !this.findProject(projectId))
+        throw errors.notFound("项目不在常用仓库列表");
+      // 已标记非成员的旧记录：保留但不允许继续读取（选择/同步时重新核验并更新标记）。
+      if (this.findProject(projectId)!.membership === false && path !== "/api/projects")
+        throw errors.projectNotMember();
+      if (method === "GET" && this.store(projectId).data.syncState === "forbidden") {
+        // 403 派生是「已撤销」；404 派生按契约不猜——不可用/不可见/权限变化无法区分。
+        const lastCode = this.store(projectId).data.lastError?.code;
+        const message =
+          lastCode === "PROJECT_UNAVAILABLE"
+            ? "项目当前不可读取（不可用、不可见或权限发生变化，404 无法区分）；重新同步检测后才能读取"
+            : "项目访问已撤销；重新同步检测权限后才能读取";
+        throw new ApiError(403, "PERMISSION_DENIED", message);
+      }
+    }
+
+    try {
+      if (path === "/api/health") {
+        return this.sendJson(response, 200, { ok: true, pid: process.pid });
+      }
+      if (path === "/api/events" && method === "GET") {
+        // SSE（api-mock §1）：Accept 必须 text/event-stream，否则 406（§1c）。
+        // 本端点位于 Host/Origin 来源校验之后，不新开绕过它的路由分支（AC-004 不变量）。
+        if (!(request.headers.accept ?? "").includes("text/event-stream")) {
+          throw new ApiError(406, "NOT_ACCEPTABLE", "该端点仅提供 text/event-stream");
+        }
+        const clientId = this.nextSseClientId++;
+        const projects = new Map<string, number>();
+        for (const raw of (url.searchParams.get("projects") ?? "").split(",")) {
+          const projectId = raw.trim();
+          if (!/^\d+$/.test(projectId) || !this.findProject(projectId)) continue;
+          projects.set(projectId, this.scheduler.subscribe(projectId));
+        }
+        response.writeHead(200, {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache",
+          connection: "keep-alive",
+        });
+        response.write(
+          `event: hello\ndata: ${JSON.stringify({ backendId: this.backendId, productVersion: PRODUCT_VERSION, consumers: this.scheduler.totalConsumers() })}\n\n`,
+        );
+        const keepAlive = setInterval(() => {
+          try {
+            response.write(": ping\n\n");
+          } catch {}
+        }, 15000);
+        this.sseClients.set(clientId, { response, projects, keepAlive });
+        request.on("close", () => {
+          clearInterval(keepAlive);
+          this.sseClients.delete(clientId);
+          for (const [projectId, subscriberId] of projects)
+            this.scheduler.unsubscribe(projectId, subscriberId);
+        });
+        return;
+      }
+      if (path === "/api/backend" && method === "GET") {
+        return this.sendJson(response, 200, {
+          ...this.identityEcho(),
+          source: {
+            platform: this.platform,
+            baseUrl: this.config.source.baseUrl,
+            apiBase: this.apiBase,
+            host:
+              this.platform === "github" ? "github.com" : new URL(this.config.source.baseUrl).host,
+          },
+          scope: this.platform === "github" ? "participating-repositories" : "membership",
+          identity: this.identity,
+          auth: {
+            status: this.authError ? "error" : this.credential ? "ready" : "unknown",
+            provider: this.credential?.provider ?? this.config.auth.adapter,
+            account: this.config.auth.account ?? null,
+            expectedIdentity: this.config.auth.expectedIdentity ?? null,
+            error: this.authError
+              ? {
+                  code: this.authError.code,
+                  message: this.authError.message,
+                  action: this.authError.action,
+                }
+              : null,
+          },
+          capabilities: { write: false },
+          listen: { host: "127.0.0.1", port: this.port },
+          versions: { product: PRODUCT_VERSION, node: process.version },
+          startedAt: new Date(this.startedAt).toISOString(),
+          uptimeMs: Date.now() - this.startedAt,
+        });
+      }
+      if (path === "/api/connections" && method === "GET") {
+        // mock ④「切换连接…」：本机登记的连接（一连接 = 平台 + 实例 + 身份 = 一个后端）。
+        return this.sendJson(response, 200, {
+          ...this.identityEcho(),
+          connections: this.listConnections(),
+        });
+      }
+      if (path === "/api/project-discovery/progress" && method === "GET") {
+        return this.sendJson(response, 200, {
+          ...this.identityEcho(),
+          progress: this.client.discoveryProgress?.() ?? null,
+          budgetMs: 3500,
+        });
+      }
+      if (path === "/api/auth/check" && method === "POST") {
+        // 身份核验属 interactive 配额类（C1 分类表）。
+        const result = await withUpstreamScope(null, () => this.checkAuth(), {
+          quotaClass: "interactive",
+        });
+        return this.sendJson(response, 200, {
+          ...this.identityEcho(),
+          auth: {
+            status: result.status,
+            provider: this.credential?.provider ?? this.config.auth.adapter,
+          },
+          identity: this.identity,
+          error:
+            "error" in result && result.error
+              ? {
+                  code: result.error.code,
+                  message: result.error.message,
+                  action: result.error.action,
+                }
+              : null,
+        });
+      }
+      if (path === "/api/diagnostics" && method === "GET") {
+        return this.sendJson(response, 200, {
+          ...this.identityEcho(),
+          pid: process.pid,
+          port: this.port,
+          nodeVersion: process.version,
+          platform: process.platform,
+          arch: process.arch,
+          product: PRODUCT_NAME,
+          productVersion: PRODUCT_VERSION,
+          dataDir: this.dataDir,
+          config: {
+            backendId: this.backendId,
+            source: this.config.source,
+            authAdapter: this.config.auth.adapter,
+          },
+          uptimeSec: Math.round((Date.now() - this.startedAt) / 1000),
+          projects: this.projects.length,
+          schedule: {
+            phase: this.anySchedulePhase(),
+            backoffStep: this.maxBackoffStep(),
+            currentIntervalMs:
+              this.maxBackoffStep() != null
+                ? this.scheduler.ladderMs(this.maxBackoffStep()!)
+                : null,
+            nextSyncAt: this.nextSyncAtIso(),
+            consumers: this.scheduler.totalConsumers(),
+          },
+          rateLimit: this.gatewayRateLimitDiagnostics(),
+          io: {
+            lastRoundWriteCount: this.syncEngine.lastRoundInfo?.writeCount ?? 0,
+            lastRoundWriteBytes: this.lastRoundWriteBytes(),
+            peakRoundWriteBytes: this.peakRoundWriteBytes(),
+            snapshotBytesByProject: this.snapshotBytesByProject(),
+          },
+          upstream: { ...upstreamStats(), steadyBudgetPerHour: STEADY_BUDGET_PER_HOUR },
+          dataRoot: this.deriveDataRoot(),
+          logFile: this.logger?.fileFor(new Date()) ?? null,
+          logsDir: this.logger?.dir ?? null,
+          logRedactions: this.logger?.redactions ?? 0,
+        });
+      }
+      if (path === "/api/diagnostics/package" && method === "POST") {
+        const dataRoot = this.deriveDataRoot();
+        const result = generateDiagnosticsPackage({
+          dataRoot,
+          logsDir: this.logger?.dir,
+          identityDirs: [this.dataDir],
+          outputDir: join(dataRoot, "diagnostics"),
+        });
+        if (!result.ok) throw errors.upstreamUnavailable(result.error ?? "诊断包生成失败");
+        return this.sendJson(response, 200, {
+          ...this.identityEcho(),
+          zipPath: result.zipPath,
+          zipBytes: result.zipBytes ?? null,
+          redactionCount: result.redactionCount,
+          collected: result.collected,
+        });
+      }
+      if (path === "/api/backend/shutdown" && method === "POST") {
+        this.shuttingDown = true;
+        this.sendJson(response, 200, { ok: true, backendId: this.backendId, pid: process.pid });
+        this.logger?.info("backend", "shutdown requested via /api/backend/shutdown");
+        setTimeout(() => {
+          this.stop();
+          if (this.onShutdown) this.onShutdown("shutdown api");
+          else process.exit(0);
+        }, 150);
+        return;
+      }
+      if (path === "/api/projects" && method === "GET") {
+        if (this.authError) throw this.authError;
+        return this.sendJson(response, 200, {
+          ...this.identityEcho(),
+          projects: this.projects.map((p) => {
+            const store = this.stores.get(String(p.id)) ?? this.store(String(p.id));
+            return {
+              ...p,
+              snapshot: {
+                revision: store.revision,
+                lastSuccessAt: store.lastSuccessAt,
+                syncState: store.data.syncState,
+                stale: store.data.syncState === "offline",
+                forbidden: store.data.syncState === "forbidden",
+                counts: { total: store.issueCount },
+                lastError: store.data.lastError,
+              },
+            };
+          }),
+        });
+      }
+      if (path === "/api/project-discovery" && method === "GET") {
+        if (this.authError) throw this.authError;
+        const q = url.searchParams.get("q") ?? "";
+        // 发现冷扫描是个位数请求、用户正阻塞等待的读（C1 分类表：interactive；
+        // SWR 后台复验在 DiscoveryCache 内部以 background 类单独收口）。
+        const result = await withUpstreamScope(null, () => this.client.discoverProjects(q), {
+          quotaClass: "interactive",
+        });
+        return this.sendJson(response, 200, {
+          ...this.identityEcho(),
+          scope: result.scope,
+          query: q,
+          items: result.items,
+          nextCursor: result.nextCursor,
+          discoveryState: result.discoveryState,
+          // SWR 时效（mock ⑨⑩）：界面据此写清「这份列表有多旧、是否正在后台复验」。
+          cache: result.cache ?? null,
+        });
+      }
+      if (path === "/api/project-selection" && method === "POST") {
+        if (this.authError) throw this.authError;
+        const body = await readBody(request);
+        const projectId = String(body.projectId ?? "");
+        const project = this.findProject(projectId);
+        if (!project) throw errors.notFound("项目不在常用仓库列表");
+        const selected = await withUpstreamScope(
+          projectId,
+          async () => {
+            if (!(await this.verifyMembershipAndRecord(projectId))) throw errors.projectNotMember();
+            const access = await this.client.checkIssueAccess(projectId);
+            return access;
+          },
+          { quotaClass: "interactive" },
+        );
+        if (selected.status === "denied") throw errors.issueAccessDenied();
+        if (selected.status === "disabled") throw errors.issuesDisabled();
+        project.issueAccess = selected.status;
+        project.membership = true;
+        this.persistProjects();
+        const store = this.store(projectId);
+        return this.sendJson(response, 200, {
+          ...this.identityEcho(projectId),
+          project,
+          membership: true,
+          issueAccess: selected.status,
+          initialSync: store.syncCount ? "done" : "pending",
+        });
+      }
+      if (path === "/api/projects" && method === "POST") {
+        if (this.authError) throw this.authError;
+        const body = await readBody(request);
+        const address = String(body.address ?? "").trim();
+        if (!address) throw errors.invalidProjectAddress("地址为空");
+        const projectPath = this.parseProjectPath(address);
+        // 添加项目 = 用户阻塞等待的少量读（C1 分类表：interactive）。
+        const record = await withUpstreamScope(
+          null,
+          async (): Promise<ProjectRecord> => {
+            let project;
+            try {
+              project = await this.client.getProject(projectPath);
+            } catch (error) {
+              if (error instanceof ApiError && error.code === "PROJECT_UNAVAILABLE") {
+                throw errors.projectUnavailable();
+              }
+              throw error;
+            }
+            // 幂等重加命中 304（detail 与上次逐字相同）：已登记项目沿用记录（跳过重复核验）；
+            // 未登记（上次 add 被拒）则强制重取完整报文走全量判定。
+            let projectDetail: GitLabProject | GitHubRepo;
+            if ((project as { notModified?: boolean }).notModified === true) {
+              const existing = this.findProjectByPath(projectPath);
+              if (existing) {
+                const record = this.findProject(String(existing.id));
+                if (record) return record;
+              }
+              project = await this.client.getProject(projectPath, { fresh: true });
+              projectDetail = project as GitLabProject | GitHubRepo;
+            } else {
+              projectDetail = project as GitLabProject | GitHubRepo;
+            }
+            if (this.platform === "github") {
+              if ((await this.githubMembershipOf(projectDetail.id)) === false)
+                throw errors.projectNotMember();
+            } else if (!this.isMemberProject(projectDetail)) {
+              throw errors.projectNotMember();
+            }
+
+            if (
+              this.platform === "github"
+                ? (project as { has_issues?: boolean }).has_issues === false
+                : (project as { issues_enabled?: boolean }).issues_enabled === false
+            )
+              throw errors.issuesDisabled();
+            const access = await this.client.checkIssueAccess(String(projectDetail.id));
+            if (access.status === "denied") throw errors.issueAccessDenied();
+            const record: ProjectRecord = {
+              id: projectDetail.id,
+              path:
+                this.platform === "github"
+                  ? (project as { full_name: string }).full_name
+                  : (project as { path_with_namespace: string }).path_with_namespace,
+              name:
+                this.platform === "github"
+                  ? (project as { full_name: string }).full_name
+                  : ((project as { name_with_namespace?: string | null }).name_with_namespace ??
+                    (project as { path_with_namespace: string }).path_with_namespace),
+              webUrl:
+                this.platform === "github"
+                  ? ((project as { html_url?: string }).html_url ?? "")
+                  : ((project as { web_url?: string }).web_url ?? ""),
+              platform: this.platform,
+              membership: true,
+              issueAccess: access.status,
+              addedAt: new Date().toISOString(),
+              membershipCheckedAt: new Date().toISOString(),
+            };
+            if (!this.findProject(String(record.id))) {
+              this.projects.push(record);
+              writeJsonAtomic(this.projectsFile, this.projects);
+            }
+            return record;
+          },
+          { quotaClass: "interactive" },
+        );
+        return this.sendJson(response, 200, {
+          ...this.identityEcho(String(record.id)),
+          project: record,
+        });
+      }
+      if ((match = path.match(/^\/api\/projects\/([^/]+)$/))) {
+        const projectId = decodeURIComponent(match[1]);
+        if (method === "DELETE") {
+          this.projects = this.projects.filter((p) => String(p.id) !== String(projectId));
+          writeJsonAtomic(this.projectsFile, this.projects);
+          return this.sendJson(response, 200, { ...this.identityEcho(projectId), removed: true });
+        }
+        if (method === "GET") {
+          const project = this.findProject(projectId);
+          if (!project) throw errors.notFound("项目不在常用仓库列表");
+          const store = this.store(projectId);
+          const issues = store.issues();
+          return this.sendJson(response, 200, {
+            ...this.identityEcho(projectId),
+            project,
+            snapshot: {
+              revision: store.revision,
+              lastSuccessAt: store.lastSuccessAt,
+              syncState: store.data.syncState,
+              stale: store.data.syncState === "offline",
+              forbidden: store.data.syncState === "forbidden",
+              counts: {
+                total: issues.length,
+                open: issues.filter((i) => i.state === "opened").length,
+                closed: issues.filter((i) => i.state === "closed").length,
+                maps: issues.filter((i) => i.labels.includes("wayfinder:map")).length,
+              },
+              lastError: store.data.lastError,
+            },
+          });
+        }
+      }
+      if ((match = path.match(/^\/api\/projects\/([^/]+)\/sync$/)) && method === "POST") {
+        const projectId = decodeURIComponent(match[1]);
+        if (this.authError) throw this.authError;
+        if (!this.findProject(projectId)) throw errors.notFound("项目不在常用仓库列表");
+        // 成员核验按轮次来源分流：手动刷新（用户动作）全量核验（M1 冻结行为，detail 条件请求
+        // 失权即 200 可检出）；自动/调度轮走失败路径（省一轮 detail，空闲 304 轮以 1 次请求收工）。
+        const manualRound = true; // 占位：body 读取后判定
+        void manualRound;
+        const body = await readBody(request).catch(() => ({}) as Record<string, unknown>);
+        if (String(body.reason ?? "auto") === "manual" || String(body.reason ?? "") === "full") {
+          if (!(await this.verifyMembershipAndRecord(projectId))) throw errors.projectNotMember();
+        } else if (this.findProject(projectId)!.membership === false) {
+          throw errors.projectNotMember();
+        }
+        const store = this.store(projectId);
+        let result;
+        try {
+          result = await this.syncEngine.sync(projectId, store, {
+            reason: (body.reason as string) ?? "auto",
+          });
+        } catch (error) {
+          const classified = await this.reverifyGithubOnUnavailable(projectId, error as Error);
+          if (classified !== error) throw classified;
+          throw await this.reverifyGitLabOnUnavailable(projectId, error as Error);
+        }
+        const changedCount =
+          result.changes.added.length +
+          result.changes.updated.length +
+          result.changes.removed.length +
+          result.changes.linksAdded.length +
+          result.changes.linksRemoved.length;
+        this.scheduler?.notifyExternalRound(projectId, changedCount);
+        // B3：同步轮后 updatedAt 变化的既有节点 links 转过期，自动进后台补齐队列（不阻塞本轮返回）。
+        // 只入队 updated：全量轮新增的 issue 属 B4 冷启动（图打开时按范围补齐），避免万级项目
+        // 首轮同步后立刻抽干 background 令牌桶（其余后台负载将被饿死）。
+        const staleAfterRound = staleIidsOf(store, [...new Set(result.changes.updated)]);
+        if (staleAfterRound.length) this.linksReconciler.enqueue(projectId, staleAfterRound);
+        if (changedCount > 0) this.broadcastRevision(projectId, result);
+        else
+          this.broadcastSse(
+            "heartbeat",
+            {
+              at: new Date().toISOString(),
+              lastRoundRequests: result.requests.upstream ?? null,
+              conditionalHit: result.requests.notModified === true,
+            },
+            projectId,
+          );
+        return this.sendJson(response, 200, {
+          ...this.identityEcho(projectId),
+          revision: result.revision,
+          lastSuccessAt: result.lastSuccessAt,
+          full: result.full,
+          requests: result.requests,
+          summary: result.summary,
+          changes: {
+            added: [...new Set(result.changes.added)],
+            updated: [...new Set(result.changes.updated)],
+            removed: [...new Set(result.changes.removed)],
+            stateChanges: result.changes.stateChanges,
+            linksAdded: result.changes.linksAdded,
+            linksRemoved: result.changes.linksRemoved,
+          } satisfies SyncChanges,
+        });
+      }
+      if ((match = path.match(/^\/api\/projects\/([^/]+)\/synclog$/)) && method === "GET") {
+        const projectId = decodeURIComponent(match[1]);
+        const entries = this.syncLog.entries
+          .filter((e) => String(e.projectId) === String(projectId))
+          .slice(-50);
+        return this.sendJson(response, 200, { ...this.identityEcho(projectId), entries });
+      }
+      if ((match = path.match(/^\/api\/projects\/([^/]+)\/issues$/)) && method === "GET") {
+        const projectId = decodeURIComponent(match[1]);
+        if (this.authError) throw this.authError;
+        const store = this.store(projectId);
+        const params = Object.fromEntries(url.searchParams) as unknown as SearchParams;
+        const result = searchResponse(store, this.identity?.username ?? "", params);
+        return this.sendJson(response, 200, {
+          ...this.identityEcho(projectId),
+          ...result,
+          syncedAt: store.lastSuccessAt,
+          syncState: store.data.syncState,
+          lastError: store.data.lastError,
+        });
+      }
+      if ((match = path.match(/^\/api\/projects\/([^/]+)\/issues\/(\d+)$/)) && method === "GET") {
+        const projectId = decodeURIComponent(match[1]);
+        const iid = Number(match[2]);
+        if (this.authError) throw this.authError;
+        const store = this.store(projectId);
+        const project = this.findProject(projectId);
+        const entry = store.issue(iid);
+        if (!entry) throw errors.notFound(`#${iid} 不在当前快照；可能尚未同步或已删除`);
+        // 讨论按需拉取；issue 更新后重新拉。notes 与单点 links 补齐保留读端点内联
+        //（B8：单请求、有界、走 interactive 配额类——明确记录而非遗漏）。
+        const detail = await withUpstreamScope(
+          projectId,
+          async () => {
+            const refresh = url.searchParams.get("refresh") === "notes";
+            if (!entry.notes || entry.notesFetchedAtKey !== entry.updatedAt || refresh) {
+              const rawNotes = (await this.client.getNotes(projectId, iid)) as {
+                system?: boolean;
+                body: string | null;
+                created_at: string;
+                author?: { username?: string } | null;
+              }[];
+              entry.notes = rawNotes
+                .filter((n) => n.system !== true && n.body !== null)
+                .map((n) => ({
+                  author: n.author?.username ?? "",
+                  createdAt: n.created_at,
+                  body: n.body ?? "",
+                }));
+              entry.notesCount = entry.notes.length;
+              entry.notesFetchedAtKey = entry.updatedAt;
+              store.persist();
+            }
+            await this.syncEngine.ensureLinksForScope(projectId, store, [iid]);
+            return this.buildIssueDetail(store, project, entry);
+          },
+          { quotaClass: "interactive" },
+        );
+        return this.sendJson(response, 200, {
+          ...this.identityEcho(projectId),
+          issue: detail,
+          syncedAt: store.lastSuccessAt,
+          revision: store.revision,
+        });
+      }
+      if ((match = path.match(/^\/api\/projects\/([^/]+)\/maps$/)) && method === "GET") {
+        const projectId = decodeURIComponent(match[1]);
+        const store = this.store(projectId);
+        const maps = store
+          .issues()
+          .filter((entry) => entry.labels.includes("wayfinder:map"))
+          .map((entry) => ({ iid: entry.iid, title: entry.title, state: entry.state }))
+          .sort((a, b) => a.iid - b.iid);
+        return this.sendJson(response, 200, { ...this.identityEcho(projectId), maps });
+      }
+      if ((match = path.match(/^\/api\/projects\/([^/]+)\/graph$/)) && method === "GET") {
+        const projectId = decodeURIComponent(match[1]);
+        if (this.authError) throw this.authError;
+        const store = this.store(projectId);
+        const focus = Number(url.searchParams.get("focus"));
+        // 快照优先（B1）：本地快照即返，不等上游；过期 links 转后台补齐队列（C1：批量补齐=background）。
+        const result = graphScope(store, focus);
+        if (!result.target) throw errors.notFound(`#${focus} 不在当前快照`);
+        const stale = staleIidsOf(
+          store,
+          result.nodes.map((n) => n.iid),
+        );
+        const queueState = this.linksReconciler.enqueue(projectId, stale);
+        const project = this.findProject(projectId);
+        return this.sendJson(response, 200, {
+          ...this.identityEcho(projectId),
+          project: project
+            ? { path: project.path, name: project.name, webUrl: project.webUrl }
+            : null,
+          snapshot: {
+            revision: store.revision,
+            lastSuccessAt: store.lastSuccessAt,
+            syncState: store.data.syncState,
+          },
+          scope: result.scope,
+          focus: {
+            iid: result.target.iid,
+            title: result.target.title,
+            state: result.target.state,
+            isMap: result.isMap,
+            mapIid: result.target.mapIid,
+          },
+          nodes: result.nodes,
+          edges: result.edges,
+          links: {
+            staleCount: stale.length,
+            staleIids: stale.slice(0, STALE_IIDS_CAP),
+            truncated: stale.length > STALE_IIDS_CAP,
+            reconciling: queueState.pendingCount > 0 || queueState.draining,
+          },
+        });
+      }
+      if (!path.startsWith("/api/")) {
+        return serveStatic(this.webRoot, request, response, path);
+      }
+      throw errors.notFound(`未知接口 ${method} ${path}`);
+    } finally {
+      if (!path.startsWith("/api/health")) {
+        console.log(
+          `[backend] ${method} ${path} -> ${response.statusCode} ${Date.now() - started}ms`,
+        );
+        if (response.statusCode >= 500)
+          this.logger?.warn(
+            "backend",
+            `${method} ${path} -> ${response.statusCode} ${Date.now() - started}ms`,
+          );
+      }
+    }
+  }
+
+  /** 地址解析：URL（host 须匹配绑定实例）或 owner/repo、team/project 形式路径。 */
+  parseProjectPath(address: string): string {
+    if (/^https?:\/\//i.test(address)) {
+      let parsed: URL;
+      try {
+        parsed = new URL(address);
+      } catch {
+        throw errors.invalidProjectAddress("地址不是合法 URL");
+      }
+      const boundHost =
+        this.platform === "github" ? "github.com" : new URL(this.config.source.baseUrl).host;
+      if (parsed.host !== boundHost) {
+        throw errors.invalidProjectAddress(
+          `该地址属于 ${parsed.host}，当前后端绑定 ${boundHost}（${this.platform}）；请打开对应后端或修改地址`,
+        );
+      }
+      const path = parsed.pathname.replace(/^\/|\/$/g, "");
+      if (!path) throw errors.invalidProjectAddress("地址中没有项目路径");
+      return path;
+    }
+    if (/^[\w.-]+\/[\w./-]+$/.test(address)) return address.replace(/^\/+|\/+$/g, "");
+    throw errors.invalidProjectAddress(
+      this.platform === "github"
+        ? "请输入 owner/repo 或 https://github.com/owner/repo 形式的地址"
+        : "请输入项目路径或当前实例的项目地址",
+    );
+  }
+
+  /** GitLab 成员判定：detail 报文的 permissions 任一非空即成员；公开可见不等于成员。 */
+  isMemberProject(project: unknown): boolean {
+    const permissions = (
+      project as
+        | { permissions?: { project_access?: unknown; group_access?: unknown } | null }
+        | undefined
+    )?.permissions;
+    return Boolean(permissions && (permissions.project_access || permissions.group_access));
+  }
+
+  /** GitHub 成员判定：缓存未命中时强制刷新参与集合一次再判（区分失权与陈旧缓存）。 */
+  async githubMembershipOf(projectId: string | number): Promise<boolean | null> {
+    const github = this.client as unknown as {
+      loadParticipating(opts?: {
+        force?: boolean;
+      }): Promise<{ id: number | string; full_name?: string }[]>;
+    };
+    const check = (repos: { id: number | string }[] | null) =>
+      repos ? repos.some((r) => String(r.id) === String(projectId)) : null;
+    let member = check(await github.loadParticipating().catch(() => null));
+    if (member === false)
+      member = check(await github.loadParticipating({ force: true }).catch(() => null));
+    return member;
+  }
+
+  /** 标记非成员（记录保留，读取统一受限）。 */
+  markNonMember(projectId: string): void {
+    const record = this.findProject(projectId);
+    if (record && record.membership !== false) {
+      record.membership = false;
+      record.issueAccess = "unavailable-or-unknown";
+      this.persistProjects();
+    }
+  }
+
+  /** 选择/同步前重验成员身份：非成员旧记录保留（不删除），但标记并拒绝继续读取。 */
+  async verifyMembershipAndRecord(projectId: string): Promise<boolean> {
+    const record = this.findProject(projectId);
+    if (!record) return true;
+    let member: boolean | null = null;
+    if (this.platform === "github") {
+      member = await this.githubMembershipOf(projectId);
+    } else {
+      // 成员判定必须取全量报文：304 只说明「与上次响应同体」，而上次响应可能正是失权后的。
+      const detail = await this.client.getProject(projectId, { fresh: true }).catch(() => null);
+      member =
+        detail && !(detail as { notModified?: boolean }).notModified
+          ? this.isMemberProject(detail)
+          : null;
+    }
+    if (member === false) {
+      this.markNonMember(projectId);
+      return false;
+    }
+    return true;
+  }
+
+  /** GitLab 同步遇 403/404（不可读/不可见）时重验成员身份：确认失权则标记并按 PROJECT_NOT_MEMBER 拒绝。 */
+  async reverifyGitLabOnUnavailable(projectId: string, error: unknown): Promise<unknown> {
+    if (
+      this.platform === "github" ||
+      !(error instanceof ApiError) ||
+      ![403, 404].includes(error.status)
+    )
+      return error;
+    const detail = await this.client.getProject(projectId, { fresh: true }).catch(() => null);
+    if (
+      detail &&
+      !(detail as { notModified?: boolean }).notModified &&
+      !this.isMemberProject(detail)
+    ) {
+      this.markNonMember(projectId);
+      return errors.projectNotMember();
+    }
+    return error;
+  }
+
+  /** GitHub 同步遇 404（不可用/不可见）时区分「已移出参与集合」：强制刷新参与集合重判，
+   * 确认失权则标记记录并按 PROJECT_NOT_MEMBER 拒绝，不让陈旧缓存继续放行。 */
+  async reverifyGithubOnUnavailable(projectId: string, error: unknown): Promise<unknown> {
+    if (
+      this.platform !== "github" ||
+      !(error instanceof ApiError) ||
+      error.code !== "PROJECT_UNAVAILABLE"
+    )
+      return error;
+    const github = this.client as unknown as {
+      loadParticipating(opts?: { force?: boolean }): Promise<{ id: number | string }[]>;
+    };
+    const repos = await github.loadParticipating({ force: true }).catch(() => null);
+    if (repos && !repos.some((r) => String(r.id) === String(projectId))) {
+      this.markNonMember(projectId);
+      return errors.projectNotMember();
+    }
+    return error;
+  }
+
+  persistProjects(): void {
+    writeJsonAtomic(this.projectsFile, this.projects);
+  }
+
+  sourceUrlFor(project: ProjectRecord | null, entry: { iid: number; webUrl: string }): string {
+    if (!project) return entry.webUrl;
+    if (this.platform === "github")
+      return `${project.webUrl.replace(/\/$/, "")}/issues/${entry.iid}`;
+    return `${project.webUrl.replace(/\/$/, "")}/-/issues/${entry.iid}`;
+  }
+
+  buildIssueDetail(
+    store: ProjectStore,
+    project: ProjectRecord | null,
+    entry: NonNullable<ReturnType<ProjectStore["issue"]>>,
+  ) {
+    const map = entry.mapIid != null ? store.issue(entry.mapIid) : null;
+    const relations: Record<string, unknown>[] = [];
+    // GitHub 原生父子（sub-issues）：与正文 Wayfinder 归属是两个来源，分别展示不互相覆盖。
+    if (entry.nativeParent != null) {
+      const parent = store.issue(entry.nativeParent);
+      relations.push({
+        kind: "native-parent",
+        iid: entry.nativeParent,
+        title: parent?.title ?? null,
+        state: parent?.state ?? null,
+        missing: !parent,
+        evidence: "GitHub 原生父 Issue（sub-issues）；与正文 Map 归属相互独立",
+      });
+    }
+    for (const childNumber of entry.nativeChildren ?? []) {
+      const child = store.issue(childNumber);
+      relations.push({
+        kind: "native-child",
+        iid: childNumber,
+        title: child?.title ?? null,
+        state: child?.state ?? null,
+        missing: !child,
+        evidence: "GitHub 原生子 Issue（sub-issues）",
+      });
+    }
+    if (map) {
+      relations.push({
+        kind: "map",
+        iid: map.iid,
+        title: map.title,
+        state: map.state,
+        evidence: `#${entry.iid} 正文 Part of #${map.iid}`,
+      });
+    }
+    if (kindOfLabels(entry.labels) === "map") {
+      for (const child of store.issues().filter((x) => x.mapIid === entry.iid)) {
+        relations.push({
+          kind: "child",
+          iid: child.iid,
+          title: child.title,
+          state: child.state,
+          evidence: `#${child.iid} 正文 Part of #${entry.iid}`,
+        });
+      }
+    }
+    const blocks = blockingEdges(store, this.platform);
+    for (const edge of blocks.filter((edge2) => edge2.to === entry.iid)) {
+      const blockerIid = edge.from;
+      const blocker = store.issue(blockerIid);
+      relations.push({
+        kind: "blocked-by",
+        iid: blockerIid,
+        title: blocker?.title ?? null,
+        state: blocker?.state ?? null,
+        missing: !blocker,
+        external: blocker ? blocker.mapIid !== entry.mapIid : null,
+        evidence: edge.source.text,
+      });
+    }
+    const blockedByIndex = new Map<number, ReturnType<ProjectStore["issue"]>>();
+    for (const other of store.issues()) {
+      if (blocks.some((edge2) => edge2.from === entry.iid && edge2.to === other.iid))
+        blockedByIndex.set(other.iid, other);
+    }
+    for (const other of blockedByIndex.values()) {
+      relations.push({
+        kind: "blocks",
+        iid: other!.iid,
+        title: other!.title,
+        state: other!.state,
+        evidence: blocks.find((edge2) => edge2.from === entry.iid && edge2.to === other!.iid)!
+          .source.text,
+      });
+    }
+    for (const neighbor of store.relatesNeighbors(entry.iid)) {
+      const other = store.issue(neighbor);
+      relations.push({
+        kind: "relates",
+        iid: neighbor,
+        title: other?.title ?? null,
+        state: other?.state ?? null,
+        missing: !other,
+        evidence:
+          this.platform === "github"
+            ? "GitHub 关联（无向，不等于阻塞）"
+            : "GitLab 原生关联（无向，不等于阻塞）",
+      });
+    }
+    if (this.platform === "github") {
+      for (const link of entry.externalLinks ?? []) {
+        relations.push({
+          kind:
+            link.kind === "blocking"
+              ? "blocks"
+              : link.kind === "blocked-by"
+                ? "blocked-by"
+                : "native-child",
+          iid: link.number,
+          title: link.title,
+          state: link.state,
+          crossProject: true,
+          external: true,
+          sourceUrl: link.htmlUrl ?? null,
+          evidence: `GitHub 原生关系 · 跨仓库 ${link.repoUrl || "未知仓库"}`,
+        });
+      }
+    } else {
+      for (const link of entry.externalLinks ?? [])
+        relations.push({
+          ...link,
+          kind:
+            link.linkType === "blocks"
+              ? "blocks"
+              : ["is_blocked_by", "blocked_by"].includes(link.linkType ?? "")
+                ? "blocked-by"
+                : "relates",
+          crossProject: true,
+          external: true,
+          evidence: `GitLab 原生关系 · 项目 ${link.projectId}`,
+        });
+    }
+    return {
+      iid: entry.iid,
+      title: entry.title,
+      state: entry.state,
+      labels: entry.labels,
+      type: kindOfLabels(entry.labels),
+      assignee: entry.assignee,
+      updatedAt: entry.updatedAt,
+      createdAt: entry.createdAt,
+      description: entry.description,
+      notes: entry.notes ?? [],
+      notesCount: entry.notesCount,
+      mapIid: entry.mapIid,
+      nativeParent: entry.nativeParent ?? null,
+      nativeChildren: entry.nativeChildren ?? [],
+      blockers: entry.blockers,
+      relations,
+      sourceUrl: this.sourceUrlFor(project, entry),
+      project: project
+        ? { id: project.id, path: project.path, name: project.name, platform: this.platform }
+        : null,
+    };
+  }
+
+  /** 配额诊断（api-mock §7 / C3）：双池各自参数 + 共享 retryAfterUntil + per-class 等待直方图；
+   * 旧单桶字段（bucket/inflight/wasLoadClamped）归入 background 段，不静默删。 */
+  private gatewayRateLimitDiagnostics(): Record<string, unknown> {
+    const state = this.gateway?.state();
+    if (!state) return {};
+    return {
+      retryAfterUntil: state.retryAfterUntil,
+      interactive: state.interactive,
+      background: {
+        ...state.background,
+        bucket: `${this.platform}:${new URL(this.config.source.baseUrl).host}`,
+        upstreamRemaining: null,
+      },
+    };
+  }
+
+  /** 数据根：数据目录在 identities/<x> 下时取其上两级，否则即数据目录本身。 */
+  private deriveDataRoot(): string {
+    const parent = dirname(this.dataDir);
+    return basename(parent) === "identities" ? dirname(parent) : this.dataDir;
+  }
+
+  /** 登记表里的连接（只列身份目录下的后端，旧包遗留条目不算连接）；pid 存在性检查不发信号。 */
+  private listConnections(): {
+    backendId: string;
+    platform: string;
+    host: string;
+    identityId: string;
+    identityUsername: string;
+    port: number;
+    productVersion: string | null;
+    running: boolean;
+    current: boolean;
+  }[] {
+    const dataRoot = this.deriveDataRoot();
+    const identitiesDir = join(dataRoot, "identities");
+    let registry: { backends?: Record<string, unknown>[] } = {};
+    try {
+      registry = JSON.parse(readFileSync(join(dataRoot, "backends.json"), "utf8"));
+    } catch {}
+    const out = (registry.backends ?? [])
+      .filter(
+        (b) => typeof b.dataDir === "string" && dirname(b.dataDir as string) === identitiesDir,
+      )
+      .map((b) => ({
+        backendId: String(b.backendId ?? ""),
+        platform: String(b.platform ?? ""),
+        host: String(b.host ?? ""),
+        identityId: String(b.identityId ?? ""),
+        identityUsername: String(b.identityUsername ?? ""),
+        port: Number(b.port ?? 0),
+        productVersion: (b.productVersion as string | undefined) ?? null,
+        running: b.backendId === this.backendId ? true : pidAlive(Number(b.pid)),
+        current: b.backendId === this.backendId,
+      }));
+    if (!out.some((c) => c.current)) {
+      out.unshift({
+        backendId: this.backendId,
+        platform: this.platform,
+        host: this.platform === "github" ? "github.com" : new URL(this.config.source.baseUrl).host,
+        identityId: this.identity ? String(this.identity.id) : "",
+        identityUsername: this.identity?.username ?? "",
+        port: this.port,
+        productVersion: PRODUCT_VERSION,
+        running: true,
+        current: true,
+      });
+    }
+    return out;
+  }
+
+  private lastRoundWriteBytes(): number {
+    if (!this.syncEngine.lastRoundInfo) return 0;
+    const store = this.stores.get(this.syncEngine.lastRoundInfo.projectId);
+    return store ? store.lastWriteBytes : 0;
+  }
+
+  private peakRoundWriteBytes(): number {
+    let peak = 0;
+    for (const store of this.stores.values()) peak = Math.max(peak, store.lastWriteBytes);
+    return peak;
+  }
+
+  private snapshotBytesByProject(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const [projectId, store] of this.stores) {
+      try {
+        out[projectId] = statSync(store.file).size;
+      } catch {
+        /* 快照尚未落盘 */
+      }
+    }
+    return out;
+  }
+
+  private anySchedulePhase(): "active" | "backoff" | "idle" {
+    let phase: "active" | "backoff" | "idle" = "idle";
+    for (const project of this.projects) {
+      const p = this.scheduler?.phaseOf(String(project.id));
+      if (p?.phase === "active") return "active";
+      if (p?.phase === "backoff") phase = "backoff";
+    }
+    return phase;
+  }
+
+  private maxBackoffStep(): number | null {
+    let max: number | null = null;
+    for (const project of this.projects) {
+      const phase = this.scheduler?.phaseOf(String(project.id));
+      if (phase && phase.phase !== "idle") max = Math.max(max ?? 0, phase.backoffStep);
+    }
+    return max;
+  }
+
+  private nextSyncAtIso(): string | null {
+    let earliest: number | null = null;
+    for (const project of this.projects) {
+      const phase = this.scheduler?.phaseOf(String(project.id));
+      if (phase?.nextSyncAt) {
+        const at = Date.parse(phase.nextSyncAt);
+        earliest = earliest == null ? at : Math.min(earliest, at);
+      }
+    }
+    return earliest == null ? null : new Date(earliest).toISOString();
+  }
+
+  stop(): void {
+    this.shuttingDown = true;
+    this.scheduler?.stop();
+    this.linksReconciler?.stop();
+    for (const [, client] of this.sseClients) {
+      clearInterval(client.keepAlive);
+      try {
+        client.response.end();
+      } catch {}
+    }
+    this.sseClients.clear();
+    this.server?.close();
+    this.flush();
+  }
+}
+
+export { searchResponse, toRow, filterIssues };

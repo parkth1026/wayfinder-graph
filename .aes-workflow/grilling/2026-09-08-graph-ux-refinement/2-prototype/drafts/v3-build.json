@@ -1,0 +1,50 @@
+{
+  "builtAt": "2026-09-08T17:38:59.899Z",
+  "output": "G:\\GIT\\AI_WorkFlow\\aes-agent-manual\\.aes-workflow\\grilling\\2026-09-08-graph-ux-refinement\\2-prototype\\drafts\\v3-mock.html",
+  "bytes": 6862559,
+  "sha256": "824af841bd752781ee4583054a2c0c9bcaf628a5eb3daa0d0282a171aad1cbfb",
+  "repos": 28,
+  "issues": 10657,
+  "edges": 1271,
+  "sourceFiles": [
+    {
+      "name": "template.html",
+      "sha256": "30f13dd9d5f6b7eb926475cd09e04c7fdff81aba4cb97254ac1f3e254941676a"
+    },
+    {
+      "name": "app.css",
+      "sha256": "d2f27de664b51f5752404cc41b179940c70a8bca51d33dc9190a81e4c8d5a98b"
+    },
+    {
+      "name": "graph.css",
+      "sha256": "d58c66be5a0771019fd1ffd9ad27e10da3ef7defe576f5073c946fc30335dbe1"
+    },
+    {
+      "name": "model.js",
+      "sha256": "f030baf55a91e4fcf76c9979794675e5086f639ed23ec6c4036ec550f5d373ea"
+    },
+    {
+      "name": "graph.js",
+      "sha256": "a92facbcfbe7f1e6cff2f14d52a3e24a7c553557211e5a5aab8a0e62e5ec7783"
+    },
+    {
+      "name": "app.js",
+      "sha256": "a45cecb18f32f8fb99aa15effa0457042f4da3a0c0b8b40709fb2f2951d16d2b"
+    },
+    {
+      "name": "data.json",
+      "sha256": "69e1015597a604866cd7d9e98c57a6db1d34436eba4b63882fa191218108b65e"
+    }
+  ],
+  "libraries": [
+    {
+      "name": "marked 18.0.5",
+      "sha256": "2dc4769dfde29f51c7aca1a539c6407c789c8ea644cf8b7d01ded28a9c1d800b"
+    },
+    {
+      "name": "DOMPurify 3.4.15",
+      "sha256": "f263b05369e050fa175d4ecb9c9358eb4253602d510297adfb31df48b2f1c4d5"
+    }
+  ],
+  "status": "DRAFT_UNCONFIRMED"
+}

@@ -1,0 +1,24 @@
+# verify @ 2026-09-10T19:25:48Z
+# cwd: G:\GIT\AI_WorkFlow\aes-agent-manual
+# 契约修订后复跑（审查修订：断言覆盖面、门禁分级、来源校验、改名断层、一处实测更正）
+
+[FAIL] AC-001  exit=2  $ node products/graph/acceptance/run.mjs --suite identity --run-id ac001 --output .aes-agents/wayfinder-verify/ac001.json
+         unknown suite: identity
+[FAIL] AC-002  exit=2  $ node products/graph/acceptance/run.mjs --suite budget --run-id ac002 --output .aes-agents/wayfinder-verify/ac002.json
+         unknown suite: budget
+[FAIL] AC-003  exit=1  $ node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs performance
+         unknown suite: ux-performance
+         FAIL: fresh ux-performance assertions have not passed (new UX suite may not yet be implemented)
+[FAIL] AC-003 [A·内嵌]  exit=2  $ node products/graph/acceptance/run.mjs --suite latency --run-id ac003 --output .aes-agents/wayfinder-verify/ac003.json
+         unknown suite: latency
+[FAIL] AC-004  exit=2  $ node products/graph/acceptance/run.mjs --suite scheduling --run-id ac004 --output .aes-agents/wayfinder-verify/ac004.json
+         unknown suite: scheduling
+[FAIL] AC-005  exit=2  $ node products/graph/acceptance/run.mjs --suite supportability --run-id ac005 --output .aes-agents/wayfinder-verify/ac005.json
+         unknown suite: supportability
+[FAIL] AC-006  exit=2  $ node products/graph/acceptance/run.mjs --suite ruler --run-id ac006 --output .aes-agents/wayfinder-verify/ac006.json
+         unknown suite: ruler
+[FAIL] AC-007  exit=2  $ node products/graph/acceptance/run.mjs --suite typing --run-id ac007 --output .aes-agents/wayfinder-verify/ac007.json
+         unknown suite: typing
+
+绿 0 / 红 8 / 跑不起来 0
+另有 2 段非 [A] 档没跑：AC-001 [D]·内嵌、AC-005 [C]·内嵌

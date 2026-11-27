@@ -1,0 +1,1711 @@
+<!-- 确认版 · 锁定 | 用户确认 2026-09-11T18:30:00Z
+     执行 Agent 改的是产品，不是这份对照物。基准替换必须回契约阶段。 -->
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>wayfinder-graph · 后端产品化界面差异（草稿 v2）</title>
+    <style>
+      /* ===================================================================
+   配色基准（v2 变更）：products/graph/web-src/styles.css —— 实际发行产品
+   不再使用 2026-09-08-graph-ux-refinement 冻结 V3 的 #171717 一套。
+   理由：这份 mock 要和用户双击真实看到的界面一致，否则无法逐处质疑改动点。
+   V3 与实发之间的偏离（配色/字号/布局）是已知项，归属 M2，见文件末尾。
+
+   组件结构、栅格、圆角、间距、断点仍全部沿用 V3 冻结基准，一处未动。
+   =================================================================== */
+      :root {
+        color-scheme: dark;
+        /* ↓↓↓ 原样搬自 products/graph/web-src/styles.css 的 :root ↓↓↓ */
+        --bg: #111215;
+        --surface: #191b20;
+        --hover: #252934;
+        --line: #30343e;
+        --text: #edf0f7;
+        --muted: #a8b1c2;
+        --blue: #92b4ff;
+        --accent: #315bc5;
+        --green: #8edaba;
+        --amber: #edc37b;
+        --red: #ffa3ad;
+        /* ↑↑↑ 以上为实发产品整套自定义属性 ↑↑↑ */
+        /* V3 组件 CSS 里用到、但实发文件里没有同名变量的三个，在此别名到实发值 */
+        --fg: var(--text);
+        --raised: var(--surface);
+        --purple: #c5bcf8;
+        --danger: var(--red);
+        --scale: 1;
+        font:
+          13px/1.5 -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+      }
+      button,
+      input,
+      select,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--raised);
+        padding: 6px 10px;
+        cursor: pointer;
+        min-height: 32px;
+      }
+      button:hover {
+        background: var(--hover);
+        border-color: #71809c;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      button.primary {
+        background: var(--accent);
+        border-color: #6f95f1;
+        color: #fff;
+      }
+      button.active {
+        background: #2c3a59;
+        border-color: #6f95f1;
+        color: #dce7ff;
+      }
+      .ghost {
+        background: transparent;
+      }
+      .icon {
+        padding: 5px 8px;
+      }
+      button:focus-visible,
+      a:focus-visible,
+      input:focus-visible,
+      select:focus-visible {
+        outline: 2px solid var(--blue);
+        outline-offset: 2px;
+      }
+      input,
+      select,
+      textarea {
+        background: #121418;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        padding: 7px 9px;
+        min-width: 0;
+      }
+      a {
+        color: var(--blue);
+        text-underline-offset: 3px;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 18px;
+        font-weight: 600;
+      }
+      h2 {
+        font-size: 17px;
+        font-weight: 600;
+      }
+      h3 {
+        font-size: 14px;
+      }
+      small,
+      .small {
+        font-size: 12px;
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .mono {
+        font-family: ui-monospace, Consolas, monospace;
+      }
+      .purple {
+        color: var(--purple);
+      }
+      .green {
+        color: var(--green);
+      }
+      .amber {
+        color: var(--amber);
+      }
+      .danger {
+        color: var(--danger);
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .wrap {
+        flex-wrap: wrap;
+      }
+      .between {
+        justify-content: space-between;
+      }
+      .grow {
+        flex: 1;
+        min-width: 0;
+      }
+      .stack {
+        display: grid;
+        gap: 12px;
+      }
+      .hide {
+        display: none !important;
+      }
+      .badge {
+        font-size: 11px;
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 1px 5px;
+        white-space: nowrap;
+      }
+      .spacer {
+        flex: 1;
+      }
+      .truncate {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .review-bar {
+        padding: 8px 16px;
+        background: #0c0d10;
+        border-bottom: 1px dashed #4a505e;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        flex-wrap: wrap;
+        font-size: 12px;
+      }
+      .review-bar > strong {
+        color: var(--purple);
+      }
+      .review-bar button {
+        min-height: 28px;
+        padding: 3px 8px;
+      }
+      .app-shell {
+        zoom: var(--scale);
+        min-width: 0;
+        max-width: 1600px;
+        margin: auto;
+        padding: 18px 24px 12px;
+      }
+      .app-header {
+        padding-bottom: 16px;
+        gap: 12px;
+      }
+      .brand-mark {
+        width: 28px;
+        height: 28px;
+        color: var(--blue);
+      }
+      .identity {
+        font-size: 12px;
+        color: var(--muted);
+        overflow-wrap: anywhere;
+      }
+      .project-button {
+        max-width: 530px;
+        text-align: left;
+        display: grid;
+        gap: 1px;
+        min-width: 150px;
+      }
+      .project-button strong {
+        font-weight: 550;
+      }
+      .project-button small {
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .project-line {
+        margin: 3px 0 14px;
+        align-items: flex-start;
+      }
+      .provenance {
+        font-size: 11px;
+        color: var(--muted);
+      }
+      .toolbar {
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+        padding: 10px 0;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+      }
+      .query {
+        min-width: 180px;
+        flex: 1;
+      }
+      .tabs {
+        display: flex;
+        gap: 3px;
+      }
+      .tabs button {
+        border-color: transparent;
+        background: transparent;
+      }
+      .tabs button.active {
+        border-color: var(--line);
+        background: #2c3a59;
+        color: #dce7ff;
+      }
+      .chips {
+        display: flex;
+        gap: 5px;
+        flex-wrap: wrap;
+        margin: 10px 0;
+      }
+      .chips:empty {
+        display: none;
+      }
+      .chip {
+        border-radius: 20px;
+        font-size: 11px;
+        padding: 2px 8px;
+        min-height: 25px;
+      }
+      .notice {
+        background: #342d20;
+        border: 1px solid #665332;
+        border-radius: 6px;
+        padding: 10px 12px;
+        margin: 10px 0;
+        color: #f0d39d;
+      }
+      .notice.blue {
+        background: #233352;
+        border-color: #3c5182;
+        color: #d5e3ff;
+      }
+      .notice.error {
+        background: #38221f;
+        border-color: #62373b;
+        color: #f0c3ba;
+      }
+      .notice p {
+        margin-top: 5px;
+      }
+      .record {
+        display: grid;
+        grid-template-columns: 58px minmax(0, 1fr) 64px 86px 100px 38px;
+        gap: 10px;
+        align-items: center;
+        padding: 11px 8px;
+        border-bottom: 1px solid var(--line);
+      }
+      .record:hover {
+        background: #ffffff05;
+      }
+      .record.head {
+        color: var(--muted);
+        font-size: 11px;
+        padding-top: 10px;
+        padding-bottom: 7px;
+      }
+      .issue-title {
+        padding: 0;
+        border: 0;
+        background: transparent !important;
+        min-height: 22px;
+        text-align: left;
+        display: block;
+        width: 100%;
+        overflow-wrap: anywhere;
+        font-weight: 500;
+      }
+      .issue-title:hover {
+        text-decoration: underline;
+      }
+      .issue-subtitle {
+        color: var(--muted);
+        font-size: 11px;
+        margin-top: 3px;
+        display: flex;
+        gap: 5px;
+        flex-wrap: wrap;
+      }
+      .count-line {
+        padding: 12px 2px;
+        color: var(--muted);
+        font-size: 12px;
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        justify-content: space-between;
+      }
+      .empty {
+        padding: 42px 18px;
+        text-align: center;
+        color: var(--muted);
+      }
+      .app-footer {
+        padding-top: 16px;
+        border-top: 1px solid var(--line);
+        font-size: 11px;
+        color: var(--muted);
+        margin-top: 12px;
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .dialog {
+        zoom: var(--scale);
+        color: var(--fg);
+        background: var(--surface);
+        border: 1px solid #525c70;
+        border-radius: 10px;
+        padding: 0;
+        width: min(780px, calc(100vw / var(--scale) - 24px));
+        box-shadow: 0 24px 90px #000b;
+      }
+      .dialog-head {
+        padding: 16px 20px;
+        border-bottom: 1px solid var(--line);
+      }
+      .dialog-body {
+        padding: 18px 20px;
+        overflow: auto;
+      }
+      .dialog-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 12px 20px;
+        border-top: 1px solid var(--line);
+      }
+      .repo-option,
+      .connection-card {
+        padding: 12px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        margin-bottom: 9px;
+      }
+      .repo-option {
+        width: 100%;
+        text-align: left;
+        display: block;
+        background: transparent;
+      }
+      .repo-option.selected {
+        outline: 1px solid #6f95f1;
+        background: #1d2639;
+      }
+      .repo-option .repo-path {
+        color: var(--muted);
+        font-size: 12px;
+        overflow-wrap: anywhere;
+      }
+      .project-search {
+        width: 100%;
+        margin: 10px 0;
+      }
+      .connection-card {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        cursor: pointer;
+        flex-wrap: wrap;
+      }
+      .connection-card.selected {
+        border-color: #6f95f1;
+        background: #1d2639;
+      }
+      .connection-card p {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .warning-text {
+        color: var(--amber);
+      }
+      .status-item {
+        padding: 9px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .settings-line {
+        padding: 10px 0;
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        align-items: center;
+      }
+      @media (max-width: 720px) {
+        .app-shell {
+          padding: 12px;
+        }
+        .record {
+          grid-template-columns: 42px minmax(0, 1fr) 60px 30px;
+          gap: 7px;
+        }
+        .record .extra {
+          display: none;
+        }
+        .app-header {
+          align-items: flex-start;
+        }
+        .header-actions {
+          flex-wrap: wrap;
+          justify-content: flex-end;
+        }
+        .project-line {
+          flex-wrap: wrap;
+        }
+        .project-button {
+          max-width: 100%;
+          flex: 1;
+        }
+        .identity {
+          max-width: 290px;
+        }
+        .dialog-head,
+        .dialog-body {
+          padding: 13px 15px;
+        }
+        .review-bar {
+          padding: 7px 10px;
+        }
+      }
+
+      /* ===================================================================
+   以下是原型件与本轮新增（只服务于「新状态 / 新入口」，色值全部取自实发 token）
+   =================================================================== */
+      /* 改动点标记：accent 描边 + 淡色填充 */
+      .changed {
+        position: relative;
+        outline: 1px dashed var(--blue);
+        outline-offset: 3px;
+        background: rgba(146, 180, 255, 0.07);
+        border-radius: 6px;
+      }
+      .changed > .mark {
+        position: absolute;
+        top: -10px;
+        left: -2px;
+        background: #233352;
+        border: 1px solid var(--blue);
+        color: #dce7ff;
+        font-size: 10px;
+        line-height: 1;
+        padding: 2px 5px;
+        border-radius: 4px;
+        z-index: 3;
+        white-space: nowrap;
+        font-family: ui-monospace, Consolas, monospace;
+      }
+      .changed.block {
+        display: block;
+        margin: 14px 0;
+      }
+      /* 冷启动 / 复用状态条：连接中（蓝）· 超时（琥珀）· 失败（红）· 复用（绿） */
+      .boot-bar {
+        background: #233352;
+        border-bottom: 1px solid #3c5182;
+        padding: 9px 24px;
+        font-size: 12px;
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .boot-bar.warn {
+        background: #342d20;
+        border-bottom-color: #665332;
+        color: #f0d39d;
+      }
+      .boot-bar.fail {
+        background: #38221f;
+        border-bottom-color: #62373b;
+        color: #f0c3ba;
+      }
+      .boot-bar.reuse {
+        background: #29331f;
+        border-bottom-color: #4d623b;
+        color: #d8ecb8;
+      }
+      .boot-bar .line {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        flex-wrap: wrap;
+        width: 100%;
+      }
+      .boot-bar button {
+        min-height: 28px;
+        padding: 3px 9px;
+        font-size: 12px;
+      }
+      /* 骨架占位与进度条 */
+      .skel {
+        height: 11px;
+        border-radius: 3px;
+        background: linear-gradient(90deg, #1b1e25, #262b34, #1b1e25);
+        background-size: 220% 100%;
+        animation: sk 1.5s linear infinite;
+      }
+      @keyframes sk {
+        0% {
+          background-position: 120% 0;
+        }
+        100% {
+          background-position: -120% 0;
+        }
+      }
+      .bar {
+        height: 3px;
+        border-radius: 2px;
+        background: #262b34;
+        overflow: hidden;
+        margin-top: 7px;
+      }
+      .bar i {
+        display: block;
+        height: 100%;
+        background: var(--blue);
+        border-radius: 2px;
+      }
+      /* 不定长进度：总数未知时用它，绝不假装有百分比 */
+      .bar.indet i {
+        width: 32%;
+        animation: indet 1.5s ease-in-out infinite;
+      }
+      @keyframes indet {
+        0% {
+          transform: translateX(-110%);
+        }
+        100% {
+          transform: translateX(330%);
+        }
+      }
+      .dot {
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        margin-right: 5px;
+      }
+      .new-hit {
+        outline: 1px solid #6f95f1;
+        background: #1d2639;
+      }
+      /* 原型批注：不是产品文案 */
+      .annot {
+        border: 1px dashed #3a4050;
+        border-left: 3px solid var(--purple);
+        border-radius: 6px;
+        padding: 11px 13px;
+        margin: 12px 0;
+        font-size: 12px;
+        line-height: 1.75;
+        color: #c9d2e2;
+        background: #171a20;
+      }
+      .annot.q {
+        border-left-color: var(--amber);
+      }
+      .annot.ruled {
+        border-left-color: var(--green);
+      }
+      .annot strong {
+        color: var(--purple);
+      }
+      .annot.q strong {
+        color: var(--amber);
+      }
+      .annot.ruled strong {
+        color: var(--green);
+      }
+      .annot .now {
+        color: var(--muted);
+      }
+      .annot ul {
+        margin: 6px 0 0;
+        padding-left: 20px;
+      }
+      .annot li {
+        margin: 3px 0;
+      }
+      .annot code {
+        font-family: ui-monospace, Consolas, monospace;
+        background: #282f3d;
+        border-radius: 4px;
+        padding: 1px 4px;
+      }
+      .stage-caption {
+        max-width: 1600px;
+        margin: 14px auto 0;
+        padding: 0 24px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .dialog.inline {
+        position: static;
+        margin: 0 auto;
+        display: block;
+        max-width: min(780px, 100%);
+      }
+      .dialog-wrap {
+        max-width: 1600px;
+        margin: auto;
+        padding: 0 24px 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <aside class="review-bar" aria-label="原型状态切换">
+      <strong>wayfinder-graph · 后端产品化 · 界面差异 v2</strong>
+      <span id="switcher" class="row wrap" style="gap: 6px"></span>
+      <span class="muted" style="flex: 1; min-width: 160px"
+        >写死示例数据 · 不连后端 · 蓝色虚线框 = 本轮改动点 · 配色＝实发产品</span
+      >
+    </aside>
+
+    <div id="stage"></div>
+
+    <script>
+      "use strict";
+      /* --------------------------------------------------------------
+   写死的示例数据：真实实例 git.51vr.local / 真实项目 neon/TWE/aes-agent
+   -------------------------------------------------------------- */
+      var HOST = "git.51vr.local";
+      var PROJECT = { name: "aes-agent", path: "neon/TWE/aes-agent", id: "2130", issues: 157 };
+      var IDENTITY = "piaotonghu";
+      var LOGPATH = "%LOCALAPPDATA%\\AES\\wayfinder-graph\\logs\\wayfinder-graph-0.log";
+
+      var ISSUES = [
+        {
+          iid: 142,
+          title: "M2 关系图数据驱动与焦点上下文",
+          labels: ["wayfinder:map", "m2"],
+          state: "open",
+          kind: "map",
+          who: "piaotonghu",
+        },
+        {
+          iid: 139,
+          title: "同步调度归属：前端 setInterval 移交后端自跑",
+          labels: ["wayfinder:task", "backend"],
+          state: "open",
+          kind: "task",
+          who: "piaotonghu",
+        },
+        {
+          iid: 137,
+          title: "GitLab ETag 键设计与 304 命中实测（detail/links 未验）",
+          labels: ["wayfinder:research"],
+          state: "open",
+          kind: "research",
+          who: "未分配",
+        },
+        {
+          iid: 134,
+          title: "冷启动先出壳：连接状态条与首屏骨架",
+          labels: ["wayfinder:task", "ux"],
+          state: "open",
+          kind: "task",
+          who: "piaotonghu",
+        },
+        {
+          iid: 131,
+          title: "诊断包：一个入口产出可直接发送的证据 zip",
+          labels: ["wayfinder:task", "support"],
+          state: "open",
+          kind: "task",
+          who: "piaotonghu",
+        },
+        {
+          iid: 128,
+          title: "数据目录搬到 %LOCALAPPDATA%\\AES\\wayfinder-graph 并带迁移",
+          labels: ["wayfinder:task", "migration"],
+          state: "open",
+          kind: "task",
+          who: "piaotonghu",
+        },
+        {
+          iid: 124,
+          title: "项目选择器：缓存 + 并行分页 + SWR",
+          labels: ["wayfinder:research", "perf"],
+          state: "closed",
+          kind: "research",
+          who: "piaotonghu",
+        },
+      ];
+
+      /* 改动点编号（v2 重新连续排，按界面从上到下的阅读顺序）
+   ① 冷启动状态条（连接中 / 超时 / 失败）      ② 第二个窗口 · 复用运行中的后端
+   ③ 产品名 wayfinder-graph                    ④ 合并入口「切换连接…」
+   ⑤ 「检查更新」改文案                        ⑥ 首屏骨架
+   ⑦ 首屏数据状态（未开始 / 无分母 / 有分母 / 已就绪）
+   ⑧ 项目搜索 · 冷态进度                       ⑨ 项目搜索 · 热态快照时效
+   ⑩ 项目搜索 · 后台复验完成                   ⑪ 诊断包入口
+   ⑫ 诊断字段                                  ⑬ 诊断包已生成                        */
+
+      var STATES = [
+        { id: "boot", label: "① 冷启动 · 连接中" },
+        { id: "boottimeout", label: "① 冷启动 · 超时" },
+        { id: "bootfail", label: "① 冷启动 · 失败" },
+        { id: "syncing", label: "⑦ 同步中 · 总数未知" },
+        { id: "syncingtotal", label: "⑦ 同步中 · 总数已知" },
+        { id: "ready", label: "⑦ 已就绪" },
+        { id: "window2", label: "② 第二个窗口 · 直接就绪" },
+        { id: "connection", label: "④ 切换连接" },
+        { id: "pcold", label: "⑧ 项目搜索 · 冷态" },
+        { id: "phot", label: "⑨ 项目搜索 · 热态快照" },
+        { id: "photfresh", label: "⑩ 热态 · 复验完成" },
+        { id: "diag", label: "⑪ 诊断包 · 入口" },
+        { id: "diagdone", label: "⑬ 诊断包 · 已生成" },
+      ];
+
+      var state = "boot";
+      function esc(s) {
+        return String(s).replace(/[&<>"]/g, function (c) {
+          return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+        });
+      }
+      function mark(n) {
+        return '<span class="mark">' + n + "</span>";
+      }
+      /* 「壳已在、后端还没就绪」的三个状态：工具栏禁用、列表出骨架 */
+      function isBoot() {
+        return state === "boot" || state === "boottimeout" || state === "bootfail";
+      }
+      /* 「后端就绪但数据还在首次同步」的两个状态 */
+      function isSyncing() {
+        return state === "syncing" || state === "syncingtotal";
+      }
+
+      /* ---------------- 壳的各个部件 ---------------- */
+
+      function bootBar() {
+        /* ① 连接中 */
+        if (state === "boot") {
+          return (
+            '<div class="boot-bar changed">' +
+            mark("① 冷启动状态条 · 连接中") +
+            '<span class="dot" style="background:var(--blue)"></span>' +
+            "<span>正在连接 " +
+            HOST +
+            "…</span>" +
+            '<span class="muted">后端启动中 · 已等待 1.8s / 预算 2.5s</span>' +
+            '<span class="spacer"></span>' +
+            '<span class="muted small">就绪后本条自行消失，不需要点</span>' +
+            "</div>"
+          );
+        }
+        /* ① 超时：预算用完仍未就绪，但还没死，继续等 */
+        if (state === "boottimeout") {
+          return (
+            '<div class="boot-bar warn changed">' +
+            mark("① 冷启动状态条 · 超时态（v2 新增）") +
+            '<div class="line">' +
+            '<span class="dot" style="background:var(--amber)"></span>' +
+            "<strong>后端还没就绪 · 已等待 4.1s，超过 2.5s 预算</strong>" +
+            '<span class="spacer"></span>' +
+            '<button class="ghost">查看日志</button>' +
+            '<button class="ghost" data-go="bootfail">放弃等待</button>' +
+            "</div>" +
+            '<div class="line"><span class="small" style="opacity:.85">常见原因：端口 7817 被占用 · 首次启动在解压依赖 · 安全软件拦截。' +
+            "再等 10s 仍未就绪就转失败态，届时给出日志与诊断包。界面在这期间保持可见，不会转圈转到天亮。</span></div>" +
+            "</div>"
+          );
+        }
+        /* ① 失败：后端提前退出。这一刻用户最需要日志与诊断包，所以两样都直接摆在这条上 */
+        if (state === "bootfail") {
+          return (
+            '<div class="boot-bar fail changed">' +
+            mark("① 冷启动状态条 · 失败态（v2 新增）") +
+            '<div class="line">' +
+            '<span class="dot" style="background:var(--red)"></span>' +
+            "<strong>后端提前退出（code=1）· 自动重试 2 次仍未起来</strong>" +
+            '<span class="spacer"></span>' +
+            "<button>重试连接</button>" +
+            "</div>" +
+            '<div class="line">' +
+            '<span class="small" style="opacity:.85">日志文件</span>' +
+            '<span class="mono small" style="overflow-wrap:anywhere">' +
+            LOGPATH +
+            "</span>" +
+            '<button class="ghost">打开日志</button><button class="ghost">复制路径</button>' +
+            "</div>" +
+            '<div class="line">' +
+            '<button class="primary" data-go="diagdone">生成诊断包</button>' +
+            '<span class="small" style="opacity:.85">不含 token，可直接发给维护者。这一步不依赖后端，后端起不来也能生成。</span>' +
+            "</div>" +
+            "</div>"
+          );
+        }
+        /* ② 第二个窗口：接的是已经在跑的后端，数据已在本地 */
+        if (state === "window2") {
+          return (
+            '<div class="boot-bar reuse changed">' +
+            mark("② 第二个窗口 · 复用运行中的后端（v2 新增）") +
+            '<span class="dot" style="background:var(--green)"></span>' +
+            "<span><strong>已接上本机运行中的后端</strong> · " +
+            IDENTITY +
+            " @ " +
+            HOST +
+            "</span>" +
+            '<span class="muted">本窗口 0.3s 进入就绪 · 没有再演一遍首次同步</span>' +
+            '<span class="spacer"></span>' +
+            '<span class="muted small">本条 3 秒后自行消失</span>' +
+            "</div>"
+          );
+        }
+        return "";
+      }
+
+      function header() {
+        var idLine;
+        if (state === "boot" || state === "boottimeout")
+          idLine =
+            '<span class="muted">' + HOST + " · " + IDENTITY + "（上次身份，正在校验…）</span>";
+        else if (state === "bootfail")
+          idLine =
+            '<span class="danger">' + HOST + " · " + IDENTITY + "（未校验 · 后端不可用）</span>";
+        else idLine = HOST + " · " + IDENTITY + " · GitLab 15.0.5-ee";
+        return (
+          '<header class="app-header row between">' +
+          '<div class="row">' +
+          '<svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5" cy="6" r="3"/><circle cx="19" cy="6" r="3"/><circle cx="12" cy="19" r="3"/><path d="M8 6h8M6.5 8.5l4 8M17.5 8.5l-4 8"/></svg>' +
+          "<div>" +
+          '<h1 class="changed" style="display:inline-block;padding:0 4px">' +
+          mark("③ 产品名 · Q2 已裁决") +
+          "wayfinder-graph</h1>" +
+          '<div class="identity">' +
+          idLine +
+          "</div>" +
+          "</div>" +
+          "</div>" +
+          '<div class="row header-actions">' +
+          /* ④ v1 的「换身份」与 V3 的「另一连接」合并为一个入口 */
+          '<span class="changed" style="padding:2px">' +
+          mark("④ 合并入口（原「另一连接」＋「换身份」）") +
+          '<button class="ghost" data-go="connection">切换连接…</button>' +
+          "</span>" +
+          '<button class="ghost" title="在独立窗口打开当前连接与当前项目">新窗口 ↗</button>' +
+          '<button class="icon" data-go="diag" aria-label="显示与诊断设置">⚙</button>' +
+          "</div>" +
+          "</header>"
+        );
+      }
+
+      function projectLine() {
+        var prov;
+        if (state === "boot" || state === "boottimeout")
+          prov = '<span class="muted">等待后端就绪 · 暂不可切换项目</span>';
+        else if (state === "bootfail")
+          prov = '<span class="danger">后端不可用 · 显示的是上次记住的项目，非实时</span>';
+        else if (isSyncing()) prov = "首次同步中 · 尚无本地快照";
+        else if (state === "window2")
+          prov = "快照 17:38:02（本身份 · 由第一个窗口那轮同步产生）· 本窗口未重新同步";
+        else prov = "快照 17:38:02 · 上一轮 304 命中，0 次请求";
+        var dis = isBoot() ? " disabled" : "";
+        return (
+          '<section class="project-line row between">' +
+          '<button class="project-button" data-go="pcold"' +
+          dis +
+          ">" +
+          "<strong>" +
+          PROJECT.name +
+          "</strong>" +
+          "<small>" +
+          PROJECT.path +
+          " · " +
+          HOST +
+          "</small>" +
+          "</button>" +
+          '<div class="provenance">' +
+          prov +
+          "</div>" +
+          "</section>"
+        );
+      }
+
+      function toolbar() {
+        var dis = isBoot() ? " disabled" : "";
+        return (
+          '<section class="toolbar">' +
+          '<nav class="tabs" aria-label="Issue视图">' +
+          '<button class="active"' +
+          dis +
+          ">列表</button>" +
+          "<button" +
+          dis +
+          ">层级树</button>" +
+          "<button" +
+          dis +
+          ">关系图</button>" +
+          "</nav>" +
+          '<input class="query" type="search" placeholder="搜索编号、标题、标签、负责人" aria-label="搜索Issue"' +
+          dis +
+          ">" +
+          "<button" +
+          dis +
+          ">筛选</button>" +
+          '<select aria-label="结果排序"' +
+          dis +
+          "><option>最近更新</option><option>编号升序</option><option>标题</option></select>" +
+          /* ⑤ 原「检查更新」。语义已从「前端触发 POST /sync」变成「请后端调度器补一轮」 */
+          '<span class="changed" style="padding:2px">' +
+          mark("⑤ 原「检查更新」· 语义已变") +
+          '<button class="ghost" title="请后端调度器插入一轮同步；不改变它自己的 15s 节奏"' +
+          dis +
+          ">立即同步一次</button>" +
+          "</span>" +
+          "</section>"
+        );
+      }
+
+      function skeletonList() {
+        var rows = "";
+        for (var i = 0; i < 6; i++) {
+          rows +=
+            '<div class="record">' +
+            '<span class="skel" style="width:34px"></span>' +
+            '<div><span class="skel" style="display:block;width:' +
+            (62 - i * 6) +
+            '%"></span>' +
+            '<span class="skel" style="display:block;width:120px;margin-top:7px;height:9px"></span></div>' +
+            '<span class="skel"></span><span class="skel extra"></span><span class="skel extra"></span><span></span>' +
+            "</div>";
+        }
+        return (
+          '<div class="changed block" style="padding:6px 8px">' +
+          mark("⑥ 首屏骨架（壳已在，数据未到）") +
+          '<div class="record head"><span>编号</span><span>标题 / 标签</span><span>状态</span><span class="extra">类型</span><span class="extra">负责人</span><span></span></div>' +
+          rows +
+          "</div>"
+        );
+      }
+
+      function realList() {
+        var head =
+          '<div class="record head"><span>编号</span><span>标题 / 标签</span><span>状态</span><span class="extra">类型</span><span class="extra">负责人</span><span></span></div>';
+        var rows = ISSUES.map(function (i) {
+          return (
+            '<div class="record">' +
+            '<span class="mono muted">#' +
+            i.iid +
+            "</span>" +
+            '<div><button class="issue-title">' +
+            esc(i.title) +
+            "</button>" +
+            '<div class="issue-subtitle">' +
+            i.labels
+              .map(function (t) {
+                return '<span class="badge">' + esc(t) + "</span>";
+              })
+              .join("") +
+            "</div></div>" +
+            '<span class="badge ' +
+            (i.state === "closed" ? "green" : "amber") +
+            '">' +
+            (i.state === "closed" ? "已关闭" : "未关闭") +
+            "</span>" +
+            '<span class="extra small ' +
+            (i.kind === "map" ? "purple" : "muted") +
+            '">' +
+            i.kind +
+            "</span>" +
+            '<span class="extra small muted">' +
+            esc(i.who) +
+            "</span>" +
+            '<button class="icon ghost" aria-label="聚焦关系图">◎</button>' +
+            "</div>"
+          );
+        }).join("");
+        return "<section>" + head + rows + "</section>";
+      }
+
+      function countLine() {
+        var left, right;
+        if (state === "boot" || state === "boottimeout") {
+          left = '<span class="muted">等待后端…</span>';
+          right =
+            '<span class="changed" style="padding:2px 6px">' +
+            mark("⑦ 首屏数据状态 · 未开始") +
+            "首次同步：未开始</span>";
+        } else if (state === "bootfail") {
+          left = '<span class="muted">后端不可用</span>';
+          right =
+            '<span class="changed" style="padding:2px 6px">' +
+            mark("⑦ 首屏数据状态 · 未开始") +
+            '<span class="dot" style="background:var(--red)"></span>首次同步：未开始 · 后端不可用</span>';
+        } else if (state === "syncing") {
+          /* v2：首次同步时总数还没枚举完，不给分母，也不给假百分比 */
+          left = '<span class="muted">正在载入本项目的 Issue</span>';
+          right =
+            '<span class="changed" style="padding:2px 6px">' +
+            mark("⑦ 同步中 · 总数未知（v2：不显示分母）") +
+            '<span class="dot" style="background:var(--amber)"></span>首次同步中 · 已取 96 个' +
+            '<span class="muted small" style="margin-left:8px">总数待枚举完成</span>' +
+            '<span class="bar indet" style="width:90px;display:inline-block;vertical-align:-1px;margin-left:8px"><i></i></span></span>';
+        } else if (state === "syncingtotal") {
+          left = '<span class="muted">正在载入 ' + PROJECT.issues + " 个 Issue</span>";
+          right =
+            '<span class="changed" style="padding:2px 6px">' +
+            mark("⑦ 同步中 · 总数已知（分母此刻才出现）") +
+            '<span class="dot" style="background:var(--amber)"></span>首次同步中 · 已取 96 / ' +
+            PROJECT.issues +
+            '<span class="bar" style="width:90px;display:inline-block;vertical-align:-1px;margin-left:8px"><i style="width:61%"></i></span></span>';
+        } else if (state === "window2") {
+          left = PROJECT.issues + " 个 Issue · 显示 " + ISSUES.length;
+          right =
+            '<span class="changed" style="padding:2px 6px">' +
+            mark("② 第二个窗口 · 直接就绪") +
+            '<span class="dot" style="background:var(--green)"></span>本身份已同步过 · 快照 17:38:02 · 本窗口直接就绪，未重跑首次同步</span>';
+        } else {
+          left = PROJECT.issues + " 个 Issue · 显示 " + ISSUES.length;
+          right =
+            '<span class="changed" style="padding:2px 6px">' +
+            mark("⑦ 已就绪") +
+            '<span class="dot" style="background:var(--green)"></span>首次同步已完成 · 17:38:02 · 下一轮 15s 后（后端自跑）</span>';
+        }
+        return '<div class="count-line">' + left + right + "</div>";
+      }
+
+      function footer() {
+        var right;
+        if (state === "bootfail") right = "wayfinder-graph 1.2.0 · 后端已退出";
+        else if (isBoot()) right = "wayfinder-graph 1.2.0 · 后端未就绪";
+        else right = "wayfinder-graph 1.2.0 · 本机 127.0.0.1:7817";
+        return (
+          '<footer class="app-footer">' +
+          "<span>只读 · 对象、关系与原始证据可核对</span>" +
+          "<span>" +
+          right +
+          "</span>" +
+          "</footer>"
+        );
+      }
+
+      /* ---------------- 内联对话框（V3 的 .dialog 组件，改为内联便于逐处质疑） ---------------- */
+
+      /* ④ 合并后的唯一连接入口：一个对话框同时承担「本窗口切换」与「新窗口打开」 */
+      function dlgConnection() {
+        return (
+          '<div class="dialog inline changed">' +
+          mark("④ 合并入口 ·「切换连接…」对话框") +
+          '<header class="dialog-head row between"><div><h2>切换连接</h2>' +
+          '<p class="muted small">一个连接 = 平台 + 实例 + 身份。每个后端固定一个连接；' +
+          "选中之后你决定是<b>换掉本窗口</b>，还是<b>另开一个窗口</b>并排看。</p></div>" +
+          '<button data-go="ready" aria-label="关闭">×</button></header>' +
+          '<div class="dialog-body">' +
+          '<div class="connection-card selected"><div class="grow"><strong>' +
+          IDENTITY +
+          " @ " +
+          HOST +
+          "</strong>" +
+          "<p>GitLab · 当前连接 · 上次使用 2026-09-11 17:36 · 700 个成员项目</p></div>" +
+          '<span class="badge green">使用中</span>' +
+          '<button class="ghost">新窗口打开</button></div>' +
+          '<div class="connection-card"><div class="grow"><strong>svc-reader @ ' +
+          HOST +
+          "</strong>" +
+          "<p>GitLab · 只读服务账号 · 上次使用 2026-09-04</p></div>" +
+          '<button class="ghost">本窗口切换</button><button class="ghost">新窗口打开</button></div>' +
+          '<div class="connection-card"><div class="grow"><strong>piaotonghu @ github.com</strong>' +
+          "<p>GitHub · 上次使用 2026-09-09</p></div>" +
+          '<button class="ghost">本窗口切换</button><button class="ghost">新窗口打开</button></div>' +
+          '<div class="row" style="margin-top:14px"><input class="grow" placeholder="添加连接：粘贴实例地址，如 https://git.51vr.local" aria-label="新连接地址"><button>添加…</button></div>' +
+          '<p class="small warning-text" style="margin-top:12px">本窗口切换会重开这个窗口的后端连接；' +
+          "缓存按「平台+实例+身份」分目录，不会混用，也不会被清空。</p>" +
+          "</div>" +
+          '<footer class="dialog-actions"><button data-go="ready">取消</button>' +
+          '<button class="ghost">新窗口打开</button><button class="primary">本窗口切换</button></footer>' +
+          "</div>"
+        );
+      }
+
+      /* ⑧⑨⑩ 项目选择器：cold / hot（快照）/ fresh（后台复验完成） */
+      function dlgProject(mode) {
+        var feedback, results;
+
+        if (mode === "cold") {
+          feedback =
+            '<div class="changed block" style="padding:10px 12px">' +
+            mark("⑧ 冷态等待有进度感") +
+            '<div class="row" style="gap:8px"><span class="dot" style="background:var(--blue)"></span>' +
+            "<span>正在扫描成员项目 · 第 3 / 8 页 · 已发现 412 个</span>" +
+            '<span class="spacer"></span><span class="muted small">已用 1.4s · 上限 3.5s</span></div>' +
+            '<div class="bar"><i style="width:38%"></i></div>' +
+            '<p class="small muted" style="margin-top:7px">首次搜索需要建缓存；下一次同样的关键词直接从缓存出。' +
+            "界面保持可操作，可以随时改关键词或关掉。</p>" +
+            "</div>";
+          results =
+            '<button class="repo-option"><strong>' +
+            PROJECT.name +
+            '</strong><div class="repo-path">' +
+            PROJECT.path +
+            "</div></button>" +
+            '<div class="record" style="grid-template-columns:1fr"><span class="skel" style="width:46%"></span></div>' +
+            '<div class="record" style="grid-template-columns:1fr"><span class="skel" style="width:38%"></span></div>';
+        } else if (mode === "hot") {
+          /* ⑨ v2：命中缓存必须写清这份列表有多旧，否则用户不知道自己看的是旧列表 */
+          feedback =
+            '<div class="changed block" style="padding:10px 12px">' +
+            mark("⑨ 热态 · 缓存命中要带时效（v2 新增快照时间）") +
+            '<div class="row" style="gap:8px"><span class="dot" style="background:var(--green)"></span>' +
+            '<span>缓存命中 · 12ms · 4 个结果</span><span class="spacer"></span>' +
+            '<span class="muted small">快照 4 分钟前 · 正在后台复验…</span></div>' +
+            '<p class="small muted" style="margin-top:7px">先给你旧列表，后台同时向 ' +
+            HOST +
+            " 复验（SWR）。" +
+            "有变化会在复验完成后追加提示，<b>不会在你正在选的时候把列表重排</b>。</p>" +
+            "</div>";
+          results =
+            '<button class="repo-option selected"><strong>' +
+            PROJECT.name +
+            '</strong><div class="repo-path">' +
+            PROJECT.path +
+            " · " +
+            PROJECT.issues +
+            " 个 Issue</div></button>" +
+            '<button class="repo-option"><strong>aes-agent-manual</strong><div class="repo-path">neon/TWE/aes-agent-manual</div></button>' +
+            '<button class="repo-option"><strong>AesDataCenter</strong><div class="repo-path">neon/TWE/AesDataCenter</div></button>' +
+            '<button class="repo-option"><strong>AesPortal</strong><div class="repo-path">neon/AesPortal</div></button>';
+        } else {
+          /* ⑩ v2：后台复验完成的那一瞬间——变化只在末尾追加并高亮，已有条目不动 */
+          feedback =
+            '<div class="changed block" style="padding:10px 12px">' +
+            mark("⑩ 后台复验完成 · 列表更新的瞬间（v2 新增）") +
+            '<div class="row" style="gap:8px"><span class="dot" style="background:var(--green)"></span>' +
+            "<span><b>后台复验完成 · 17:42:06</b> · 与 4 分钟前的快照相比：新增 1 个</span>" +
+            '<span class="spacer"></span><span class="muted small">此刻起是最新的</span></div>' +
+            '<p class="small muted" style="margin-top:7px">新增项<b>追加在末尾并高亮</b>，已经在列表里的 4 项位置不动——' +
+            "你正在滑动或已经选中的那一条不会被挪走。</p>" +
+            "</div>";
+          results =
+            '<button class="repo-option selected"><strong>' +
+            PROJECT.name +
+            '</strong><div class="repo-path">' +
+            PROJECT.path +
+            " · " +
+            PROJECT.issues +
+            " 个 Issue</div></button>" +
+            '<button class="repo-option"><strong>aes-agent-manual</strong><div class="repo-path">neon/TWE/aes-agent-manual</div></button>' +
+            '<button class="repo-option"><strong>AesDataCenter</strong><div class="repo-path">neon/TWE/AesDataCenter</div></button>' +
+            '<button class="repo-option"><strong>AesPortal</strong><div class="repo-path">neon/AesPortal</div></button>' +
+            '<button class="repo-option new-hit"><strong>aes-agent-sandbox</strong> <span class="badge green">复验新增</span>' +
+            '<div class="repo-path">neon/TWE/aes-agent-sandbox · 4 分钟前的快照里没有</div></button>';
+        }
+
+        var headNote =
+          mode === "cold"
+            ? "首次搜索这个关键词"
+            : mode === "hot"
+              ? "命中缓存（快照 4 分钟前）"
+              : "已复验至最新（17:42:06）";
+
+        return (
+          '<div class="dialog inline">' +
+          '<header class="dialog-head row between"><div><h2>选择项目</h2>' +
+          '<p class="muted small">' +
+          IDENTITY +
+          " @ " +
+          HOST +
+          " · 只列你有 Issue 读权限的项目 · " +
+          headNote +
+          "</p></div>" +
+          '<button data-go="ready" aria-label="关闭">×</button></header>' +
+          '<div class="dialog-body">' +
+          '<p class="small muted">范围：本实例内的成员项目与参与项目，共约 700 个。</p>' +
+          '<input class="project-search" type="search" value="aes" placeholder="按名称或完整路径搜索" aria-label="项目关键词">' +
+          feedback +
+          results +
+          '<div class="row" style="margin-top:16px"><input class="grow" placeholder="或粘贴本实例项目URL / owner/repo" aria-label="项目地址"><button>打开地址</button></div>' +
+          "</div>" +
+          "</div>"
+        );
+      }
+
+      function dlgSettings(done) {
+        var diagBlock = done
+          ? '<div class="changed block" style="padding:12px 13px">' +
+            mark("⑬ 诊断包已生成") +
+            '<div class="row" style="gap:8px"><span class="dot" style="background:var(--green)"></span><strong>诊断包已生成 · 186 KB</strong></div>' +
+            '<p class="small mono" style="margin-top:8px;color:var(--muted);overflow-wrap:anywhere">' +
+            "%LOCALAPPDATA%\\AES\\wayfinder-graph\\diagnostics\\wayfinder-graph-2026-09-11T1739-diag.zip</p>" +
+            '<div class="row" style="margin-top:10px"><button>打开所在文件夹</button><button>复制路径</button>' +
+            '<span class="spacer"></span><button class="ghost" data-go="diag">重新生成</button></div>' +
+            '<p class="small muted" style="margin-top:10px">包内：版本与构建号、Node 版本、监听端口、身份标识（<span class="green">不含 token</span>）、' +
+            "最近 20 轮 synclog、最近 3 个日志文件、数据目录清单与占用。" +
+            "<br>日志中的 token 与 Authorization 请求头已在写盘时脱敏，这里不做二次处理。</p>" +
+            "</div>"
+          : '<div class="changed block" style="padding:12px 13px">' +
+            mark("⑪ 诊断包入口") +
+            '<div class="settings-line" style="padding-top:0"><div>' +
+            "<strong>生成诊断包</strong>" +
+            '<p class="small muted" style="margin-top:4px">出问题时点这里，产出一个可以直接发出去的 zip。不含 token。' +
+            "<br>后端起不来时，① 的失败态状态条上有同一个按钮，不必先进到这里。</p>" +
+            '</div><button class="primary" data-go="diagdone">生成诊断包</button></div>' +
+            "</div>";
+
+        return (
+          '<div class="dialog inline">' +
+          '<header class="dialog-head row between"><h2>显示与诊断</h2><button data-go="ready" aria-label="关闭">×</button></header>' +
+          '<div class="dialog-body stack">' +
+          '<div class="settings-line"><label>整体界面缩放（含阅读器）</label>' +
+          "<select><option>85%</option><option selected>100%</option><option>115%</option><option>125%</option></select></div>" +
+          '<p class="small muted">整体界面缩放与关系画布缩放独立。</p>' +
+          "<div>" +
+          '<div class="status-item row between"><span class="muted">产品与版本</span><span class="mono">wayfinder-graph 1.2.0</span></div>' +
+          '<div class="status-item row between"><span class="muted">数据目录</span><span class="mono small">%LOCALAPPDATA%\\AES\\wayfinder-graph</span></div>' +
+          '<div class="status-item row between"><span class="muted">后端</span><span class="mono">127.0.0.1:7817 · Node 24.19.0</span></div>' +
+          '<div class="status-item row between"><span class="muted">连接</span><span class="mono">gitlab · ' +
+          HOST +
+          " · " +
+          IDENTITY +
+          "</span></div>" +
+          '<div class="status-item row between changed" style="padding-left:6px;padding-right:6px">' +
+          mark("⑫ 诊断字段") +
+          '<span class="muted">单轮写入</span><span class="mono">404 KB · 1 次</span></div>' +
+          '<div class="status-item row between changed" style="padding-left:6px;padding-right:6px">' +
+          mark("⑫ 诊断字段") +
+          '<span class="muted">限流器剩余配额</span><span class="mono">58 / 60</span></div>' +
+          '<div class="status-item row between changed" style="padding-left:6px;padding-right:6px">' +
+          mark("⑫ 诊断字段") +
+          '<span class="muted">日志文件</span><span class="mono small">' +
+          LOGPATH +
+          "</span></div>" +
+          "</div>" +
+          diagBlock +
+          '<button class="ghost">复制当前工作台链接</button>' +
+          "</div>" +
+          "</div>"
+        );
+      }
+
+      /* ---------------- 每个状态的对照批注 ---------------- */
+
+      var ANNOT = {
+        boot:
+          '<div class="annot"><strong>① 冷启动「先出壳」· 连接中</strong><br>' +
+          '<span class="now">现在：</span>双击后全黑 4.2 秒，浏览器根本没打开，用户不知道程序有没有在跑。<br>' +
+          "改后：壳立刻可见，顶部一条状态条说明在连谁、等了多久、预算多少；后端就绪后状态条自行消失。" +
+          "身份与项目名来自记住的上次配置，所以壳不是空的；计数与列表来自后端，所以是骨架。</div>" +
+          '<div class="annot ruled"><strong>v2 已裁决</strong>：这条状态条不再只有「连接中」一态。' +
+          "超过 2.5s 预算转<b>超时态</b>，后端提前退出转<b>失败态</b>，两态都在上面的切换器里。" +
+          "失败态直接带日志路径与「生成诊断包」——因为那正是用户最需要它们的时刻，不能藏在 ⚙ 里。</div>" +
+          '<div class="annot q"><strong>仍未裁决（留给下一轮）</strong>' +
+          "<ul>" +
+          "<li>工具栏此刻是<b>禁用</b>还是<b>可输入</b>？这份稿画的是禁用。若用户在就绪前敲了搜索词，是丢掉、还是排队等就绪后执行？</li>" +
+          "<li>「记住上次身份」在<b>首次安装</b>时不存在。第一次打开的壳里项目名与身份写什么？这一屏仍未覆盖。</li>" +
+          "</ul></div>",
+        boottimeout:
+          '<div class="annot"><strong>① 超时态（v2 新增，用户已裁决要有）</strong><br>' +
+          '<span class="now">现在：</span>没有这一态。后端起不来时状态条会一直转，转到用户自己去杀进程。<br>' +
+          "改后：health 超过 2.5s 预算就换色、换措辞、给出口——「查看日志」和「放弃等待」。" +
+          "措辞刻意<b>不说「失败」</b>：这一刻它还可能起来，说死了会误导用户去重装。</div>" +
+          '<div class="annot q"><strong>做的时候撞出来的新问题</strong><ul>' +
+          "<li><b>2.5s 是预算，不是判决。</b>如果 2.5s 转成琥珀色、3.1s 就绪了，用户白看了 0.6 秒的警告色，" +
+          "心里会留下「这软件不稳」的印象。要不要让超时态<b>延迟 1s 再显形</b>（即 3.5s 才变色），" +
+          "用视觉稳定性换掉一点点诚实？这条本轮没裁。</li>" +
+          "<li>「放弃等待」之后进哪儿？这份稿接的是失败态（可以在切换器里点过去看）。" +
+          "但用户放弃 ≠ 后端死了——后端可能还在后台慢慢起。<b>放弃之后后端起来了，界面要不要自己活过来？</b></li>" +
+          "</ul></div>",
+        bootfail:
+          '<div class="annot"><strong>① 失败态（v2 新增，用户已裁决要有）</strong><br>' +
+          '<span class="now">现在：</span>只有一句「后端提前退出（code=N）」，死因不可恢复，用户手上没有任何能发出去的东西。<br>' +
+          "改后：一条状态条上摆齐三样——<b>发生了什么</b>（退出码 + 已重试次数）、" +
+          "<b>日志在哪</b>（绝对路径 + 打开 + 复制）、<b>怎么求助</b>（生成诊断包）。" +
+          "这三样是同一件事的三个阶段，拆到三个地方用户就走丢了。<br>" +
+          "注意「生成诊断包」这个按钮在这里出现，正好解掉 v1 里那个死锁：" +
+          "最需要诊断包的时刻恰恰是打不开 ⚙ 对话框的时刻。</div>" +
+          '<div class="annot q"><strong>做的时候撞出来的新问题</strong><ul>' +
+          "<li>失败态下 header 的<b>「切换连接…」还点不点得动</b>？" +
+          "换错身份（token 过期、实例写错）本来就是连不上的常见原因，" +
+          "而 v2 把「另一连接」和「换身份」合并成了一个按钮——" +
+          "这个按钮一旦禁用，<b>「换身份自救」和「开个新窗口试别的实例」两条路一起断了</b>。" +
+          "合并带来的新代价，本轮没裁。倾向：失败态下这个按钮必须保持可点，且只走「新窗口打开」分支。</li>" +
+          "<li>诊断包在后端已死时生成，包里就<b>没有 /api/diagnostics 的运行时字段</b>（端口、限流余额、单轮写入）。" +
+          "那这一刻生成的包和 ⚙ 里生成的包<b>内容不一样</b>——要不要在包里明写「后端不可用，运行时字段缺失」？</li>" +
+          "</ul></div>",
+        syncing:
+          '<div class="annot"><strong>⑦ 首屏数据状态 · 同步中（总数未知）</strong><br>' +
+          '<span class="now">现在：</span><code>initialSync</code> 永远是 <code>"pending"</code>（<code>store.syncCount</code> 恒 <code>undefined</code> 的缺陷），' +
+          "界面无法区分「正在同步」和「同步完了但没数据」。<br>" +
+          "改后：只报<b>已取条数</b>，不报分母。注意状态条已经消失了——后端就绪 ≠ 数据就绪，这是两件事。</div>" +
+          '<div class="annot ruled"><strong>v2 已裁决</strong>：v1 画的「96 / 157」在首次同步时是<b>编的</b>——' +
+          "157 要枚举完才知道。这一态改成「已取 96 个 · 总数待枚举完成」，" +
+          "进度条同步改成<b>不定长</b>（来回跑的一段），因为没有分母就没有百分比，" +
+          "画一条 61% 的实心条等于用像素撒谎。总数拿到之后才切到下一态。</div>" +
+          '<div class="annot q"><strong>做的时候撞出来的新问题</strong><ul>' +
+          "<li>不定长条 →「61%」实心条是一次<b>视觉跳变</b>：条子从来回跑突然定在 61% 的位置。" +
+          "两态之间需不需要一个过渡，还是让它硬切？硬切至少是诚实的（「我刚知道总数」），但看着像卡了一下。</li>" +
+          "<li>如果枚举完发现总数是 <b>96</b>（即刚才那 96 个就是全部），界面会瞬间从「已取 96 个」跳到「96 / 96」再跳到已就绪，" +
+          "三态在 200ms 内闪完。<b>小项目上这三态全是噪音</b>——要不要给个「总量 &lt; 100 就不显示进度」的下限？</li>" +
+          "</ul></div>",
+        syncingtotal:
+          '<div class="annot"><strong>⑦ 首屏数据状态 · 同步中（总数已知）</strong><br>' +
+          "改后：枚举完成、总数落定之后，<b>分母才出现</b>，进度条同时从不定长切成真百分比。" +
+          "和上一态对照着看：条数一样是 96，差别只有「有没有分母」这一件事。</div>" +
+          '<div class="annot ruled"><strong>v2 已裁决</strong>：分母不是一开始就有的，是<b>挣来的</b>。' +
+          "在总数未知时假装有分母，是 v1 最容易被现场戳破的一处——用户看着 157 却发现同步完是 162，" +
+          "整条进度提示的可信度就全没了。</div>" +
+          '<div class="annot q"><strong>仍未裁决</strong><ul>' +
+          "<li>枚举总数本身要不要报？现在从「已取 96 个」直接跳到「96 / 157」，" +
+          "中间「正在数一共有多少个」那一段是隐形的。慢实例上这一段可能有好几秒。</li>" +
+          "</ul></div>",
+        ready:
+          '<div class="annot"><strong>⑦ 首屏数据状态 · 已就绪</strong><br>' +
+          "改后：明确写出首次同步完成时刻，并说明下一轮由<b>后端</b>在 15s 后自己跑——不是这个窗口在跑。" +
+          "项目行的来源说明同时给出「上一轮 304 命中，0 次请求」，这是请求量从 51 次降到 1 次那件事在界面上唯一看得见的地方。</div>" +
+          '<div class="annot ruled"><strong>v2 已裁决 ·「检查更新」改名为「立即同步一次」</strong><br>' +
+          "调度权本轮从前端搬到了后端：这个按钮不再是前端发起 <code>POST /sync</code>，" +
+          "而是<b>请后端调度器在自己的节奏之外插一轮</b>。<br>" +
+          "「检查更新」有两处误导：一是像在检查<b>软件版本更新</b>（Windows 桌面产品上这个歧义尤其重），" +
+          "二是「检查」暗示只看不取。「立即同步一次」把三件事都说清了——<b>立即</b>（不等 15s）、" +
+          "<b>同步</b>（真的去取）、<b>一次</b>（补一轮，不改后端自己的节奏，tooltip 里再写一遍）。</div>" +
+          '<div class="annot q"><strong>做的时候撞出来的新问题</strong><ul>' +
+          "<li>后端<b>正在同步的时候</b>点这个按钮会怎样？插队、排队、还是静默丢弃？" +
+          "而且现在是多窗口——三个窗口的用户各点一次，是补三轮还是合并成一轮？" +
+          "界面上目前<b>没有词汇</b>表达「你这次请求已被合并进正在跑的那一轮」。</li>" +
+          "<li>「下一轮 15s 后」在窗口隐藏时会退避到 5min。界面要不要显示当前退避档位？" +
+          "不显示的话，用户切回来看到「上次同步 4 分钟前」会以为坏了。（v1 提出，本轮仍未裁）</li>" +
+          "</ul></div>",
+        window2:
+          '<div class="annot"><strong>② 第二个窗口不重演「同步中」（v2 新增，用户已裁决）</strong><br>' +
+          '<span class="now">v1 的问题：</span>只画了「一个窗口从零开始」。' +
+          "按 v1 那套，第二个窗口打开时会再演一遍骨架 + 同步中，" +
+          "用户会以为<b>又要等一轮</b>，而实际上数据早就在本地了。<br>" +
+          "改后：第二个窗口 0.3s 直接进就绪态，顶部只留一条绿色的「已接上运行中的后端」，3 秒后自行消失。</div>" +
+          '<div class="annot ruled"><strong>「本窗口首次」与「本身份首次」的区别</strong><br>' +
+          "<b>本窗口首次</b>＝这个窗口自己没渲染过列表。它决定的是<b>要不要出骨架</b>——" +
+          "骨架是「壳在、数据还没到这个窗口」的占位，是每个窗口各自的事，属于每窗口私有状态。<br>" +
+          "<b>本身份首次</b>＝这个「平台+实例+身份」在本机<b>从来没有落过快照</b>。" +
+          "它决定的是<b>要不要跑首次同步、要不要显示同步进度</b>——快照按身份分目录，是全机共享的事。<br>" +
+          "两者以前是同一件事，因为调度在前端、每个窗口自己跑。" +
+          "调度权搬到后端之后它们分家了：<b>第二个窗口是「本窗口首次」但不是「本身份首次」</b>，" +
+          "所以出骨架（一瞬间）而不出同步进度。</div>" +
+          '<div class="annot q"><strong>做的时候撞出来的新问题</strong><ul>' +
+          "<li>切换器里这一态叫「第二个窗口」，但<b>真正的判据不是窗口序号</b>。" +
+          "如果第一个窗口关了、后端也停了，三小时后开的「第二个窗口」照样是冷启动。" +
+          "真正的判据是两个独立的问题：<b>后端在不在跑</b>（决定要不要等 ①）、" +
+          "<b>本身份有没有快照</b>（决定要不要跑首次同步）。" +
+          "这两个问题的四种组合里，本稿只画了两种（都没有 = ①+⑦、都有 = ②）。" +
+          "剩下两种没画：<b>后端在跑但本身份无快照</b>（切了个新身份）、" +
+          "<b>有快照但后端没跑</b>（关掉后重开，这才是最常见的第二次使用）。<b>后一种最该补，本轮漏了。</b></li>" +
+          "<li>绿色条 3 秒自动消失是我定的。它是<b>好消息</b>，本来也可以完全不显示。" +
+          "显示它是为了解释「为什么这次没等」，但它也可能只是噪音。</li>" +
+          "</ul></div>",
+        connection:
+          '<div class="annot"><strong>④ 「另一连接」与「换身份」合并为一个入口（v2 新增，用户已裁决）</strong><br>' +
+          '<span class="now">v1 的问题：</span>V3 基准 header 上本来就有「另一连接」，v1 又并排加了「换身份」——' +
+          "两个长得一样、只差一个字的按钮，用户几乎一定点错。<br>" +
+          "改后：合并成<b>一个</b>「切换连接…」，动作差异（本窗口切换 / 新窗口打开）移进对话框里，" +
+          "每张卡上各摆一个按钮，选谁 + 怎么开一步说清。</div>" +
+          '<div class="annot ruled"><strong>为什么选「切换连接…」这个文案</strong><ul>' +
+          "<li><b>「连接」是这个产品里已经成立的名词</b>——一个连接 = 平台 + 实例 + 身份三元组，" +
+          "每个后端固定一个。用它就同时覆盖了「换个 GitLab 身份」和「切到 GitHub」，" +
+          "不必在按钮上写「换身份 / 换实例 / 换平台」三选一，也不会像「换账号」那样把 GitLab / GitHub 的差别说丢。</li>" +
+          "<li><b>「切换」压过「另一」。</b>「另一连接」只说了目标存在，没说会发生什么；" +
+          "「切换」明确表示当前窗口会被换掉，这才是默认动作。想不换当前窗口的人，" +
+          "在对话框里选「新窗口打开」——把少数派动作放进对话框，比在 header 上并排两个按钮便宜。</li>" +
+          "<li><b>省略号是承诺。</b>「切换连接…」的省略号表示点了之后只是打开选择器，" +
+          "不会当场把你正在看的东西换掉。没有省略号的按钮用户不敢点。</li>" +
+          "<li>落选的：「另一连接」（不说明后果）、「换身份」（丢掉实例与平台）、" +
+          "「连接…」（太空，像在讲网络状态）、「切换账号」（GitLab 里叫身份不叫账号，且与实例无关）。</li>" +
+          "</ul></div>" +
+          '<div class="annot q"><strong>做的时候撞出来的新问题</strong><ul>' +
+          "<li>合并之后，<b>「新窗口打开当前连接」这个高频动作被埋深了一层</b>。" +
+          "header 上还留着「新窗口 ↗」（开当前连接的新窗口），" +
+          "和对话框里当前卡片上的「新窗口打开」<b>是同一个动作的两个入口</b>——" +
+          "刚消灭了一对孪生按钮，又造出一对。要不要把当前卡片上的那个删掉？</li>" +
+          "<li>身份选择原来在<b>控制台</b>里。降级进界面后控制台那一段还留不留？" +
+          "（见 ① 失败态里的死锁：连不上时界面里的按钮点不到。）</li>" +
+          "</ul></div>",
+        pcold:
+          '<div class="annot"><strong>⑧ 项目选择器 · 冷态</strong><br>' +
+          '<span class="now">现在：</span>输入关键词后卡死 25–34 秒，期间没有任何反馈（per_page=20、串行 36 页、零缓存）。<br>' +
+          "改后：缓存 + 并行分页，冷态 ≤3.5s，且等待期间给出「扫到第几页 / 已发现多少个」的真实进度，已经扫到的结果先显示出来。</div>" +
+          '<div class="annot q"><strong>仍未裁决</strong><ul>' +
+          "<li>这份稿画的是<b>边扫边出结果</b>。这会让列表在 3.5 秒里跳动、排序反复变。" +
+          "另一种做法是扫完再一次性出。这条决定了「有进度感」到底是哪种感。</li>" +
+          "<li>「已发现 412 个」和最终能选的项目数不是一回事（还要过 Issue 读权限）。进度数字和结果数字对不上，用户会问为什么。</li>" +
+          "</ul></div>",
+        phot:
+          '<div class="annot"><strong>⑨ 项目选择器 · 热态（v2 加上了快照时效）</strong><br>' +
+          '<span class="now">v1 的问题：</span>只写了「缓存命中 · 12ms」，没说这份列表<b>有多旧</b>。' +
+          "热态走的是 SWR：先交旧列表、后台复验。不告诉时效，" +
+          "用户搜不到刚建的项目时会以为是<b>权限问题</b>，跑去找管理员——找错人。<br>" +
+          "改后：命中缓存时写清「快照 4 分钟前 · 正在后台复验…」，并说明复验完成后会怎么处理变化。</div>" +
+          '<div class="annot ruled"><strong>v2 已裁决</strong>：这行字留，且必须带<b>具体时长</b>而不是「缓存」两个字。' +
+          "「缓存」是实现词，用户不知道该信几分。「4 分钟前」是用户能自己判断的量——" +
+          "刚建了项目的人看到「4 分钟前」自然会想到再等等或手动刷。</div>" +
+          '<div class="annot q"><strong>做的时候撞出来的新问题</strong><ul>' +
+          "<li>「4 分钟前」这个数字<b>会一直变老</b>。对话框开着三分钟不动，" +
+          "这行字要不要跟着走成「7 分钟前」？跟着走要一个计时器（一个只为了显示相对时间而存在的定时器），" +
+          "不跟着走这行字本身就变旧了。</li>" +
+          "<li>热态是 12ms 出结果，「正在后台复验…」这几个字用户<b>可能一眼都没看到</b>就选完了。" +
+          "真正需要它的是那 5% 搜不到项目的人。要不要只在<b>结果为空</b>时才把时效说得更重？</li>" +
+          "</ul></div>",
+        photfresh:
+          '<div class="annot"><strong>⑩ 后台复验完成的那一瞬间（v2 新增，用户已裁决要画）</strong><br>' +
+          "改后：复验回来后，这一屏明确交代三件事——<b>什么时候验的</b>（17:42:06）、" +
+          "<b>和旧快照差在哪</b>（新增 1 个）、<b>列表怎么变的</b>（追加在末尾并高亮，前 4 项一动不动）。<br>" +
+          "这一态回答的是 v1 那个悬着的问题：「后台刷新完成时，列表要不要当场变」。" +
+          "答案是<b>变，但只往末尾加</b>——正在滑动选择时把结果重排是最糟的体验，" +
+          "而藏着不变则会让用户在一份已知过期的列表上做选择。</div>" +
+          '<div class="annot q"><strong>做的时候撞出来的新问题</strong><ul>' +
+          "<li>「只往末尾追加」只对<b>新增</b>成立。如果复验发现某个项目<b>没了</b>" +
+          "（权限被回收、项目改名或归档），末尾追加这套就不管用了——" +
+          "得从列表中间抽走一行，而那一行用户可能正悬停在上面，甚至已经选中了。" +
+          "<b>删除的情况本稿没画</b>，它比新增难，且更容易出事故（选中的项目在你眼皮底下消失）。" +
+          "倾向：不抽走，改成灰掉 + 标「已不可访问」，但本轮没裁。</li>" +
+          "<li>如果复验结果是<b>一模一样</b>（绝大多数情况），要不要也报一次「已是最新」？" +
+          "报了是噪音，不报的话用户永远不知道复验这件事真的发生过——" +
+          "那 ⑨ 里那句「正在后台复验…」就成了一句没有下文的话。</li>" +
+          "</ul></div>",
+        diag:
+          '<div class="annot"><strong>⑪ 诊断包入口</strong><br>' +
+          '<span class="now">现在：</span>完全没有。后端崩了只剩一句「后端提前退出（code=N）」，死因不可恢复。<br>' +
+          "放进 V3 已有的「显示与诊断」对话框（⚙），不新开顶层入口——这个对话框在 V3 基准里就叫「显示与<b>诊断</b>」，" +
+          "并且已经预留了一块诊断信息区，把诊断包放这儿是补完它。<br>" +
+          "名字叫「<b>生成诊断包</b>」不叫「导出日志」：用户要交出去的是一整包证据，不是一个日志文件。" +
+          "同一块里还把 <code>/api/diagnostics</code> 新增的三个字段（单轮写入字节、限流器余额、日志路径）标了出来。</div>" +
+          '<div class="annot ruled"><strong>v2 已裁决</strong>：v1 里那个「最需要诊断包时恰恰打不开这个对话框」的死锁，' +
+          "本轮由 ① <b>失败态状态条上的同一个按钮</b>解掉了。" +
+          "⚙ 里这个入口保留，它服务的是另一种场景——<b>能用但不对劲</b>（慢、数据不新、请求量异常），" +
+          "这时用户是从「显示与诊断」这个名字自然找过来的。</div>" +
+          '<div class="annot q"><strong>仍未裁决</strong><ul>' +
+          "<li>要不要在 <code>Stop-WayfinderGraph.cmd</code> 旁边再放一个 <code>Diagnose-WayfinderGraph.cmd</code>？" +
+          "界面完全打不开（端口占用、Node 缺失）时，界面里的按钮一个都不算数。</li>" +
+          "<li>点完之后<b>要不要自动打开文件夹</b>？这份稿选的是不自动开、给路径和一个按钮。</li>" +
+          "</ul></div>",
+        diagdone:
+          '<div class="annot"><strong>⑬ 诊断包 · 生成之后用户看到什么</strong><br>' +
+          "不弹新窗口、不自动下载，就在原地给出<b>三样东西</b>——文件在哪、包里有什么、以及一句明确的「不含 token」。" +
+          "中间那条清单是为了让用户敢把它发出去；没有这条清单，一个 186KB 的黑盒 zip 很多人是不会发的。</div>" +
+          '<div class="annot q"><strong>仍未裁决</strong><ul>' +
+          "<li>「不含 token」是一句<b>承诺</b>。日志脱敏一旦有漏网（比如 URL 里的 <code>private_token=</code> 查询参数），这句话就是错的。" +
+          "要不要改成可核验的说法，比如「已按 N 条规则脱敏，包内附脱敏清单」？</li>" +
+          "<li>诊断包里含「身份标识」。10 个人分发的场景下，<b>发出去的包会带上对方的账号名和项目路径</b>——这算不算需要在生成前提示一次？</li>" +
+          "<li>（v2 新增）从 ① 失败态生成的包，运行时字段是缺的（后端已死）。" +
+          "同一个按钮在两处产出<b>内容不同</b>的包，包里要不要自报家门？</li>" +
+          "</ul></div>",
+      };
+
+      /* ---------------- 渲染 ---------------- */
+
+      function dialogFor() {
+        if (state === "connection") return dlgConnection();
+        if (state === "pcold") return dlgProject("cold");
+        if (state === "phot") return dlgProject("hot");
+        if (state === "photfresh") return dlgProject("fresh");
+        if (state === "diag") return dlgSettings(false);
+        if (state === "diagdone") return dlgSettings(true);
+        return "";
+      }
+
+      function render() {
+        var sw = STATES.map(function (s) {
+          return (
+            '<button data-go="' +
+            s.id +
+            '"' +
+            (s.id === state ? ' class="active"' : "") +
+            ">" +
+            s.label +
+            "</button>"
+          );
+        }).join("");
+        document.getElementById("switcher").innerHTML = sw;
+
+        var listArea = isBoot() ? skeletonList() : realList();
+        var dlg = dialogFor();
+        var dlgHtml = dlg
+          ? '<div class="stage-caption">↓ 以下为对话框内容。这里内联呈现（而不是弹窗遮罩），是为了让你在同一屏里对着壳一起质疑；产品里它仍是 V3 的居中对话框。</div>' +
+            '<div class="dialog-wrap">' +
+            dlg +
+            "</div>"
+          : "";
+
+        document.getElementById("stage").innerHTML =
+          bootBar() +
+          '<main class="app-shell">' +
+          header() +
+          projectLine() +
+          toolbar() +
+          '<div class="chips"></div>' +
+          listArea +
+          countLine() +
+          footer() +
+          "</main>" +
+          dlgHtml +
+          '<div class="dialog-wrap" style="padding-top:6px">' +
+          (ANNOT[state] || "") +
+          "</div>";
+      }
+
+      document.addEventListener("click", function (e) {
+        var t = e.target.closest ? e.target.closest("[data-go]") : null;
+        if (!t) return;
+        e.preventDefault();
+        state = t.getAttribute("data-go");
+        render();
+        window.scrollTo({ top: 0, behavior: "instant" });
+      });
+
+      render();
+    </script>
+  </body>
+</html>
+
+<!--
+=========================================================================
+v2 相对 v1 改了什么（七处，全部来自用户对 v1 的裁决）
+=========================================================================
+
+【1】配色换成实际发行产品的那套
+   来源：products/graph/web-src/styles.css（--bg:#111215）
+   替换掉：2026-09-08-graph-ux-refinement 冻结 V3 的那套（--bg:#171717）
+   搬过来的整套自定义属性：
+     --bg #111215 · --surface #191b20 · --hover #252934 · --line #30343e
+     --text #edf0f7 · --muted #a8b1c2 · --blue #92b4ff · --accent #315bc5
+     --green #8edaba · --amber #edc37b · --red #ffa3ad
+   V3 组件用到但实发文件里没有同名变量的三个，别名到实发值：
+     --fg → var(--text) · --raised → var(--surface) · --danger → var(--red)
+     --purple → #c5bcf8（取自实发 .tag 的前景色）
+   同时把 V3 CSS 里写死的、与新底色不搭的色值一并换成实发同类值：
+     button:hover #303030 → var(--hover)     button.primary #2563eb → var(--accent)
+     input 背景 #161616 → #121418            input/select 边框 #444 → var(--line)
+     链接 #91bfff → var(--blue)              focus 环 #76aaff → var(--blue)
+     .notice 三色 → 实发 .notice / .update.offline / .badge.blue 的配色
+     .dialog #1d1d1d/#424242 → var(--surface)/#525c70
+     .skel、.bar、.annot、.mark、.tabs.active、选中态背景全部改到 #1b1e25～#2c3a59 区间
+
+   ★ 记录在案：这份 mock 采用【实际发行配色】而非 V3 冻结基准。
+     两者的偏离是已知项，归属 M2 —— 除配色外还差着：
+       · 正文字号 13px（V3）vs 14px（实发）
+       · 字体族 -apple-system/Segoe UI（V3）vs system-ui/Segoe UI/Microsoft YaHei（实发）
+       · 布局：V3 是 max-width 1600 的 .app-shell 文档流；实发是全高 flex 的 .app
+       · 圆角：V3 button 6px / dialog 10px；实发 button 7px / dialog 12px
+     本稿只换了配色（用户裁决的范围），字号、字体族、布局、圆角仍是 V3 的，
+     等 M2 落 V3 视觉时一并收敛。在此之前，这份 mock 的颜色和用户双击看到的一致，
+     排版则不一致 —— 判断改动点时以「内容与状态」为准，不要以像素为准。
+
+【2】「另一连接」＋「换身份」合并为一个入口
+   header 上只剩一个「切换连接…」；动作差异移进对话框（每张卡上「本窗口切换 / 新窗口打开」）
+   文案选择的理由写在 ④ 状态的绿色批注里（连接=平台+实例+身份 已是产品既有名词；
+   「切换」比「另一」明确后果；省略号承诺「点了不会当场换掉你正在看的东西」）
+
+【3】连接状态条补上超时态与失败态
+   超时（>2.5s 预算）：琥珀色，措辞不说「失败」，给「查看日志 / 放弃等待」
+   失败（后端提前退出）：红色，同一条上摆齐 退出码+重试次数 / 日志绝对路径+打开+复制
+                        / 生成诊断包（不依赖后端）
+   两态都进了顶部状态切换器
+
+【4】首次同步不显示分母
+   syncing      →「已取 96 个 · 总数待枚举完成」＋ 不定长进度条（.bar.indet）
+   syncingtotal →「已取 96 / 157」＋ 61% 实心进度条
+   两态条数相同，差别只有「有没有分母」，便于直接对照
+
+【5】第二个窗口不重演「同步中」
+   新增 window2 状态：绿色「已接上本机运行中的后端」条 + 直接就绪的 count-line
+   「本窗口首次」（决定出不出骨架，每窗口私有）与
+   「本身份首次」（决定跑不跑首次同步，按身份分目录全机共享）的区别写在 ② 的绿色批注里
+
+【6】热态命中缓存显示快照时效 + 画出复验完成的瞬间
+   phot      →「缓存命中 12ms」＋「快照 4 分钟前 · 正在后台复验…」
+   photfresh →「后台复验完成 17:42:06 · 新增 1 个」，新增项追加在末尾并高亮，前 4 项不动
+
+【7】「检查更新」改文案
+   → 「立即同步一次」，tooltip「请后端调度器插入一轮同步；不改变它自己的 15s 节奏」
+   理由（写在 ⑦ 已就绪态的绿色批注里）：旧文案在 Windows 桌面产品上像「检查软件版本更新」，
+   且「检查」暗示只看不取；新文案分别对应 立即（不等 15s）/ 同步（真的去取）/ 一次（补一轮，不改节奏）
+
+=========================================================================
+改动点编号（v2 重新连续排，按界面从上到下）
+=========================================================================
+① 冷启动状态条（连接中 / 超时 / 失败）   ② 第二个窗口 · 复用运行中的后端
+③ 产品名 wayfinder-graph                 ④ 合并入口「切换连接…」
+⑤ 「检查更新」→「立即同步一次」          ⑥ 首屏骨架
+⑦ 首屏数据状态（未开始 / 无分母 / 有分母 / 已就绪）
+⑧ 项目搜索 · 冷态进度                    ⑨ 项目搜索 · 热态快照时效
+⑩ 项目搜索 · 后台复验完成                ⑪ 诊断包入口
+⑫ 诊断字段（单轮写入 / 限流余额 / 日志路径）  ⑬ 诊断包已生成
+
+状态切换器共 13 态（v1 是 8 态）：
+boot / boottimeout / bootfail / syncing / syncingtotal / ready / window2 /
+connection / pcold / phot / photfresh / diag / diagdone
+
+=========================================================================
+明确不变的是什么
+=========================================================================
+组件结构（仍全部沿用 V3 冻结基准 SHA256 824af841…，只有颜色换了）
+   - .app-header + .brand-mark、.project-line/.project-button、.toolbar/.tabs、
+     .record 六列栅格（58px / 1fr / 64px / 86px / 100px / 38px）、.count-line、.app-footer、
+     .dialog 三段式（head / body / actions）、.connection-card、.repo-option、
+     .status-item、.settings-line、.notice 三色
+   - 字号：13px/1.5，h1 18px / h2 17px / h3 14px / small 12px
+   - 圆角：button 6px、input 5px、badge 4px、dialog 10px、notice 6px、repo-option 6px
+   - 间距：app-shell padding 18px 24px 12px；toolbar padding 10px 0；record padding 11px 8px
+   - 响应式断点 720px 原样保留
+
+布局与信息层级
+   - 没有新增顶层导航、没有新增侧栏、没有把居中阅读器改成右侧抽屉
+   - 列表 / 层级树 / 关系图三视图结构不变
+   - 「新窗口 ↗」「⚙」「筛选」按钮位置不变
+   （header 少了一个按钮：「另一连接」与「换身份」合并，见【2】）
+
+语义与数据
+   - wayfinder:map / wayfinder:research / wayfinder:task 命名空间一个字未动
+   - 示例数据未动：git.51vr.local · neon/TWE/aes-agent · 157 Issue · wayfinder-graph
+   - 只读边界不变：本稿没有任何写上游的入口
+   - 每窗口私有状态（浏览位置、查询、视口）仍属窗口，未随调度权搬进后端
+
+硬规则
+   - 单文件自包含：内联 CSS 与 JS、写死数据、零外部资源、系统字体，断网双击可开
+   - 未改动任何产品代码，未触碰 manifest.json
+
+原型专用件（不是产品功能，产品实现不得复制）
+   - 顶部 .review-bar 状态切换条
+   - .changed 蓝色虚线框与编号角标
+   - .annot 批注卡（紫＝说明 / 绿＝已裁决 / 琥珀＝仍未裁决）
+   - 对话框内联呈现（产品里仍是 V3 的居中 <dialog>）
+
+=========================================================================
+做这七处改动时新撞出来的问题（v2 新增，全部未裁，逐条写在对应状态的琥珀批注里）
+=========================================================================
+A. ① 超时态：2.5s 是预算不是判决。2.5s 变色、3.1s 就绪，用户白吃 0.6 秒警告色。
+   要不要延迟到 3.5s 才显形，用视觉稳定性换掉一点点诚实？
+B. ① 超时态：「放弃等待」之后后端自己起来了，界面要不要活过来？
+C. ① 失败态 × ④ 合并入口：合并的代价在失败态才暴露 ——
+   一个按钮禁用，「换身份自救」和「新窗口试别的实例」两条路一起断。
+   倾向：失败态下保持可点，且只走「新窗口打开」分支。
+D. ① 失败态：后端已死时生成的诊断包缺运行时字段，与 ⚙ 里生成的包内容不同，包里要不要自报家门？
+E. ④ 合并入口：刚消灭一对孪生按钮，又造出一对 ——
+   header 的「新窗口 ↗」与对话框当前卡片上的「新窗口打开」是同一个动作。
+F. ⑦ 无分母 → 有分母：进度条从不定长硬切到 61%，是一次视觉跳变。
+G. ⑦ 小项目（总量 < 100）三态会在 200ms 内闪完，全是噪音，要不要设显示下限？
+H. ⑦ 立即同步一次：后端正在跑时点它 / 多窗口各点一次，界面没有词汇表达「你的请求已被合并」。
+I. ② 第二个窗口：真正的判据不是窗口序号，而是「后端在不在跑」×「本身份有没有快照」两个独立问题。
+   四种组合本稿只画了两种，漏掉的「有快照但后端没跑」恰恰是最常见的第二次使用。
+J. ⑨ 热态：「4 分钟前」会一直变老，跟着走要一个只为显示相对时间而存在的计时器。
+K. ⑩ 复验完成：「只往末尾追加」只对新增成立。项目被移除时得从列表中间抽走一行，
+   而用户可能正悬停甚至已选中它。删除的情况本稿没画。
+L. ⑩ 复验结果与旧快照一模一样时（绝大多数情况）要不要也报一次「已是最新」？
+   不报的话 ⑨ 那句「正在后台复验…」就是一句没有下文的话。
+-->

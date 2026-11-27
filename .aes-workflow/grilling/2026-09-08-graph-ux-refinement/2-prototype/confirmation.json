@@ -1,0 +1,9 @@
+{
+  "confirmedAt": "2026-09-08T17:53:24.907Z",
+  "userVerbatim": "通过验收 请你继续 workflow-interview 流程",
+  "artifact": "mock.html",
+  "source": "drafts/v3-mock.html",
+  "sha256": "824af841bd752781ee4583054a2c0c9bcaf628a5eb3daa0d0282a171aad1cbfb",
+  "status": "CONFIRMED_PROTOTYPE",
+  "scope": "V3界面与交互对照物确认；不等于生产认证、同步、发行或正式产品验收通过。mock内草稿标签保留以确保审阅字节不变。行为/API/运行/架构文档为已定范围和V3的投影，验收精度及数值修订另在3-contract确认。"
+}

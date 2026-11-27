@@ -1,0 +1,69 @@
+<!doctype html>
+<!-- hub 连接首屏（mock 状态①–④）：空态添加、连接列表、无凭据引导、启动转场。
+     hub 端点 /api/hub/*；业务界面经 /c/{connectionId}/ 反代（地址栏保持 hub 地址）。 -->
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Wayfinder Graph · 连接</title>
+    <link rel="stylesheet" href="./hub.css" />
+  </head>
+  <body data-hub-shell="1">
+    <header class="topbar">
+      <span class="brand">Wayfinder Graph <small id="hubVersion"></small></span>
+      <span class="urlbar" id="hubUrl"></span>
+    </header>
+
+    <div id="offlineBanner" class="banner hidden">
+      hub 未运行。双击 WayfinderGraph.cmd 重启（数据不丢）。
+    </div>
+
+    <main class="body">
+      <section id="emptyState" class="hidden">
+        <h2>从第一个连接开始</h2>
+        <p class="muted small">
+          一个连接 = 平台 + 实例 + 身份。凭据来自本机 glab / gh 登录，本工具不收 token。
+        </p>
+      </section>
+
+      <p id="listHint" class="small muted hidden">
+        上次使用 · 运行中的连接会直接进入；其它连接点卡片进入。
+      </p>
+      <div id="cards"></div>
+
+      <div class="card add-card">
+        <p class="small" style="margin-bottom: 8px">添加连接：粘贴实例地址</p>
+        <div class="add-row">
+          <input
+            id="originInput"
+            class="add"
+            placeholder="https://gitlab.example.test"
+            aria-label="实例地址"
+          />
+          <button id="detectBtn" class="act primary">检测并添加…</button>
+        </div>
+        <p class="small muted" style="margin-top: 8px">
+          仅检测本机凭据，不访问网络。支持 GitLab（glab）与 github.com（gh）。
+        </p>
+      </div>
+
+      <div id="detectResult" class="hidden"></div>
+      <div id="startingCard" class="card hidden" style="display: block">
+        <div class="grow">
+          <strong id="startingTitle"></strong>
+          <p class="small" style="margin-top: 8px">
+            立即进入 · 连接就绪中（后端后台启动，身份由后端验证）
+          </p>
+          <div class="dots" id="startingDots">
+            <span class="on"></span><span class="on"></span><span></span>
+          </div>
+        </div>
+        <p class="small muted" style="margin-top: 10px">
+          此窗口可关；启动完成后自动进入。地址保持 <code id="startingUrl"></code>。
+        </p>
+      </div>
+    </main>
+
+    <script src="./hub.js"></script>
+  </body>
+</html>

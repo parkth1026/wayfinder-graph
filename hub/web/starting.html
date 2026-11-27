@@ -1,0 +1,261 @@
+<!doctype html>
+<!-- /c/{id}/ 转场壳（mock 状态④/⑦）：后端未就绪时由 hub 伺服；页面内轮询 hub status 回填，
+     就绪即进入反代主界面。hub 崩溃时给出重启指引（A12a）。自包含，无外部依赖。 -->
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Wayfinder Graph · 连接就绪中…</title>
+    <style>
+      :root {
+        --bg: #111215;
+        --panel2: #22252b;
+        --line: #2e323a;
+        --fg: #e8eaed;
+        --muted: #9aa3ad;
+        --accent: #eb6c36;
+        --accent-tint: rgba(235, 108, 54, 0.12);
+        --green: #3fb68b;
+        --mono: ui-monospace, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+      }
+      body {
+        background: var(--bg);
+        color: var(--fg);
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font:
+          14px/1.7 system-ui,
+          "Segoe UI",
+          "Microsoft YaHei",
+          sans-serif;
+        padding: 24px;
+      }
+      .card {
+        width: min(560px, 100%);
+        background: var(--panel2);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 22px 24px;
+      }
+      h1 {
+        font-size: 16px;
+        margin-bottom: 8px;
+      }
+      p {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      code {
+        font-family: var(--mono);
+        background: #111215;
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 1px 6px;
+        font-size: 12.5px;
+        color: var(--fg);
+      }
+      .dots {
+        display: flex;
+        gap: 5px;
+        margin-top: 14px;
+      }
+      .dots span {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: var(--line);
+      }
+      .dots span.on {
+        background: var(--accent);
+      }
+      button.act {
+        background: transparent;
+        color: var(--fg);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 7px 14px;
+        cursor: pointer;
+        font-size: 13px;
+        margin: 6px 8px 0 0;
+      }
+      button.act.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+      }
+      .error {
+        border-color: var(--accent);
+        background: var(--accent-tint);
+      }
+      .error h1 {
+        color: var(--accent);
+      }
+      .hidden {
+        display: none;
+      }
+      .footer {
+        margin-top: 14px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card" id="panel">
+      <h1 id="title">连接就绪中…</h1>
+      <p id="detail">后端后台启动中，身份由后端验证。就绪后自动进入。</p>
+      <div class="dots" id="dots">
+        <span class="on"></span><span class="on"></span><span></span>
+      </div>
+      <div id="actions" class="hidden">
+        <button class="act primary" id="restartBtn">重启此连接</button>
+        <button class="act" id="homeBtn">返回连接首页</button>
+      </div>
+      <p class="footer">
+        地址保持 <code id="hostLabel"></code>。此窗口可关，稍后从 WayfinderGraph.cmd 重新进入。
+      </p>
+    </div>
+    <script>
+      "use strict";
+      const connectionId = "__CONNECTION_ID__";
+      const initialStatus = "__INITIAL_STATUS__";
+      const panel = document.getElementById("panel");
+      const title = document.getElementById("title");
+      const detail = document.getElementById("detail");
+      const dots = document.getElementById("dots");
+      const actions = document.getElementById("actions");
+      document.getElementById("hostLabel").textContent = location.host;
+      document.getElementById("homeBtn").addEventListener("click", () => (location.href = "/"));
+
+      let restartQueued = false;
+      document.getElementById("restartBtn").addEventListener("click", async () => {
+        restartQueued = true;
+        title.textContent = "正在重启连接…";
+        detail.textContent = "后端后台启动中；就绪后自动进入。";
+        panel.classList.remove("error");
+        actions.classList.add("hidden");
+        dots.classList.remove("hidden");
+        try {
+          await fetch("/api/hub/connections/start", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ connectionId }),
+          });
+        } catch {}
+      });
+
+      let pollFailures = 0;
+      let phase = initialStatus === "stopped" ? "stopped" : "starting";
+      render();
+
+      function render() {
+        if (phase === "starting") {
+          title.textContent = "连接就绪中…";
+          detail.textContent = "后端后台启动中，身份由后端验证。就绪后自动进入。";
+        } else if (phase === "stopped") {
+          title.textContent = "连接的后端已停止";
+          detail.textContent = "数据与登记保留在本机；可重启此连接。";
+          panel.classList.add("error");
+          dots.classList.add("hidden");
+          actions.classList.remove("hidden");
+          document.getElementById("restartBtn").textContent = "重启此连接";
+        } else if (
+          phase === "auth-failed" ||
+          phase === "takeover-refused" ||
+          phase === "start-failed"
+        ) {
+          panel.classList.add("error");
+          dots.classList.add("hidden");
+          actions.classList.remove("hidden");
+          document.getElementById("restartBtn").textContent = "重试";
+        }
+      }
+
+      let lastError = null;
+      async function poll() {
+        let status;
+        try {
+          const response = await fetch(
+            `/api/hub/connections/${encodeURIComponent(connectionId)}/status`,
+          );
+          const body = await response.json();
+          status = body;
+          pollFailures = 0;
+        } catch {
+          pollFailures += 1;
+          if (pollFailures >= 3) {
+            phase = "hub-down";
+            title.textContent = "hub 未运行";
+            detail.textContent = "双击 WayfinderGraph.cmd 重启（数据不丢），然后刷新本页。";
+            panel.classList.add("error");
+            dots.classList.add("hidden");
+            actions.classList.remove("hidden");
+            document.getElementById("restartBtn").classList.add("hidden");
+          }
+          return;
+        }
+        if (restartQueued && status.status !== "ready") {
+          phase = "starting";
+          render();
+          return;
+        }
+        restartQueued = false;
+        if (status.status === "ready") {
+          location.replace(location.pathname + location.search);
+          return;
+        }
+        if (status.status === "starting") {
+          if (phase !== "starting") {
+            phase = "starting";
+            render();
+          }
+          return;
+        }
+        if (status.status === "stopped") {
+          if (phase !== "stopped") {
+            phase = "stopped";
+            render();
+          }
+          return;
+        }
+        // 终态：auth-failed / takeover-refused / start-failed（api-mock §2c）。
+        const err = status.error ?? {};
+        lastError = err;
+        if (phase !== status.status) {
+          phase = status.status;
+          title.textContent =
+            phase === "auth-failed"
+              ? "身份验证未通过"
+              : phase === "takeover-refused"
+                ? "旧后端未让位"
+                : "连接启动失败";
+          detail.innerHTML = `${escapeHtml(err.message ?? "")}${err.action?.label ? `<br>在外部运行：<code>${escapeHtml(err.action.label)}</code>` : ""}`;
+          render();
+        }
+      }
+
+      function escapeHtml(value) {
+        return String(value ?? "").replace(
+          /[&<>"']/g,
+          (ch) =>
+            ({
+              "&": "&amp;",
+              "<": "&lt;",
+              ">": "&gt;",
+              '"': "&quot;",
+              "'": "&#39;",
+            })[ch],
+        );
+      }
+
+      setInterval(poll, 700);
+      poll();
+    </script>
+  </body>
+</html>

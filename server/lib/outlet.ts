@@ -1,0 +1,325 @@
+// 上游条件请求验证器 store + 收口后的 fetch 出口。
+// ETag 键的硬约束（P4/P11 同源裁决）：键排除每轮变动的查询参数的**值**（updated_after / since），
+// 否则键只增不减且命中率恒为零；参数是否出现保留在键里（`updated_after=*`），全量列表与增量列表
+// 分属两个键——共用一个键会让两类响应体互相覆盖验证器，全量兜底轮永远拿不到 304。
+// 影响内容的参数（scope/sort/page 等）保留在键里。本机接口（/api/*）的 ETag 是另一套，不共用存储、不共用键（P3）。
+// 请求归属：同步轮/图补齐以 AsyncLocalStorage 标注项目，出口按项目计数（稳态预算按项目核算）。
+import { AsyncLocalStorage } from "node:async_hooks";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
+import { dirname } from "node:path";
+import type { UpstreamGateway } from "./gateway.ts";
+import { INTERACTIVE_BATCH_LIMIT } from "./gateway.ts";
+import type { QuotaClass } from "./gateway.ts";
+import type { FileLogger } from "./logger.ts";
+
+/** 每轮变动的查询参数：值不进 ETag 键（增量窗口游标），出现与否进键。 */
+const VOLATILE_PARAMS = new Set(["updated_after", "since"]);
+
+/** 429 未给 Retry-After 也未给 reset 时的保守下限（不给下限等于 15s 后照打）。 */
+const DEFAULT_RATE_LIMIT_FLOOR_MS = 60_000;
+
+export function stableKeyOf(url: string): string {
+  const parsed = new URL(url);
+  const params = [...parsed.searchParams.entries()]
+    .map(([k, v]): [string, string] => [k, VOLATILE_PARAMS.has(k) ? "*" : v])
+    .sort(([a], [b]) => a.localeCompare(b));
+  const query = params.map(([k, v]) => `${k}=${v}`).join("&");
+  return `${parsed.origin}${parsed.pathname}${query ? "?" + query : ""}`;
+}
+
+/** Retry-After 两种合法形态：秒数或 HTTP-date（RFC 9110 §10.2.3）。返回距现在的毫秒数。 */
+export function parseRetryAfterMs(value: string | null, now = Date.now()): number | null {
+  if (value == null || value.trim() === "") return null;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  const at = Date.parse(value);
+  return Number.isFinite(at) ? Math.max(0, at - now) : null;
+}
+
+export class EtagStore {
+  private file: string;
+  private state: Record<string, string>;
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 上限按 1 万级 Issue 项目的 detail/links 键量取，最久未用的先淘汰（读写都刷新次序）。 */
+  private static readonly MAX_KEYS = 60_000;
+
+  constructor(file: string) {
+    this.file = file;
+    this.state = {};
+    try {
+      if (existsSync(file))
+        this.state = JSON.parse(readFileSync(file, "utf8")) as Record<string, string>;
+    } catch {
+      this.state = {};
+    }
+  }
+
+  get(key: string): string | null {
+    const value = this.state[key];
+    if (value == null) return null;
+    delete this.state[key];
+    this.state[key] = value;
+    return value;
+  }
+
+  set(key: string, etag: string): void {
+    delete this.state[key];
+    this.state[key] = etag;
+    const keys = Object.keys(this.state);
+    if (keys.length > EtagStore.MAX_KEYS)
+      for (const k of keys.slice(0, keys.length - EtagStore.MAX_KEYS)) delete this.state[k];
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => this.flush(), 200);
+    this.saveTimer.unref?.();
+  }
+
+  flush(): void {
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+    try {
+      mkdirSync(dirname(this.file), { recursive: true });
+      const tmp = `${this.file}.tmp`;
+      writeFileSync(tmp, JSON.stringify(this.state), "utf8");
+      renameSync(tmp, this.file);
+    } catch {}
+  }
+}
+
+/** 兼容 github.ts 既有 ValidatorStore 形状。 */
+export function asValidatorStore(store: EtagStore): {
+  get(url: string): string | null;
+  set(url: string, etag: string): void;
+} {
+  return {
+    get: (url) => store.get(stableKeyOf(url)),
+    set: (url, etag) => store.set(stableKeyOf(url), etag),
+  };
+}
+
+export interface UpstreamContext {
+  gateway: UpstreamGateway;
+  etags: EtagStore;
+  logger?: FileLogger | null;
+}
+
+let context: UpstreamContext | null = null;
+
+/** 一后端一进程（K4）：网关与验证器以进程级上下文注入，全部平台 fetch 经此收口。 */
+export function setUpstreamContext(ctx: UpstreamContext): void {
+  context = ctx;
+}
+
+export function currentUpstreamContext(): UpstreamContext | null {
+  return context;
+}
+
+/** 请求归属范围：同步轮/图补齐期间发出的上游请求计入该项目，并累计到本范围的计数器。
+ * quotaClass 决定该工作负载走哪个配额池（C1 分类表）；quotaRequests 是批量闸门的计数。 */
+export interface UpstreamScope {
+  projectId: string | null;
+  requests: number;
+  conditionalHits: number;
+  quotaClass: QuotaClass;
+  quotaRequests: number;
+}
+
+const scopeStorage = new AsyncLocalStorage<UpstreamScope>();
+
+export async function withUpstreamScope<T>(
+  projectId: string | null,
+  fn: (scope: UpstreamScope) => Promise<T>,
+  opts: { quotaClass?: QuotaClass } = {},
+): Promise<T> {
+  // 嵌套 scope（如 interactive 详情路由内部的补齐调用）继承外层配额类，避免分类被内层默认值冲掉。
+  const outer = scopeStorage.getStore();
+  const scope: UpstreamScope = {
+    projectId,
+    requests: 0,
+    conditionalHits: 0,
+    quotaClass: opts.quotaClass ?? outer?.quotaClass ?? "background",
+    quotaRequests: 0,
+  };
+  return scopeStorage.run(scope, () => fn(scope));
+}
+
+/** 当前异步链路的配额类（无 scope 时默认 background——批量工作负载的安全缺省）。 */
+export function currentQuotaClass(): QuotaClass {
+  return scopeStorage.getStore()?.quotaClass ?? "background";
+}
+
+export interface OutletResult {
+  notModified: boolean;
+  /** 304 时同样返回（空体），调用方可读取 X-Total 等列表头。 */
+  response: Response | null;
+  etag: string | null;
+}
+
+function logUpstream(level: "warn" | "info", message: string, extra?: unknown): void {
+  context?.logger?.[level]("upstream", message, extra);
+}
+
+/** 收口后的上游 fetch：令牌桶取令牌 + 有界并发 + 条件请求 + 限流下限（429 / GitHub 403 限流）。
+ * *不*在这里做重试（重试属于调用层的轮次语义），只做单次请求的收口。
+ * conditional=false 用于调用方拿不到缓存 body、无法消费 304 的请求：不发 If-None-Match 就不会收到 304。 */
+export async function upstreamFetch(
+  url: string,
+  init: RequestInit & { headers?: Record<string, string> },
+  opts: { conditional?: boolean } = {},
+): Promise<OutletResult> {
+  const conditional = opts.conditional !== false;
+  if (!context) {
+    // 未注入上下文（单元直连）时退化为普通 fetch，不携带条件请求。
+    const response = await fetch(url, init);
+    return { notModified: false, response, etag: response.headers.get("etag") };
+  }
+  const { gateway, etags } = context;
+  const quotaClass = currentQuotaClass();
+  const scope = scopeStorage.getStore();
+  // H10 批量闸门：interactive 工作负载的请求数有硬上限，超限即拒——批量只能走 background。
+  if (quotaClass === "interactive") {
+    if (scope && scope.quotaRequests >= INTERACTIVE_BATCH_LIMIT) {
+      const err = new Error(`INTERACTIVE_BATCH_LIMIT_${INTERACTIVE_BATCH_LIMIT}`);
+      (err as unknown as { interactiveBatchOverflow: boolean }).interactiveBatchOverflow = true;
+      throw err;
+    }
+    if (scope) scope.quotaRequests += 1;
+  }
+  const key = stableKeyOf(url);
+  const etag = conditional ? etags.get(key) : null;
+  const headers: Record<string, string> = { ...init.headers };
+  if (etag) headers["If-None-Match"] = etag;
+
+  const acq = await gateway.acquire(quotaClass);
+  if (!acq.ok) {
+    if (acq.reason === "retry-after") {
+      const until = gateway.state().retryAfterUntil;
+      const err = new Error(`RATE_LIMITED_UNTIL_${until ?? ""}`);
+      (
+        err as unknown as { outletRetryAfter: boolean; retryAfterUntil: number | null }
+      ).outletRetryAfter = true;
+      (err as unknown as { retryAfterUntil: number | null }).retryAfterUntil = until;
+      throw err;
+    }
+    const err = new Error("UPSTREAM_GATEWAY_TIMEOUT");
+    (err as unknown as { outletTimeout: boolean }).outletTimeout = true;
+    throw err;
+  }
+  let response: Response;
+  try {
+    response = await fetch(url, { ...init, headers });
+  } finally {
+    acq.release();
+  }
+  const path = new URL(url).pathname;
+  if (response.status === 304 && etag) {
+    recordRequest(true);
+    return { notModified: true, response, etag };
+  }
+  recordRequest(false);
+  const rateLimitFloor = rateLimitFloorOf(response);
+  if (rateLimitFloor != null) {
+    gateway.noteRetryAfter(Date.now() + rateLimitFloor);
+    logUpstream(
+      "warn",
+      `GET ${path} ${response.status} retry-after=${Math.round(rateLimitFloor / 1000)}s`,
+    );
+  } else if (response.status >= 500) {
+    logUpstream("warn", `GET ${path} ${response.status}`);
+  }
+  const newEtag = response.headers.get("etag");
+  // 无条件请求不改写验证器（除非与已存值相同）：条件请求方的 304 语义是「与我上次处理的响应同体」，
+  // 旁路的无条件请求（如成员核验取全量 detail）不能替它们推进验证器。
+  if (newEtag && response.ok && (conditional || etags.get(key) === newEtag))
+    etags.set(key, newEtag);
+  return { notModified: false, response, etag: newEtag };
+}
+
+/** 限流下限（毫秒）：429 一律成立；403 只在上游明示限流（remaining=0 或带 Retry-After）时成立。 */
+function rateLimitFloorOf(response: Response): number | null {
+  const headers = response.headers;
+  const retryAfter = parseRetryAfterMs(headers.get("retry-after"));
+  const resetSeconds = Number(headers.get("x-ratelimit-reset") ?? "");
+  const resetMs =
+    Number.isFinite(resetSeconds) && resetSeconds > 0 ? resetSeconds * 1000 - Date.now() : null;
+  const floors = [retryAfter, resetMs != null && resetMs > 0 ? resetMs : null].filter(
+    (v): v is number => v != null,
+  );
+  if (response.status === 429)
+    return floors.length ? Math.max(...floors) : DEFAULT_RATE_LIMIT_FLOOR_MS;
+  if (
+    response.status === 403 &&
+    (headers.get("x-ratelimit-remaining") === "0" || headers.get("retry-after") != null)
+  ) {
+    return floors.length ? Math.max(...floors) : DEFAULT_RATE_LIMIT_FLOOR_MS;
+  }
+  return null;
+}
+
+// ── 上游请求统计（诊断 upstream.* 与预算的观测面；仅统计经 outlet 收口的请求） ──
+const HOUR_MS = 60 * 60 * 1000;
+const globalTimestamps: number[] = [];
+const projectTimestamps = new Map<string, number[]>();
+let lastRound: { requests: number; conditionalHits: number } | null = null;
+
+function trim(list: number[], cutoff: number): void {
+  let drop = 0;
+  while (drop < list.length && list[drop] < cutoff) drop += 1;
+  if (drop) list.splice(0, drop);
+}
+
+function recordRequest(notModified: boolean): void {
+  const now = Date.now();
+  globalTimestamps.push(now);
+  trim(globalTimestamps, now - HOUR_MS);
+  const scope = scopeStorage.getStore();
+  if (!scope) return;
+  scope.requests += 1;
+  if (notModified) scope.conditionalHits += 1;
+  if (scope.projectId != null) {
+    let list = projectTimestamps.get(scope.projectId);
+    if (!list) projectTimestamps.set(scope.projectId, (list = []));
+    list.push(now);
+    trim(list, now - HOUR_MS);
+  }
+}
+
+/** 同步轮结束时登记本轮请求量（诊断 lastRound*）。 */
+export function noteRoundUpstream(scope: UpstreamScope): void {
+  lastRound = { requests: scope.requests, conditionalHits: scope.conditionalHits };
+}
+
+/** 某项目在最近 windowMs 内经出口发出的请求数（稳态预算按项目核算）。 */
+export function projectRequestsWithin(
+  projectId: string,
+  windowMs: number,
+): {
+  count: number;
+  oldestAt: number | null;
+} {
+  const list = projectTimestamps.get(projectId) ?? [];
+  const cutoff = Date.now() - windowMs;
+  let first = 0;
+  while (first < list.length && list[first] < cutoff) first += 1;
+  return { count: list.length - first, oldestAt: first < list.length ? list[first] : null };
+}
+
+export function upstreamStats(): {
+  lastRoundRequests: number | null;
+  lastRoundConditionalHits: number | null;
+  lastHourRequests: number;
+  lastHourRequestsByProject: Record<string, number>;
+} {
+  const cutoff = Date.now() - HOUR_MS;
+  trim(globalTimestamps, cutoff);
+  const byProject: Record<string, number> = {};
+  for (const [projectId, list] of projectTimestamps) {
+    trim(list, cutoff);
+    byProject[projectId] = list.length;
+  }
+  return {
+    lastRoundRequests: lastRound?.requests ?? null,
+    lastRoundConditionalHits: lastRound?.conditionalHits ?? null,
+    lastHourRequests: globalTimestamps.length,
+    lastHourRequestsByProject: byProject,
+  };
+}

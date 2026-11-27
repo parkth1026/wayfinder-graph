@@ -1,0 +1,30 @@
+# verify @ 2026-09-15T07:06:30Z
+# cwd: G:\GIT\AI_WorkFlow\aes-agent-manual
+
+[FAIL] AC-001  exit=2  $ node products/graph/acceptance/run.mjs --suite hub --run-id ac001 --output .aes-agents/wayfinder-verify/ac001.json
+         unknown suite: hub
+[FAIL] AC-002  exit=2  $ node products/graph/acceptance/run.mjs --suite hub --run-id ac002 --output .aes-agents/wayfinder-verify/ac002.json
+         unknown suite: hub
+[FAIL] AC-003  exit=2  $ node products/graph/acceptance/run.mjs --suite hub --run-id ac003 --output .aes-agents/wayfinder-verify/ac003.json
+         unknown suite: hub
+[FAIL] AC-004  exit=2  $ node products/graph/acceptance/run.mjs --suite graph-async --run-id ac004 --output .aes-agents/wayfinder-verify/ac004.json
+         unknown suite: graph-async
+[FAIL] AC-005  exit=2  $ node products/graph/acceptance/run.mjs --suite quota --run-id ac005 --output .aes-agents/wayfinder-verify/ac005.json
+         unknown suite: quota
+[FAIL] AC-006  exit=2  $ node products/graph/acceptance/run.mjs --suite hub --run-id ac006 --output .aes-agents/wayfinder-verify/ac006.json
+         unknown suite: hub
+[PASS] AC-006 [A·内嵌]  exit=0  $ node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs release
+           [PASS] legacy-config-link-snapshot (4043ms)
+         suite ux-release: PASS (8/8 cases pass)
+         PASS release 7e6f8fba-a558-4835-9179-133cde4f05f1; identity, cases and evidence hashes checked. Final review must inspect actual raw operations.
+[PASS] AC-007  exit=0  $ node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs credentials && node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs projects && node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs relations && node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs release && node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs performance
+           [PASS] twenty-real-input-samples (2ms)
+         suite ux-performance: PASS (8/8 cases pass)
+         PASS performance 597b0fa7-c6ea-4c5f-9821-a2d40e3406e6; identity, cases and evidence hashes checked. Final review must inspect actual raw operations.
+[PASS] AC-007 [A·内嵌]  exit=0  $ node products/graph/acceptance/run.mjs --suite scheduling --run-id ac007 --output .aes-agents/wayfinder-verify/ac007.json
+           [PASS] first-screen-2x2 (35139ms)
+           [PASS] mock-states-reachable (4294ms)
+         suite scheduling: PASS (9/9 cases pass)
+
+绿 3 / 红 6 / 跑不起来 0
+另有 4 段非 [A] 档没跑：AC-001 [C]·内嵌、AC-002 [C]·内嵌、AC-004 [C]·内嵌、AC-007 [D]·内嵌

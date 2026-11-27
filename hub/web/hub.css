@@ -1,0 +1,191 @@
+:root {
+  --bg: #111215;
+  --panel: #1a1c20;
+  --panel2: #22252b;
+  --line: #2e323a;
+  --fg: #e8eaed;
+  --muted: #9aa3ad;
+  --accent: #eb6c36;
+  --accent-tint: rgba(235, 108, 54, 0.12);
+  --green: #3fb68b;
+  --warn: #d9a441;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font:
+    14px/1.6 system-ui,
+    "Segoe UI",
+    "Microsoft YaHei",
+    sans-serif;
+}
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 24px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  position: sticky;
+  top: 0;
+}
+.brand {
+  font-weight: 600;
+}
+.brand small {
+  color: var(--muted);
+  font-weight: 400;
+  margin-left: 8px;
+}
+.urlbar {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 10px;
+}
+.body {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 24px;
+}
+.body h2 {
+  margin-bottom: 6px;
+}
+.card {
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.card.selected {
+  border-color: var(--green);
+}
+.grow {
+  flex: 1;
+}
+.card strong {
+  font-size: 15px;
+}
+.card p {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.badge {
+  font-size: 12px;
+  border-radius: 999px;
+  padding: 2px 10px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.badge.green {
+  color: var(--green);
+  border-color: var(--green);
+}
+.badge.warn {
+  color: var(--warn);
+  border-color: var(--warn);
+}
+button.act {
+  background: var(--panel);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+  font-size: 13px;
+}
+button.act.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+button.act.small {
+  padding: 3px 10px;
+  font-size: 12px;
+}
+input.add {
+  flex: 1;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--fg);
+  padding: 8px 12px;
+  font-family: var(--mono);
+  font-size: 13px;
+  width: 100%;
+}
+.add-row {
+  display: flex;
+  gap: 10px;
+}
+.add-card {
+  display: block;
+}
+.muted {
+  color: var(--muted);
+}
+.small {
+  font-size: 12.5px;
+}
+code {
+  font-family: var(--mono);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 12.5px;
+}
+.banner {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  background: var(--accent-tint);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin: 16px 24px 0;
+}
+.dots {
+  display: flex;
+  gap: 4px;
+  margin-top: 10px;
+}
+.dots span {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--line);
+}
+.dots span.on {
+  background: var(--accent);
+}
+.hidden {
+  display: none !important;
+}
+.actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.guide {
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px 16px;
+}
+.guide p {
+  margin: 8px 0;
+}

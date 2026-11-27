@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "slug": "2026-09-08-graph-productization",
+  "created_at": "2026-09-08T05:29:31Z",
+  "updated_at": "2026-09-08T09:07:11Z",
+  "original_request": "继续优化 docs/uiux/design/graph-prototype：确认 GitLab 连接、缓存与增量更新性能；必须真实半屏验收；调查箭头全部朝顶部、窄屏 graph 异常；节点详情应居中大遮罩。先仔细调查，后续 workflow-interview 细化并允许追加需求，最终彻底产品化。",
+  "goal_oneline": "交付Windows本机独立只读Graph工具：一后端一认证、多仓库多窗口、真实半屏阅读追踪与增量同步",
+  "target": null,
+  "stage": "3-contract",
+  "next_action": "契约已就绪，按contract.md交接执行；先核实真实项目与Windows验证环境，未通过不得报告产品完成",
+  "stage_gates": {
+    "1-interview": {
+      "status": "done",
+      "closed_at": "2026-09-08T06:46:06Z",
+      "self_assessment": {
+        "意图": "已定",
+        "结果": "已定",
+        "边界": "已定",
+        "约束": "已定",
+        "现状": "已定"
+      }
+    },
+    "2-prototype": {
+      "status": "done",
+      "closed_at": "2026-09-08T08:51:05Z",
+      "artifacts_confirmed": [
+        "mock",
+        "behavior",
+        "api-mock",
+        "example-run",
+        "diagram"
+      ]
+    },
+    "3-contract": {
+      "status": "done",
+      "closed_at": "2026-09-08T09:07:11Z"
+    }
+  },
+  "validation": {
+    "status": "valid",
+    "ac_count": 7,
+    "warnings": [],
+    "ran_at": "2026-09-08T09:06:50Z",
+    "verify_tiers": {
+      "A": 8,
+      "B": 0,
+      "C": 4,
+      "D": 0
+    }
+  },
+  "blocked": [],
+  "residual_risk": null,
+  "status": "ready"
+}

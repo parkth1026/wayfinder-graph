@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "types": ["node"],
+    "rootDir": ".",
+    "outDir": null
+  },
+  "include": [
+    "server/**/*.ts",
+    "launcher/**/*.ts",
+    "hub/**/*.ts",
+    "shared/**/*.ts",
+    "web-src/**/*.ts"
+  ]
+}

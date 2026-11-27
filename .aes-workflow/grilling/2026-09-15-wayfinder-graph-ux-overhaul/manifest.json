@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "slug": "2026-09-15-wayfinder-graph-ux-overhaul",
+  "created_at": "2026-09-14T16:58:09Z",
+  "updated_at": "2026-09-15T07:09:32Z",
+  "original_request": null,
+  "goal_oneline": "wayfinder-graph 以 hub+反向代理承载界面内首启选身份/切换连接/引导式添加实例，图视图搜索改快照优先+后台补齐+SSE 增量，交互请求上游隔离为硬预算，P11 撤销、发现缓存落盘",
+  "target": null,
+  "stage": "3-contract",
+  "next_action": "契约 Ready，交给执行 Agent 实现",
+  "stage_gates": {
+    "1-interview": {
+      "status": "done",
+      "closed_at": "2026-09-15T05:54:39Z",
+      "self_assessment": {
+        "意图": "已定",
+        "结果": "已定",
+        "边界": "已定",
+        "约束": "已定",
+        "现状": "已定"
+      }
+    },
+    "2-prototype": {
+      "status": "done",
+      "closed_at": "2026-09-15T06:28:32Z",
+      "artifacts_confirmed": [
+        "behavior",
+        "api-mock",
+        "example-run",
+        "mock",
+        "diagram",
+        "diagram-detail"
+      ]
+    },
+    "3-contract": {
+      "status": "done",
+      "closed_at": "2026-09-15T07:09:32Z"
+    }
+  },
+  "validation": {
+    "status": "valid",
+    "ac_count": 7,
+    "warnings": [],
+    "ran_at": "2026-09-15T07:06:30Z",
+    "verify_tiers": {
+      "A": 9,
+      "B": 0,
+      "C": 3,
+      "D": 1
+    }
+  },
+  "blocked": [],
+  "residual_risk": null,
+  "status": "ready"
+}

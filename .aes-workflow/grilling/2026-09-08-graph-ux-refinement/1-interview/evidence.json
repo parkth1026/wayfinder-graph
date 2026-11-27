@@ -1,0 +1,127 @@
+{
+  "capturedAt": "2026-09-08T15:46:41.115Z",
+  "head": "2ed041b160b578c4786205fe2106ba1e8a9b6d74",
+  "productTracked": false,
+  "sources": [
+    {
+      "path": "products/graph/server/index.mjs",
+      "sha256": "17fac9ffba77289965d98ca3b09645f55ac2d6189b3019a16f2b335790bb1e34"
+    },
+    {
+      "path": "products/graph/server/lib/adapters.mjs",
+      "sha256": "41cbd3fb2b8aa18babe23600e467a525c9293c8b3c0408bbc43e52dc1cdd0085"
+    },
+    {
+      "path": "products/graph/server/lib/api.mjs",
+      "sha256": "cd6802469f47b0af03c0822821fd64fad2b842db36eb23ddfaa1204a26e9837b"
+    },
+    {
+      "path": "products/graph/server/lib/client.mjs",
+      "sha256": "31cd2755462f97b7829283b3588f6cea2e299fe6740bcf6f122c4e3080dbd3ba"
+    },
+    {
+      "path": "products/graph/server/lib/errors.mjs",
+      "sha256": "0f1a7e1c1052fc695fae4520e1d7368334fb5c536b0e50dc8df611b6196bd3db"
+    },
+    {
+      "path": "products/graph/server/lib/gitlab.mjs",
+      "sha256": "61361ce381bea8404c209f6a1d981c07daea58c5834406b8c1d69c7ce80fb6eb"
+    },
+    {
+      "path": "products/graph/server/lib/graph.mjs",
+      "sha256": "db7778c1526d68afe2d0566569d03faa3eb48a8132aec14d630191636b36156c"
+    },
+    {
+      "path": "products/graph/server/lib/model.mjs",
+      "sha256": "17cedf3202c55ddb4c82eeb29a4b8c7583e4c7882d77ea9ac41375a4d6ab872f"
+    },
+    {
+      "path": "products/graph/server/lib/relations.mjs",
+      "sha256": "201034f4489e0d5d438407e1f3d66874b9d8bd1cdec37e1b35ef927f5ae784c4"
+    },
+    {
+      "path": "products/graph/server/lib/search.mjs",
+      "sha256": "2773644e97e2a9fd57718232168f1a6d2a3d529a203a26cbd85291a004d5a580"
+    },
+    {
+      "path": "products/graph/server/lib/static.mjs",
+      "sha256": "09d6e73c21d6be933b42018bb11c418cbbe66243b78f0b03bc7d4a8c20c8e33a"
+    },
+    {
+      "path": "products/graph/server/lib/store.mjs",
+      "sha256": "13f9780c566d274a2b3153e4cefa8ad297b7d1a2d4ce97d7022cf49856f288af"
+    },
+    {
+      "path": "products/graph/server/lib/sync.mjs",
+      "sha256": "3571f455f563332fc661246b6de2ad61ddcbd3cd108582444ec0b68f6bcad214"
+    },
+    {
+      "path": "products/graph/web/api.mjs",
+      "sha256": "afd88f4a607e75caeffc805fb83e423496d8facbed91455dc95c303f20ed9d48"
+    },
+    {
+      "path": "products/graph/web/app.mjs",
+      "sha256": "f7b9e650ca2379f5f77181fb426e6d7eb3cf315df4c2320fddde7b6e62fda60c"
+    },
+    {
+      "path": "products/graph/web/graph.mjs",
+      "sha256": "889d72ec8d139b6cd37610ede2c6c9bab1d90781f28e14549b7a6cbcc2223415"
+    },
+    {
+      "path": "products/graph/web/index.html",
+      "sha256": "6451facc714467f5845091688ab01c2843596908cb0a74bda70766e55f1fb49c"
+    },
+    {
+      "path": "products/graph/web/reader.mjs",
+      "sha256": "f60f59cb19500461ee139439c9fd363c96065b2a402aac73989653eb95aeb647"
+    },
+    {
+      "path": "products/graph/web/styles.css",
+      "sha256": "030358f78c99865f65502285475f67caacc694942145211bd9c414a7531a613e"
+    },
+    {
+      "path": "products/graph/release/build.mjs",
+      "sha256": "129c13ba0e47691a3c887727f566ca3ec73fa5fc067960b47d21e78e7adfb03d"
+    },
+    {
+      "path": "products/graph/package.json",
+      "sha256": "4af3e9eea44c482d73baeb4bd7606d2e9df6bca3629091a05cce8e186947bae0"
+    },
+    {
+      "path": "products/graph/package-lock.json",
+      "sha256": "7a2dfe26e6a23fda08857f11634e92db3acee3ab236451f24bb16ff448272709"
+    }
+  ],
+  "sourceDigest": "6a06d019b611079da59104d70b435731fa77f6d0134381f93383fbfaacd38ab8",
+  "screenshots": [
+    {
+      "name": "01-first-entry.png",
+      "sha256": "37c0adab0f81a1a998e5859707272026580e717d163962be07c644207be2e917"
+    },
+    {
+      "name": "02-project-picker.png",
+      "sha256": "caad0aa453fab3fca8f3c0de4863d3449f481a8ce77a521a99ee04e5dab1f28a"
+    },
+    {
+      "name": "03-path-error.png",
+      "sha256": "896fff8045c003ad9993bc9cb187aef88f9383a028855cfb7238cfa04c39af69"
+    },
+    {
+      "name": "04-first-sync.png",
+      "sha256": "841a20187b2c52a96b704c0103aef123bd13675549e88df96c0fe8af290e6eaa"
+    }
+  ],
+  "fixtureSha256": "50f5f977416c22723df81cf8df5e3be6096fc899f2005a2db487fe0762dadd06",
+  "cleanup": {
+    "capturedPids": [
+      38176,
+      84620
+    ],
+    "checkedPorts": [
+      55368,
+      64454
+    ],
+    "remainingListeners": 0,
+    "temporaryTabClosed": true
+  }
+}

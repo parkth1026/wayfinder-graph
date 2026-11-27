@@ -1,0 +1,1097 @@
+<!doctype html>
+<!-- 确认版 · 用户确认 2026-09-06 -->
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>原版界面改动标注 · 真实模式（live GitLab）</title>
+    <style>
+      :root {
+        --bg: #0f1115;
+        --panel: #161a22;
+        --card: #1b2029;
+        --line: #2a3140;
+        --line-soft: #222836;
+        --ink: #e7ebf3;
+        --muted: #8a93a6;
+        --soft: #6b7487;
+        --primary: #7aa2f7;
+        --ok: #7fd492;
+        --warn: #e0af68;
+        --err: #f7768e;
+        --chg: #eb6c36;
+        --chg-tint: rgba(235, 108, 54, 0.1);
+        --chg-line: rgba(235, 108, 54, 0.55);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 28px 20px 60px;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          14px/1.65 system-ui,
+          -apple-system,
+          "Segoe UI",
+          "Microsoft YaHei",
+          sans-serif;
+      }
+      .mono {
+        font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+      }
+      .wrap {
+        max-width: 1120px;
+        margin: 0 auto;
+      }
+      h1 {
+        font-size: 20px;
+        margin: 0 0 6px;
+      }
+      .lede {
+        color: var(--muted);
+        font-size: 13px;
+        margin: 0 0 8px;
+      }
+      .lede b {
+        color: var(--chg);
+        font-weight: 600;
+      }
+      .meta {
+        color: var(--soft);
+        font-size: 12px;
+        margin: 0 0 26px;
+      }
+      h2 {
+        font-size: 16px;
+        margin: 38px 0 4px;
+      }
+      .h2sub {
+        color: var(--muted);
+        font-size: 12px;
+        margin: 0 0 12px;
+      }
+
+      /* 标记徽标 */
+      .mk {
+        position: absolute;
+        z-index: 5;
+        min-width: 20px;
+        height: 20px;
+        padding: 0 5px;
+        border-radius: 10px;
+        background: var(--chg);
+        color: #fff;
+        font:
+          600 11px/20px ui-monospace,
+          Consolas,
+          monospace;
+        text-align: center;
+        box-shadow: 0 0 0 3px rgba(235, 108, 54, 0.25);
+        cursor: default;
+      }
+      .chg {
+        outline: 1.5px dashed var(--chg-line);
+        outline-offset: 2px;
+        background: var(--chg-tint);
+      }
+      .chg-new {
+        border: 1.5px solid var(--chg-line);
+        background: var(--chg-tint);
+      }
+
+      /* ===== 原版界面 wireframe ===== */
+      .app {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: var(--panel);
+        overflow: hidden;
+        position: relative;
+      }
+      .topbar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 44px;
+        padding: 0 12px;
+        border-bottom: 1px solid var(--line);
+      }
+      .topbar .title {
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .topbar .dim {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .iconbtn {
+        width: 26px;
+        height: 26px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--card);
+        display: grid;
+        place-items: center;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .bug {
+        position: absolute;
+        right: 52px;
+        top: 9px;
+      }
+      .body-row {
+        display: flex;
+      }
+      .main {
+        flex: 1;
+        min-width: 0;
+        padding: 16px;
+      }
+      .eyebrow {
+        font:
+          10px/1 ui-monospace,
+          Consolas,
+          monospace;
+        letter-spacing: 0.18em;
+        color: var(--muted);
+        text-transform: uppercase;
+      }
+      .story-title {
+        font-size: 18px;
+        font-weight: 600;
+        margin: 6px 0 8px;
+      }
+      .badges {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 14px;
+      }
+      .badge {
+        font:
+          600 10px/1.6 ui-monospace,
+          Consolas,
+          monospace;
+        padding: 1px 8px;
+        border-radius: 999px;
+        border: 1px solid var(--line);
+        color: var(--muted);
+      }
+      .badge.ok {
+        color: var(--ok);
+        border-color: rgba(127, 212, 146, 0.4);
+      }
+      .badge.warn {
+        color: var(--warn);
+        border-color: rgba(224, 175, 104, 0.4);
+      }
+      .badge.info {
+        color: var(--primary);
+        border-color: rgba(122, 162, 247, 0.4);
+      }
+      .pulse {
+        border: 1px solid rgba(224, 175, 104, 0.45);
+        background: rgba(224, 175, 104, 0.08);
+        border-radius: 12px;
+        padding: 12px 14px;
+        margin-bottom: 12px;
+        position: relative;
+      }
+      .pulse .k {
+        font:
+          600 10px ui-monospace,
+          Consolas,
+          monospace;
+        color: var(--warn);
+        letter-spacing: 0.06em;
+      }
+      .pulse h3 {
+        margin: 4px 0 2px;
+        font-size: 15px;
+      }
+      .pulse p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .tabs {
+        display: flex;
+        border: 1px solid var(--line);
+        border-bottom: 0;
+        border-radius: 10px 10px 0 0;
+        overflow: hidden;
+      }
+      .tab {
+        flex: 1;
+        padding: 8px 12px;
+        font-size: 13px;
+      }
+      .tab.on {
+        border-bottom: 2px solid var(--primary);
+        background: rgba(122, 162, 247, 0.06);
+      }
+      .tab.off {
+        color: var(--muted);
+      }
+      .tab .n {
+        font-size: 11px;
+        color: var(--muted);
+        margin-left: 6px;
+      }
+      .strip {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        border: 1px solid var(--line);
+        border-bottom: 0;
+        background: var(--card);
+        padding: 7px 12px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .strip b {
+        color: var(--primary);
+        font-weight: 600;
+      }
+      .titlebar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        border: 1px solid var(--line);
+        border-bottom: 0;
+        background: var(--card);
+        padding: 8px 12px;
+      }
+      .titlebar .gt {
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .titlebar .gs {
+        font:
+          10px ui-monospace,
+          Consolas,
+          monospace;
+        color: var(--muted);
+      }
+      .search {
+        margin-left: auto;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        background: var(--panel);
+        color: var(--muted);
+        font-size: 12px;
+        padding: 5px 10px;
+        width: 190px;
+      }
+      .filterbar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        border: 1px solid var(--line);
+        border-bottom: 0;
+        background: var(--card);
+        padding: 7px 12px;
+      }
+      .fbtn {
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: transparent;
+        color: var(--muted);
+        font-size: 11px;
+        padding: 3px 10px;
+      }
+      .fbtn.on {
+        background: var(--primary);
+        border-color: var(--primary);
+        color: #0f1115;
+        font-weight: 600;
+      }
+      .zoom {
+        margin-left: auto;
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .canvas {
+        position: relative;
+        border: 1px solid var(--line);
+        border-radius: 0 0 10px 10px;
+        background: var(--panel);
+        height: 300px;
+        overflow: hidden;
+      }
+      .node {
+        position: absolute;
+        width: 150px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--card);
+        padding: 7px 9px;
+        font-size: 10px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+      }
+      .node .head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .node .id {
+        color: var(--muted);
+        font-family: ui-monospace, Consolas, monospace;
+      }
+      .node .st {
+        margin-left: auto;
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 9px;
+        padding: 0 6px;
+        border-radius: 999px;
+        border: 1px solid var(--line);
+      }
+      .node .st.ok {
+        color: var(--ok);
+        border-color: rgba(127, 212, 146, 0.4);
+      }
+      .node .st.warn {
+        color: var(--warn);
+        border-color: rgba(224, 175, 104, 0.4);
+      }
+      .node .st.err {
+        color: var(--err);
+        border-color: rgba(247, 118, 142, 0.4);
+      }
+      .node b {
+        display: block;
+        font-size: 11px;
+        line-height: 1.35;
+        margin-top: 4px;
+        font-weight: 600;
+      }
+      .node .m {
+        display: block;
+        color: var(--soft);
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 9px;
+        margin-top: 3px;
+      }
+      .node.k-map {
+        border-color: rgba(247, 118, 142, 0.5);
+      }
+      .node.k-ext {
+        border-style: dashed;
+      }
+      .edgeleg {
+        position: absolute;
+        left: 12px;
+        bottom: 10px;
+        display: flex;
+        gap: 10px;
+        font:
+          10px ui-monospace,
+          Consolas,
+          monospace;
+        color: var(--muted);
+        align-items: center;
+      }
+      .edgeleg i {
+        display: inline-block;
+        width: 22px;
+        height: 0;
+        border-top: 2px solid var(--muted);
+        vertical-align: middle;
+      }
+      .edgeleg .b {
+        border-top: 2px dashed var(--err);
+      }
+      .edgeleg .r {
+        border-top: 2px dotted var(--primary);
+      }
+      svg.edges {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+
+      /* inspector 浮层 */
+      .inspector {
+        position: absolute;
+        right: 14px;
+        top: 64px;
+        width: 240px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: var(--panel);
+        box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);
+        padding: 12px;
+        z-index: 6;
+      }
+      .inspector h4 {
+        margin: 0;
+        font-size: 13px;
+      }
+      .inspector .sub {
+        color: var(--muted);
+        font-size: 11px;
+        margin: 2px 0 10px;
+      }
+      .inspector .fld {
+        font-size: 11px;
+        margin: 8px 0;
+      }
+      .inspector .fld b {
+        font-size: 11px;
+        display: block;
+        color: var(--ink);
+      }
+      .inspector .fld span {
+        color: var(--muted);
+      }
+      .glbtn {
+        display: block;
+        text-align: center;
+        margin-top: 10px;
+        border: 1px solid rgba(122, 162, 247, 0.5);
+        color: var(--primary);
+        border-radius: 7px;
+        padding: 5px 0;
+        font-size: 12px;
+        text-decoration: none;
+      }
+
+      /* ===== 新增 surface：列表视图 ===== */
+      .listview {
+        border: 1.5px solid var(--chg-line);
+        background: var(--panel);
+        border-radius: 12px;
+        overflow: hidden;
+      }
+      .lv-top {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--line);
+      }
+      .lv-top .t {
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .lv-count {
+        color: var(--soft);
+        font:
+          11px ui-monospace,
+          Consolas,
+          monospace;
+      }
+      .refresh {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font:
+          11px ui-monospace,
+          Consolas,
+          monospace;
+        color: var(--muted);
+      }
+      .rbtn {
+        border: 1px solid rgba(122, 162, 247, 0.5);
+        color: var(--primary);
+        border-radius: 6px;
+        padding: 3px 12px;
+        font-size: 11px;
+        background: transparent;
+      }
+      .lv-tools {
+        display: flex;
+        gap: 8px;
+        padding: 8px 14px;
+        border-bottom: 1px solid var(--line-soft);
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 14px;
+        border-bottom: 1px solid var(--line-soft);
+      }
+      .row.map {
+        background: rgba(122, 162, 247, 0.05);
+      }
+      .row .iid {
+        font:
+          600 11px ui-monospace,
+          Consolas,
+          monospace;
+        color: var(--muted);
+        width: 44px;
+      }
+      .row.map .iid {
+        color: var(--primary);
+      }
+      .row .tt {
+        flex: 1;
+        min-width: 0;
+        font-size: 13px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .row .lb {
+        font:
+          10px ui-monospace,
+          Consolas,
+          monospace;
+        color: var(--soft);
+      }
+      .row .up {
+        font:
+          10px ui-monospace,
+          Consolas,
+          monospace;
+        color: var(--soft);
+        width: 88px;
+        text-align: right;
+      }
+      .statechip {
+        font:
+          600 9px/1.7 ui-monospace,
+          Consolas,
+          monospace;
+        padding: 0 8px;
+        border-radius: 999px;
+      }
+      .statechip.open {
+        color: var(--warn);
+        border: 1px solid rgba(224, 175, 104, 0.4);
+      }
+      .statechip.closed {
+        color: var(--ok);
+        border: 1px solid rgba(127, 212, 146, 0.4);
+      }
+      .typ {
+        font:
+          10px ui-monospace,
+          Consolas,
+          monospace;
+        color: var(--muted);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 0 5px;
+      }
+      .typ.map {
+        color: var(--primary);
+        border-color: rgba(122, 162, 247, 0.5);
+      }
+      .states {
+        display: flex;
+        gap: 10px;
+        padding: 12px 14px;
+      }
+      .statecard {
+        flex: 1;
+        border: 1px dashed var(--line);
+        border-radius: 10px;
+        padding: 10px 12px;
+        background: var(--card);
+      }
+      .statecard .k {
+        font:
+          600 10px ui-monospace,
+          Consolas,
+          monospace;
+        color: var(--warn);
+        letter-spacing: 0.08em;
+      }
+      .statecard.err .k {
+        color: var(--err);
+      }
+      .statecard p {
+        margin: 4px 0 0;
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      /* ===== 清单表 ===== */
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12.5px;
+        margin-top: 10px;
+      }
+      th {
+        color: var(--soft);
+        font-weight: 600;
+        text-align: left;
+        border-bottom: 1px solid var(--line);
+        padding: 6px 8px;
+        font-size: 11.5px;
+      }
+      td {
+        border-bottom: 1px solid var(--line-soft);
+        padding: 8px;
+        vertical-align: top;
+        color: var(--ink);
+      }
+      td.no {
+        font:
+          600 11px ui-monospace,
+          Consolas,
+          monospace;
+        color: var(--chg);
+        white-space: nowrap;
+      }
+      td .dim {
+        color: var(--muted);
+        font-size: 11.5px;
+      }
+      .pending {
+        color: var(--warn);
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      details {
+        margin: 8px 0;
+      }
+      summary {
+        cursor: pointer;
+        color: var(--muted);
+        font-size: 12.5px;
+      }
+      details div {
+        color: var(--muted);
+        font-size: 12px;
+        padding: 6px 0 0 18px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <h1>原版界面改动标注 · 真实模式（live GitLab）</h1>
+      <p class="lede">
+        <b>橙 = 本次改动点（15 处）</b>，其余灰 =
+        既有不动。数字对应下方清单表。结构/数据/交互已锁，视觉由你的设计工具定。
+      </p>
+      <p class="meta mono">
+        issue 目录 .aes-workflow/grilling/2026-09-06-graph-real-issues · 裁决来源 1-interview Q1–Q5
+        + round 2–4 默认区 · 与 ui-change-list-v1.md 同源
+      </p>
+
+      <!-- ============ 1. 原版界面标注 ============ -->
+      <h2>一、原版界面（图视图）· 改动点标注</h2>
+      <p class="h2sub">真实模式下的 map 图视图示意。原版区域全部保留，橙框处换数据来源或加控件。</p>
+
+      <div class="app" id="orig">
+        <!-- 3: 数据集入口（debug 面板内选择器） -->
+        <span class="mk bug" style="right: 24px; top: 2px">3</span>
+        <span class="mk" style="right: 118px; top: 13px">2</span>
+
+        <div class="topbar">
+          <span class="title">◧ Graph 工作台</span
+          ><span class="dim">· 实时 · Map #98 feat(space) 中心服务器联结多机…</span>
+          <span style="flex: 1"></span>
+          <span class="iconbtn" title="返回列表（新）">←</span>
+          <span class="iconbtn chg" title="Agent/Graph 切换：真实模式禁用">◇</span>
+        </div>
+
+        <div class="body-row">
+          <div class="main">
+            <div class="story chg" style="border-radius: 10px; position: relative">
+              <span class="mk" style="right: -8px; top: -10px">7</span>
+              <div class="eyebrow">
+                One Story · two graphs · interactive prototype · backend-fed
+              </div>
+              <div class="story-title">#98 · feat(space): 中心服务器联结多机 agent 共享空间</div>
+              <div class="badges">
+                <span class="badge info">MAP OPEN</span>
+                <span class="badge warn">子票 12 · open 5</span>
+                <span class="badge ok">LIVE</span>
+                <span class="badge">updated 09-05</span>
+              </div>
+            </div>
+
+            <div class="pulse">
+              <span class="mk" style="right: -8px; top: -10px">8★</span>
+              <div class="k">MAP PULSE · 子票统计（口径待拍板①）</div>
+              <h3>停等 0 · 进行中 2 · 已收口 5 · frontier：#101 联结协议</h3>
+              <p>由子票状态实时聚合；无演练按钮（「认可并续推」仅 sim-journey 出现的先例延续）。</p>
+            </div>
+
+            <div class="tabs">
+              <div class="tab on" style="position: relative">
+                Discovery<span class="n">探索图 · 真实关系</span>
+                <span class="mk" style="right: -8px; top: -10px">9★</span>
+              </div>
+              <div class="tab off">
+                Delivery<span class="n">NOT_CONNECTED 空态（先例沿用）</span>
+              </div>
+            </div>
+            <div class="strip">
+              <span class="mk" style="right: -8px; top: -10px">10★</span>
+              <b>真实模式：</b>契约条（mock 专属文案）→ 建议替换为数据来源条或隐藏（待拍板③）
+            </div>
+            <div class="titlebar">
+              <span class="mk" style="right: -8px; top: -10px">11</span>
+              <div>
+                <div class="gt">Map #98 完整图</div>
+                <div class="gs">12 子票 · 正文边 + native 弱边 · 拉取于 2026-09-06 14:05</div>
+              </div>
+              <span class="badge ok">LIVE</span>
+              <span class="search">搜索节点、标题…</span>
+            </div>
+            <div class="filterbar">
+              <span class="mk" style="right: -8px; top: -10px">12</span>
+              <button class="fbtn on">全部</button><button class="fbtn">可启动</button>
+              <button class="fbtn">阻塞停等</button><button class="fbtn">一跳聚焦</button>
+              <span class="zoom">缩小 · 100% · 放大（不变）</span>
+            </div>
+
+            <div class="canvas">
+              <span class="mk" style="right: -8px; top: -8px">13</span>
+              <svg class="edges" viewBox="0 0 760 300">
+                <path
+                  d="M 380,70 V 110"
+                  stroke="#f7768e"
+                  stroke-width="1.6"
+                  stroke-dasharray="6 4"
+                  fill="none"
+                  marker-end="url(#a-err)"
+                />
+                <path
+                  d="M 150,190 H 300"
+                  stroke="#7aa2f7"
+                  stroke-width="1.4"
+                  stroke-dasharray="2 4"
+                  fill="none"
+                  opacity=".8"
+                />
+                <path
+                  d="M 300,156 V 118"
+                  stroke="#f7768e"
+                  stroke-width="1.6"
+                  stroke-dasharray="6 4"
+                  fill="none"
+                />
+                <path d="M 150,120 H 260 V 190" stroke="#8a93a6" stroke-width="1.4" fill="none" />
+                <path
+                  d="M 560,140 H 620"
+                  stroke="#7aa2f7"
+                  stroke-width="1.4"
+                  stroke-dasharray="2 4"
+                  fill="none"
+                  opacity=".8"
+                />
+                <defs>
+                  <marker
+                    id="a-err"
+                    viewBox="0 0 8 8"
+                    refX="7"
+                    refY="4"
+                    markerWidth="7"
+                    markerHeight="7"
+                    orient="auto"
+                  >
+                    <path d="M0,0 L8,4 L0,8 z" fill="#f7768e" />
+                  </marker>
+                </defs>
+              </svg>
+              <div class="node k-map" style="left: 310px; top: 28px">
+                <div class="head"><span class="id">#98</span><span class="st warn">OPEN</span></div>
+                <b>feat(space): 中心服务器联结多机…</b>
+                <span class="m">wayfinder:map · updated 09-05</span>
+              </div>
+              <div class="node" style="left: 230px; top: 126px">
+                <div class="head">
+                  <span class="id">#100</span><span class="st ok">CLOSED</span>
+                </div>
+                <b>联结协议选型</b>
+                <span class="m">wayfinder:research · closed 09-02</span>
+              </div>
+              <div class="node" style="left: 76px; top: 186px">
+                <div class="head">
+                  <span class="id">#101</span><span class="st warn">OPEN</span>
+                </div>
+                <b>frontier · 首周期消化</b>
+                <span class="m">wayfinder:task · assignee 待领</span>
+              </div>
+              <div class="node k-ext" style="left: 560px; top: 120px">
+                <div class="head"><span class="id">#85</span><span class="st warn">OPEN</span></div>
+                <b>外部节点 · 属 Map #82</b>
+                <span class="m">external · 跨 map blocker</span>
+              </div>
+              <div class="node" style="left: 560px; top: 196px">
+                <div class="head"><span class="id">#90</span><span class="st ok">CLOSED</span></div>
+                <b>证据票（native 关联）</b>
+                <span class="m">evidence · relates 弱边</span>
+              </div>
+              <div class="edgeleg">
+                <span><i class="b"></i> blocks（Blocked by · 既有）</span>
+                <span><i></i> derived（Part of · 既有）</span>
+                <span
+                  ><i class="r"></i> relates（native ·
+                  <b style="color: var(--chg)">新增弱边</b>，不参与闭包）</span
+                >
+              </div>
+            </div>
+          </div>
+
+          <!-- Inspector 浮层 -->
+          <div class="inspector">
+            <span class="mk" style="right: -8px; top: -10px">14</span>
+            <h4>联结协议选型</h4>
+            <div class="sub mono">#100 · CLOSED · wayfinder:research</div>
+            <div class="fld">
+              <b>为什么在这里</b
+              ><span>正文摘要前 N 字：本票调研中心服务器联结多机的协议选型…（全文在 GitLab）</span>
+            </div>
+            <div class="fld">
+              <b>下一动作</b><span>（兜底文案）无结构化来源 · 在 GitLab 查看最新决议</span>
+            </div>
+            <div class="fld">
+              <b class="mono" style="font-weight: 400">meta</b>
+              <span class="mono" style="font-size: 10px"
+                >iid 100 · closed · labels research · assignee — · updated 09-02</span
+              >
+            </div>
+            <a class="glbtn gl" href="#">↗ 在 GitLab 打开（新增）</a>
+          </div>
+        </div>
+        <!-- 15: Agent 面板（真实模式禁用说明） -->
+        <div class="strip" style="border-top: 1px solid var(--line); border-bottom: 0">
+          <span class="mk" style="right: -8px; top: -10px">15★</span>
+          <b>Agent 面板：</b>mock 会话与真实数据无关 → 真实模式固定
+          graph-only、切换禁用（待拍板②）；mock 数据集内不变
+        </div>
+      </div>
+
+      <!-- ============ 2. 新增 surface ============ -->
+      <h2>二、全新 surface · issue 列表视图（原版没有）</h2>
+      <p class="h2sub">
+        真实数据集的落地视图：全量 140 票（54 open + 86 closed），open 优先按更新时间排序；map
+        行特殊标识。
+      </p>
+
+      <div class="listview">
+        <div class="lv-top">
+          <span class="mk" style="right: -8px; top: -10px">1</span>
+          <span class="t">Issues · 真实</span>
+          <span class="lv-count">140 · open 54 · closed 86 · maps 9</span>
+          <span class="refresh"
+            ><button class="rbtn">↻ 刷新</button><span>fetchedAt 14:05:12</span>
+            <span class="mk" style="position: static; margin-left: 6px">5</span></span
+          >
+        </div>
+        <div class="lv-tools">
+          <span class="search" style="width: 220px">搜索标题 / iid…</span>
+          <button class="fbtn on">Open</button><button class="fbtn">Closed</button
+          ><button class="fbtn">Maps</button>
+        </div>
+        <div class="row map">
+          <span class="iid">#129</span
+          ><span class="tt">Map：上游 t3code 同步——B 方向移植流水线的建立与首周期消化</span>
+          <span class="typ map">MAP</span><span class="statechip open">OPEN</span
+          ><span class="up">09-05</span>
+        </div>
+        <div class="row map">
+          <span class="iid">#110</span
+          ><span class="tt">AesAgent 平台底座路线：官方 DSH 插件化接入与可升级迁移地图</span>
+          <span class="typ map">MAP</span><span class="statechip open">OPEN</span
+          ><span class="up">09-04</span>
+        </div>
+        <div class="row map">
+          <span class="iid">#98</span
+          ><span class="tt"
+            >feat(space): 中心服务器联结多机 agent 共享空间——任意客户端与手机网页统一控制</span
+          >
+          <span class="typ map">MAP</span><span class="statechip open">OPEN</span
+          ><span class="up">09-05</span>
+        </div>
+        <div class="row">
+          <span class="iid">#103</span
+          ><span class="tt">space：多机 agent 会话状态同步协议草稿</span>
+          <span class="lb">Part of #98</span><span class="typ">task</span
+          ><span class="statechip open">OPEN</span><span class="up">09-05</span>
+        </div>
+        <div class="row">
+          <span class="iid">#100</span><span class="tt">联结协议选型调研</span>
+          <span class="lb">Part of #98</span><span class="typ">research</span
+          ><span class="statechip closed">CLOSED</span><span class="up">09-02</span>
+        </div>
+        <div class="row">
+          <span class="iid">#85</span
+          ><span class="tt">请求或版本变化后，旧 fixture 何时仍允许回放？</span>
+          <span class="lb">Part of #82</span><span class="typ">task</span
+          ><span class="statechip open">OPEN</span><span class="up">08-31</span>
+        </div>
+        <div class="row">
+          <span class="iid">#87</span
+          ><span class="tt">（独立 issue · 无 map 归属：闭包仅自身+直接上下游）</span>
+          <span class="lb">—</span><span class="typ">issue</span
+          ><span class="statechip open">OPEN</span><span class="up">08-30</span>
+        </div>
+        <div class="states">
+          <div class="statecard">
+            <div class="k">LOADING · 4</div>
+            <p>全量拉取 140 票 + links，秒级~十秒级；进度指示，非分钟级为界。</p>
+          </div>
+          <div class="statecard err">
+            <div class="k">ERROR · 6</div>
+            <p>
+              glab 未认证 →「运行 glab auth login 后重试」；讲真相，不静默回退；mock
+              数据集入口可用。
+            </p>
+          </div>
+          <div class="statecard">
+            <div class="k">DEEPLINK · 2</div>
+            <p>URL 携带 dataset + map/issue iid；失效回落列表并提示。</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ 3. 清单表 ============ -->
+      <h2>三、改动清单（15 处）</h2>
+      <p class="h2sub">
+        ★ = 呈现取舍待拍板（①Pulse 口径 ②Agent 面板 ③tabs/契约条）。「留给设计」= 你的设计工具负责。
+      </p>
+
+      <table>
+        <tr>
+          <th style="width: 36px">#</th>
+          <th style="width: 150px">区域</th>
+          <th>改什么 · 数据语义</th>
+          <th style="width: 190px">留给设计</th>
+        </tr>
+        <tr>
+          <td class="no">1</td>
+          <td>issue 列表视图<br /><span class="dim">全新 surface</span></td>
+          <td>
+            全量 140 票；行=iid/标题/状态/类型徽标（wayfinder:&lt;type&gt;）/所属 map/更新时间；点
+            map 行→完整 map 图，点普通行→上下游闭包图；open 优先排序、closed 可筛
+          </td>
+          <td>列表布局、map 行层级、密度</td>
+        </tr>
+        <tr>
+          <td class="no">2</td>
+          <td>导航与深链<br /><span class="dim">Page:243-260</span></td>
+          <td>
+            图视图 header 加返回列表 + 当前焦点（Map #98 / Issue #85）；URL 携带
+            dataset+焦点，失效回落列表
+          </td>
+          <td>返回控件形态、面包屑</td>
+        </tr>
+        <tr>
+          <td class="no">3</td>
+          <td>数据集入口<br /><span class="dim">debug 面板</span></td>
+          <td>
+            catalog 第三条目「真实 · GitLab」；truthLine 显示 LIVE 说明；debug 面板本身不动（round
+            19 边界）
+          </td>
+          <td>—</td>
+        </tr>
+        <tr>
+          <td class="no">4</td>
+          <td>加载态</td>
+          <td>进入真实模式覆盖式进度指示（秒级~十秒级）；mock 加载行为不变</td>
+          <td>进度呈现形式</td>
+        </tr>
+        <tr>
+          <td class="no">5</td>
+          <td>手动刷新</td>
+          <td>常驻刷新按钮 + fetchedAt；刷新保留焦点与选中（若仍存在）</td>
+          <td>按钮/时间戳位置</td>
+        </tr>
+        <tr>
+          <td class="no">6</td>
+          <td>错误态</td>
+          <td>glab-auth / network / gitlab 错误种类 + 处置建议；不静默回退</td>
+          <td>错误卡视觉</td>
+        </tr>
+        <tr>
+          <td class="no">7</td>
+          <td>Story 区<br /><span class="dim">Page:262-279</span></td>
+          <td>map 图：map 标题+子票进度徽标；issue 图：issue 标题+状态/类型/所属 map 徽标</td>
+          <td>徽标词表与色调</td>
+        </tr>
+        <tr>
+          <td class="no">8★</td>
+          <td>Pulse 卡<br /><span class="dim">Page:281-306</span></td>
+          <td>map 图：停等/进行中/已收口/frontier 统计；issue 图：闭包上下游计数；无演练按钮</td>
+          <td class="pending">统计口径呈现（拍板①）</td>
+        </tr>
+        <tr>
+          <td class="no">9★</td>
+          <td>Phase tabs<br /><span class="dim">Page:308-321</span></td>
+          <td>真实模式只承载 Discovery；Delivery=NOT_CONNECTED 空态（先例沿用）</td>
+          <td class="pending">保留占位 vs 隐藏（拍板③）</td>
+        </tr>
+        <tr>
+          <td class="no">10★</td>
+          <td>契约条<br /><span class="dim">Page:322-331</span></td>
+          <td>mock 专属文案；真实模式建议换数据来源条（git.51vr.local · fetchedAt）或隐藏</td>
+          <td class="pending">替换 vs 隐藏（拍板③）</td>
+        </tr>
+        <tr>
+          <td class="no">11</td>
+          <td>图标题栏<br /><span class="dim">Page:332-348</span></td>
+          <td>subtitle 带拉取时间；Map 徽标→LIVE 真相标识（mock 数据集维持原样）</td>
+          <td>LIVE 标识形态</td>
+        </tr>
+        <tr>
+          <td class="no">12</td>
+          <td>筛选栏<br /><span class="dim">Page:349-378</span></td>
+          <td>
+            可启动=open 且无未完成 blocker；阻塞停等=有 open blocker；一跳聚焦=中心直接邻域；zoom
+            不变
+          </td>
+          <td>筛选词表微调</td>
+        </tr>
+        <tr>
+          <td class="no">13</td>
+          <td>画布<br /><span class="dim">Canvas</span></td>
+          <td>
+            新增 relates 弱边（native 全量进图、不参与闭包传递）；kind 按 wayfinder label
+            映射；状态徽标 GitLab state；跨 map 外部节点标识；服务端自动布局、画布宽度自适应（现固定
+            640）
+          </td>
+          <td>弱边线型、外部节点样式、布局 lane 视觉</td>
+        </tr>
+        <tr>
+          <td class="no">14</td>
+          <td>Inspector<br /><span class="dim">Page:777-813</span></td>
+          <td>
+            why=正文摘要、next=兜底文案；meta=iid·state·labels·assignee·updated；新增「在 GitLab
+            打开」
+          </td>
+          <td>外链按钮位置</td>
+        </tr>
+        <tr>
+          <td class="no">15★</td>
+          <td>Agent 面板<br /><span class="dim">Page:585-775</span></td>
+          <td>真实模式固定 graph-only、切换禁用+占位说明；mock 数据集内行为不变</td>
+          <td class="pending">禁用 vs 保留占位（拍板②）</td>
+        </tr>
+      </table>
+
+      <details>
+        <summary>不动清单（设计工具不要动）</summary>
+        <div>
+          sim-journey / map-73-snapshot 全部行为（场景演练、认可并续推、Agent+Graph 模式、双 tab
+          语义）· debug 面板存在与边界语义（仅 README 文字改写）· 主题切换 dark/light · zoom 1–1.28
+          · 搜索 · 四筛选交互 · Inspector 字段结构 · 节点卡片信息结构（label/status/title/meta）·
+          启动命令与端口 8174 · 宿主 apps/* 与 extensions/ 零改动。
+        </div>
+      </details>
+
+      <!--
+    新增什么：issue 列表视图（全新 surface）、加载/刷新/错误状态面、relates 弱边、Inspector GitLab 外链、返回列表导航与深链。
+    不变什么：两个 mock 数据集全部行为、debug chrome 边界、主题/zoom/搜索/筛选交互、Inspector 结构、宿主仓库。
+    数据均为写死示意（真实分布：140 票 · 54 open · 86 closed · 9 maps），不连任何后端。
+  -->
+    </div>
+  </body>
+</html>

@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "slug": "2026-09-06-graph-real-issues",
+  "created_at": "2026-09-06T13:22:01Z",
+  "updated_at": "2026-09-07T02:48:33Z",
+  "original_request": "现在G:\\GIT\\AI_WorkFlow\\aes-agent-manual\\docs\\uiux\\design\\graph-prototype  把这个 prototype  要变成 真实的能够读取 issue 不仅是在做 mock数据。之前有一部分参考信息G:\\GIT\\AI_WorkFlow\\aes-agent-manual\\.aes-workflow\\grilling\\2026-09-02-gitlab-graph-viewer\\    在这里，仅供参考不是继续这个 。  你可以先从  双向 steelman 来 问第一个问题开始。",
+  "goal_oneline": "把 docs/uiux/design/graph-prototype 从 mock 数据升级为真实读取自建 GitLab issue：全量 issue 列表 + map 完整图 + issue 上下游闭包图，加载时拉取 + 手动刷新，native links 全量进图，mock 数据集保留",
+  "target": null,
+  "stage": "3-contract",
+  "next_action": "契约 Ready，交给执行 Agent 实现（/goal 指向 contract.md）；AC-004/005 为人工验收段",
+  "stage_gates": {
+    "1-interview": {
+      "status": "done",
+      "closed_at": "2026-09-06T14:54:16Z",
+      "self_assessment": {
+        "意图": "已定",
+        "结果": "已定",
+        "边界": "已定",
+        "约束": "已定",
+        "现状": "已定"
+      }
+    },
+    "2-prototype": {
+      "status": "done",
+      "closed_at": "2026-09-06T18:09:50Z",
+      "artifacts_confirmed": [
+        "ui-change-map",
+        "ui-change-list",
+        "behavior",
+        "api-mock",
+        "example-run",
+        "diagram"
+      ]
+    },
+    "3-contract": {
+      "status": "done",
+      "closed_at": "2026-09-07T02:48:33Z"
+    }
+  },
+  "validation": {
+    "status": "valid",
+    "ac_count": 6,
+    "warnings": [],
+    "ran_at": "2026-09-07T02:48:17Z",
+    "verify_tiers": {
+      "A": 4,
+      "B": 0,
+      "C": 2,
+      "D": 0
+    }
+  },
+  "blocked": [],
+  "residual_risk": null,
+  "status": "ready"
+}

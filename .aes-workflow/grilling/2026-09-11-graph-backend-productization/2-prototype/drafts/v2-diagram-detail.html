@@ -1,0 +1,2711 @@
+<!-- draft v2 | published 2026-09-11T21:40:00Z
+     用户意见：v1 撞出 6 处拓扑问题，其中 3 处已裁决并落入本版
+     状态：待确认 -->
+<meta charset="utf-8" />
+<title>
+  diagram detail v2 — wayfinder-graph 后端产品化：两条上游预算 / 跨进程协调 / 共享类型边界
+</title>
+<style>
+  :root {
+    --paper: #f5f5f5;
+    --ink: #2d3142;
+    --muted: #4f5d75;
+    --soft: #7a8399;
+    --accent: #eb6c36;
+    --accent-tint: #fdf1ec;
+    --font-ui: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  }
+  html {
+    background: var(--paper);
+  }
+  body {
+    margin: 0;
+    padding: 32px 24px 64px;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-ui);
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  .wrap {
+    max-width: 1200px;
+    margin: 0 auto;
+  }
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 1px;
+    color: var(--soft);
+    margin: 0 0 4px;
+  }
+  h1 {
+    font-size: 24px;
+    line-height: 1.3;
+    margin: 0 0 8px;
+    font-weight: 600;
+  }
+  h2 {
+    font-size: 20px;
+    margin: 0 0 4px;
+    font-weight: 600;
+  }
+  .lede {
+    color: var(--muted);
+    margin: 0 0 24px;
+    max-width: 84ch;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 20px;
+    margin: 12px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .legend li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .sw {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    display: inline-block;
+  }
+  .sw-accent {
+    background: var(--accent-tint);
+    border: 2px solid var(--accent);
+  }
+  .sw-muted {
+    background: #ffffff;
+    border: 1.25px solid var(--muted);
+  }
+  .sw-temp {
+    background: var(--accent-tint);
+    border: 2px dashed var(--accent);
+  }
+  .sw-budget {
+    background: #ffffff;
+    border: 1.25px dashed var(--soft);
+  }
+  figure {
+    margin: 32px 0 0;
+    background: #ffffff;
+    border: 1px solid #e2e5ec;
+    border-radius: 8px;
+    padding: 24px;
+  }
+  figure svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  figcaption {
+    margin: 0 0 16px;
+  }
+  figcaption .note {
+    font-size: 12px;
+    color: var(--muted);
+    margin: 4px 0 0;
+  }
+  .foot {
+    margin: 16px 0 0;
+    border-top: 1px solid #e2e5ec;
+    padding-top: 16px;
+  }
+  .foot h3 {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 1px;
+    color: var(--soft);
+    text-transform: uppercase;
+    margin: 0 0 6px;
+    font-weight: 600;
+  }
+  .foot + .foot {
+    margin-top: 20px;
+  }
+  .foot dl {
+    margin: 0;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .foot dt {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--ink);
+    margin-top: 6px;
+  }
+  .foot dd {
+    margin: 0;
+  }
+  .foot ul {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .foot li {
+    margin: 4px 0;
+  }
+  code,
+  .mono {
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  .flag {
+    border-left: 3px solid var(--accent);
+    padding-left: 12px;
+  }
+  .flag h3 {
+    color: var(--accent);
+  }
+  .flag li strong {
+    color: var(--ink);
+  }
+  .ruled {
+    border-left: 3px solid var(--muted);
+    padding-left: 12px;
+  }
+  .ruled h3 {
+    color: var(--muted);
+  }
+  .ruled li strong {
+    color: var(--ink);
+  }
+  .status {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--accent);
+    border: 1px solid var(--accent);
+    border-radius: 4px;
+    padding: 2px 8px;
+    display: inline-block;
+  }
+</style>
+
+<div class="wrap">
+  <p class="eyebrow">2026-09-11-graph-backend-productization · 2-prototype · 架构视图 detail</p>
+  <h1>架构视图 detail v2：两条上游预算 / 跨进程协调 / 共享类型边界</h1>
+  <p class="lede">
+    <span class="status">草稿 v2 · 3 处已裁决落图</span><br />
+    v1 的三张图是在<strong>提问</strong>：限流器覆盖不到启动器、首次升级接管必然落空、<code
+      >model.mjs</code
+    >
+    当不了类型根。 这三问已经裁下来了，本版把它们从问题改成<strong>改后态的答案</strong>： 图 A
+    画两条独立预算，图 B 画一次性向后兼容路径与僵死处置，图 C 画提取出来的共享类型源。
+    仍未裁决的条目原样留在各图页脚，另加本版<strong>新撞出</strong>的问题——改图的过程本身也是一次审查。
+  </p>
+  <ul class="legend">
+    <li><span class="sw sw-accent"></span>橙 = 本次新增 / 变更</li>
+    <li><span class="sw sw-muted"></span>灰 = 既有（不动）</li>
+    <li><span class="sw sw-temp"></span>橙虚线 = 一次性向后兼容（临时 · 下个大版本删）</li>
+    <li><span class="sw sw-budget"></span>虚线标签 = 预算 / 约束（不占 accent，见 ledger 申报）</li>
+  </ul>
+
+  <!-- ══════════════════════ 图 A：上游请求的两条预算 ══════════════════════ -->
+  <figure>
+    <figcaption>
+      <h2>图 A · 上游请求的两条独立预算</h2>
+      <p class="note">
+        对应 impact-surface 第 7 面第 3、4 行。v1
+        这张图问的是「『所有上游请求的必经之路』经不经得起数」——
+        <strong>已裁决：不追求一条必经之路，改为两条独立预算</strong
+        >。启动期路径（后端进程尚不存在）归启动期预算，
+        稳态路径归令牌桶预算，两条各自结算。本图画的是这个改后态。
+      </p>
+    </figcaption>
+
+    <svg viewBox="0 0 1208 600" role="img" aria-labelledby="da-title da-desc">
+      <title id="da-title">上游请求的两条独立预算：启动期路径与稳态路径</title>
+      <desc id="da-desc">
+        九个节点。上部：启动器身份验证沿顶轨直接发往上游实例，这条启动期路径不经过令牌桶，受「一次启动不超过两次
+        /user」的启动期预算约束。下部：后端同步循环经上游客户端分流到 GitLab 实现与 GitHub
+        实现，两者收口后经本次新增的令牌桶进入上游实例，受「空闲一小时不超过六十次上游请求」的稳态预算约束。GitLab
+        实现另接本次新增的验证器存储，键不能照抄 GitHub 侧的完整 URL 方案。
+      </desc>
+      <defs>
+        <marker
+          id="da-arrow"
+          viewBox="0 0 10 10"
+          refX="9"
+          refY="5"
+          markerWidth="7"
+          markerHeight="7"
+          orient="auto-start-reverse"
+        >
+          <path d="M0,0 L10,5 L0,10 z" fill="#4f5d75" />
+        </marker>
+        <marker
+          id="da-arrow-accent"
+          viewBox="0 0 10 10"
+          refX="9"
+          refY="5"
+          markerWidth="7"
+          markerHeight="7"
+          orient="auto-start-reverse"
+        >
+          <path d="M0,0 L10,5 L0,10 z" fill="#eb6c36" />
+        </marker>
+      </defs>
+
+      <!-- ── 连线先画 ── -->
+
+      <!-- E1 启动器 → 上游：启动期路径，顶轨，不进桶 -->
+      <path
+        d="M 128,32 V 24 Q 128,16 136,16 H 1088 Q 1096,16 1096,24 V 244"
+        fill="none"
+        stroke="#4f5d75"
+        stroke-width="1.5"
+        marker-end="url(#da-arrow)"
+      />
+
+      <!-- E2 后端同步循环 → 上游客户端 -->
+      <path
+        d="M 224,292 H 284"
+        fill="none"
+        stroke="#4f5d75"
+        stroke-width="1.5"
+        marker-end="url(#da-arrow)"
+      />
+      <rect x="228" y="272" width="56" height="12" fill="#f5f5f5" />
+      <text
+        x="256"
+        y="281"
+        text-anchor="middle"
+        font-family="ui-monospace, Consolas, monospace"
+        font-size="8"
+        fill="#4f5d75"
+      >
+        每轮同步
+      </text>
+
+      <!-- E3 上游客户端 → GitLab 实现 -->
+      <path
+        d="M 448,272 H 552 Q 560,272 560,264 V 220"
+        fill="none"
+        stroke="#4f5d75"
+        stroke-width="1.5"
+        marker-end="url(#da-arrow)"
+      />
+
+      <!-- E4 上游客户端 → GitHub 实现 -->
+      <path
+        d="M 448,312 H 552 Q 560,312 560,320 V 364"
+        fill="none"
+        stroke="#4f5d75"
+        stroke-width="1.5"
+        marker-end="url(#da-arrow)"
+      />
+
+      <!-- E5 GitLab 实现 → 限流器（accent） -->
+      <path
+        d="M 704,176 H 856 Q 864,176 864,184 V 244"
+        fill="none"
+        stroke="#eb6c36"
+        stroke-width="1.75"
+        marker-end="url(#da-arrow-accent)"
+      />
+      <rect x="748" y="156" width="64" height="12" fill="#f5f5f5" />
+      <text
+        x="780"
+        y="165"
+        text-anchor="middle"
+        font-family="ui-monospace, Consolas, monospace"
+        font-size="8"
+        fill="#eb6c36"
+      >
+        收口 → 进桶
+      </text>
+
+      <!-- E6 GitHub 实现 → 限流器（accent） -->
+      <path
+        d="M 704,408 H 856 Q 864,408 864,400 V 340"
+        fill="none"
+        stroke="#eb6c36"
+        stroke-width="1.75"
+        marker-end="url(#da-arrow-accent)"
+      />
+      <rect x="748" y="416" width="64" height="12" fill="#f5f5f5" />
+      <text
+        x="780"
+        y="425"
+        text-anchor="middle"
+        font-family="ui-monospace, Consolas, monospace"
+        font-size="8"
+        fill="#eb6c36"
+      >
+        收口 → 进桶
+      </text>
+
+      <!-- E7 限流器 → 上游（accent） -->
+      <path
+        d="M 960,292 H 1012"
+        fill="none"
+        stroke="#eb6c36"
+        stroke-width="1.75"
+        marker-end="url(#da-arrow-accent)"
+      />
+      <rect x="964" y="272" width="48" height="12" fill="#f5f5f5" />
+      <text
+        x="988"
+        y="281"
+        text-anchor="middle"
+        font-family="ui-monospace, Consolas, monospace"
+        font-size="8"
+        fill="#eb6c36"
+      >
+        唯一出口
+      </text>
+
+      <!-- E8 GitLab 实现 → GitLab 验证器存储（accent） -->
+      <path
+        d="M 608,136 V 108"
+        fill="none"
+        stroke="#eb6c36"
+        stroke-width="1.75"
+        marker-end="url(#da-arrow-accent)"
+      />
+      <rect x="620" y="110" width="176" height="12" fill="#f5f5f5" />
+      <text
+        x="624"
+        y="119"
+        font-family="ui-monospace, Consolas, monospace"
+        font-size="8"
+        fill="#eb6c36"
+      >
+        键 ≠ 完整 URL（per_page 20→100 会作废）
+      </text>
+
+      <!-- E9 GitHub 实现 → GitHub 验证器存储 -->
+      <path
+        d="M 608,448 V 476"
+        fill="none"
+        stroke="#4f5d75"
+        stroke-width="1.5"
+        marker-end="url(#da-arrow)"
+      />
+      <rect x="620" y="452" width="96" height="12" fill="#f5f5f5" />
+      <text
+        x="624"
+        y="461"
+        font-family="ui-monospace, Consolas, monospace"
+        font-size="8"
+        fill="#4f5d75"
+      >
+        键 = 完整 URL · 既有
+      </text>
+
+      <!-- ── 预算标签（第三种标注，不占 accent） ── -->
+      <rect
+        x="248"
+        y="28"
+        width="240"
+        height="24"
+        rx="4"
+        fill="#ffffff"
+        stroke="#7a8399"
+        stroke-width="1.25"
+        stroke-dasharray="4 3"
+      />
+      <text
+        x="368"
+        y="44"
+        text-anchor="middle"
+        font-family="ui-monospace, Consolas, monospace"
+        font-size="9"
+        fill="#2d3142"
+      >
+        启动期预算 · 一次启动 ≤2 次 /user（现状 4 次）
+      </text>
+
+      <rect
+        x="904"
+        y="356"
+        width="272"
+        height="24"
+        rx="4"
+        fill="#ffffff"
+        stroke="#7a8399"
+        stroke-width="1.25"
+        stroke-dasharray="4 3"
+      />
+      <text
+        x="1040"
+        y="372"
+        text-anchor="middle"
+        font-family="ui-monospace, Consolas, monospace"
+        font-size="9"
+        fill="#2d3142"
+      >
+        稳态预算 · 空闲一小时 ≤60 次上游请求
+      </text>
+
+      <!-- ── 节点后画 ── -->
+
+      <!-- 启动器身份验证 -->
+      <g>
+        <rect
+          x="32"
+          y="32"
+          width="192"
+          height="88"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="40" y="40" width="40" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="60"
+          y="49"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          PROC
+        </text>
+        <text
+          x="128"
+          y="76"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          启动器身份验证
+        </text>
+        <text
+          x="128"
+          y="94"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          launcher.ts:45,59 · 两次 /user
+        </text>
+        <text
+          x="128"
+          y="110"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          credentials.ts:105 · API 探测
+        </text>
+      </g>
+
+      <!-- 后端同步循环 -->
+      <g>
+        <rect
+          x="32"
+          y="248"
+          width="192"
+          height="88"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="40" y="256" width="40" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="60"
+          y="265"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          CALL
+        </text>
+        <text
+          x="128"
+          y="292"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          后端同步循环
+        </text>
+        <text
+          x="128"
+          y="310"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          sync.ts · 项目发现 · 身份校验
+        </text>
+        <text
+          x="128"
+          y="326"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          既有 · 稳态预算的唯一来源
+        </text>
+      </g>
+
+      <!-- 上游客户端 -->
+      <g>
+        <rect
+          x="288"
+          y="248"
+          width="160"
+          height="88"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="296" y="256" width="36" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="314"
+          y="265"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          CORE
+        </text>
+        <text
+          x="368"
+          y="292"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          上游客户端
+        </text>
+        <text
+          x="368"
+          y="310"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          client.ts · 工厂 + 分页
+        </text>
+        <text
+          x="368"
+          y="326"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          3 处裸 fetch 已收口
+        </text>
+      </g>
+
+      <!-- GitLab 实现 -->
+      <g>
+        <rect
+          x="512"
+          y="136"
+          width="192"
+          height="80"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="520" y="144" width="40" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="540"
+          y="153"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          GLAB
+        </text>
+        <text
+          x="608"
+          y="178"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          GitLab 实现
+        </text>
+        <text
+          x="608"
+          y="196"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          gitlab.ts · 收口后唯一出口
+        </text>
+      </g>
+
+      <!-- GitHub 实现 -->
+      <g>
+        <rect
+          x="512"
+          y="368"
+          width="192"
+          height="80"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="520" y="376" width="40" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="540"
+          y="385"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          GHUB
+        </text>
+        <text
+          x="608"
+          y="410"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          GitHub 实现
+        </text>
+        <text
+          x="608"
+          y="428"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          github.ts · githubFetch 已收口
+        </text>
+      </g>
+
+      <!-- GitLab 验证器存储（accent 处 2） -->
+      <g class="changed">
+        <rect
+          x="512"
+          y="32"
+          width="192"
+          height="72"
+          rx="6"
+          fill="#fdf1ec"
+          stroke="#eb6c36"
+          stroke-width="2"
+        />
+        <rect x="520" y="40" width="32" height="12" rx="2" fill="#f7dfd3" />
+        <text
+          x="536"
+          y="49"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#eb6c36"
+          letter-spacing="1"
+        >
+          NEW
+        </text>
+        <text
+          x="608"
+          y="74"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          GitLab 验证器存储
+        </text>
+        <text
+          x="608"
+          y="92"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#eb6c36"
+        >
+          本次新增 · 键设计待定
+        </text>
+      </g>
+
+      <!-- GitHub 验证器存储（既有） -->
+      <g>
+        <rect
+          x="512"
+          y="480"
+          width="192"
+          height="72"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="520" y="488" width="36" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="538"
+          y="497"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          FILE
+        </text>
+        <text
+          x="608"
+          y="522"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          GitHub 验证器存储
+        </text>
+        <text
+          x="608"
+          y="540"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          github-validators.json · 既有
+        </text>
+      </g>
+
+      <!-- 限流器（accent 处 1） -->
+      <g class="changed">
+        <rect
+          x="768"
+          y="248"
+          width="192"
+          height="88"
+          rx="6"
+          fill="#fdf1ec"
+          stroke="#eb6c36"
+          stroke-width="2"
+        />
+        <rect x="776" y="256" width="32" height="12" rx="2" fill="#f7dfd3" />
+        <text
+          x="792"
+          y="265"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#eb6c36"
+          letter-spacing="1"
+        >
+          NEW
+        </text>
+        <text
+          x="864"
+          y="292"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          限流器（令牌桶）
+        </text>
+        <text
+          x="864"
+          y="310"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#eb6c36"
+        >
+          本次新增 · 后端进程内
+        </text>
+        <text
+          x="864"
+          y="326"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#eb6c36"
+        >
+          坐在收口后的 fetch 出口
+        </text>
+      </g>
+
+      <!-- 上游实例 -->
+      <g>
+        <rect
+          x="1016"
+          y="248"
+          width="160"
+          height="88"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="1024" y="256" width="28" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="1038"
+          y="265"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          API
+        </text>
+        <text
+          x="1096"
+          y="292"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          上游实例
+        </text>
+        <text
+          x="1096"
+          y="310"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          git.51vr.local · GitHub
+        </text>
+        <text
+          x="1096"
+          y="326"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          既有 · 只读
+        </text>
+      </g>
+    </svg>
+
+    <div class="foot">
+      <h3>删除清单（不占图面）</h3>
+      <ul>
+        <li>
+          <strong><code>client.mjs</code> 那 3 处裸 <code>fetch</code> 的旁路被删除</strong>——v1
+          图上那条「上游客户端直发上游」的边在改后态不存在了。
+          分页请求收口进平台实现的单一出口，否则一次分页调用只扣 1 个令牌却打出 N
+          个上游请求，稳态预算根本算不准（见本图新撞出的问题 1）。
+        </li>
+        <li>
+          <code>client.mjs:24</code> 的 <code>GITLAB_PER_PAGE = 20</code>——被
+          <code>per_page=100&amp;simple=true</code> 取代（接口报文对里另有一份）。
+        </li>
+        <li>
+          <strong>「全局限流器覆盖所有上游请求」这个说法被删除</strong
+          >——已裁决改为两条独立预算，impact-surface 第 7 面第 3 行要跟着改写。
+        </li>
+        <li>
+          没有模块被删：<code>gitlab.ts</code>、<code>github.ts</code>、<code>client.ts</code>
+          全部保留。
+        </li>
+      </ul>
+    </div>
+
+    <div class="foot">
+      <h3>Fidelity ledger</h3>
+      <dl>
+        <dt>Detail</dt>
+        <dd>
+          high · 源 = 全仓 7 处上游 <code>fetch</code> 调用点（server 4 + launcher 3）+ 2
+          条已裁决预算 + 2 套条件请求验证器 + 限流器 → 绘制 9 节点 / 9 边 / 2 预算标签
+        </dd>
+        <dt>Merged</dt>
+        <dd>
+          <code>launcher.ts:45</code>（GitLab <code>/user</code>）、<code>:59</code>（GitHub
+          <code>/user</code>）、<code>credentials.ts:105</code>（API
+          探测）三处并成「启动器身份验证」一个节点——它们对启动期预算是同一种角色（同一次启动内的请求源），计数写在
+          sub 行没有藏掉；<code>sync.ts</code> 的同步循环、<code>api.ts</code> 的项目发现、<code
+            >adapters.ts</code
+          >
+          的身份校验并成「后端同步循环」一个节点，理由同上。<strong>跨进程仍然绝不合并</strong>——两条预算的分界就是这条进程线。
+        </dd>
+        <dt>Collapsed</dt>
+        <dd>
+          GitHub 的 4 个关系端点（parent / sub_issues / blocked_by / blocking，一轮 126
+          次请求的来源）收进「GitHub 实现」节点；GitLab 的 4 条 API 路径收进「GitLab
+          实现」；令牌桶的配额/退避参数收进预算标签的一行字；<code>client.ts</code> 收口后的 3
+          处分页 fetch 收进「3 处裸 fetch 已收口」这一行——它们改后态不再是独立出口。
+        </dd>
+        <dt>Dropped</dt>
+        <dd>
+          凭据管理器（Windows 凭据库 / <code>wincred.ps1</code>）与 token
+          取用路径——本轮不动，画出来会把「谁在发请求」的主线冲淡；<code>errors.ts</code>
+          的上游失败分类；<code>Retry-After</code> 与 429 分支（K10
+          锁定不变，不变的东西不进图）；<strong
+            >令牌桶状态落盘到 <code>runtime/</code> 的那条边</strong
+          >——它是 E2 契约推出来的必要边，但画进来会同时撑爆本图和图 B 的预算，故只在下方问题 2
+          里申报，<strong>没有丢弃，只是还没有它的图</strong>。
+        </dd>
+        <dt>Kept in full</dt>
+        <dd>
+          (1)
+          <strong>两条路径的分界一笔不减</strong
+          >——顶轨那条「后端进程尚不存在」的启动期路径是本图存在的全部理由，它不进桶，所以必须自己带预算；(2)
+          两条预算<strong>各自标在各自的路径上</strong>，绝不合并成一句「限流」；(3)
+          两套验证器存储<strong>各画各的</strong>，绝不并成一个「ETag
+          存储」节点——键设计不同正是不能共用的原因。
+        </dd>
+      </dl>
+      <p class="note" style="font-size: 12px; color: #4f5d75; margin-top: 12px">
+        <strong>accent 计数说明</strong>：记 2 处——「限流器节点 + 它的两条入边与一条出边」合并计 1
+        处（同一处改动，单画节点不画边看不出它坐在哪个seam）， 「GitLab 验证器存储节点 +
+        它的那条边」合并计 1 处。<br />
+        <strong>第三种标注申报</strong>：两条预算用<strong>虚线框标签</strong>表示，不占
+        accent。理由：预算是<strong>约束</strong>不是<strong>拓扑组件</strong>， 用 accent
+        会和真正的新组件（令牌桶、验证器存储）抢信号；而两条预算必须<strong>看起来一样重</strong>——若一条橙一条灰，读者会误以为启动期那条是次要的。
+        此偏离与 v1 图 B「数据根改址按灰色画」是同一条理由的同一次申报。
+      </p>
+    </div>
+
+    <div class="foot ruled">
+      <h3>已裁决 · 本版已落图</h3>
+      <ul>
+        <li>
+          <strong>两条独立预算，不追求一条必经之路。</strong> v1 问题 1 数出 7
+          个发起点、问「限流器怎么覆盖启动器那 3 处」。裁决：<strong>不覆盖</strong>。
+          后端同步循环归稳态预算「空闲一小时 ≤60 次上游请求」，启动器那 3 处归启动期预算「一次启动
+          ≤2 次 <code>/user</code>」（现状 4 次，要压下来）。
+          图上两条路径并存、两个虚线框标签各挂各的，就是这条裁决的全文。
+        </li>
+        <li>
+          <strong
+            >已锁契约
+            E2「手动刷新、重新开窗和失败重启均不能绕过同一身份的限制」对两条都适用。</strong
+          >
+          落到两条预算上是两件不同的事：启动期预算按<strong>每次启动</strong>结算——重启一次就是一次启动，不因重启而清零，也就是说崩溃循环会被启动期预算本身挡住；
+          稳态预算按<strong>身份 + 小时窗</strong
+          >结算——后端重启<strong>不得重置令牌桶</strong>，这就要求桶的状态落盘（见下方问题 2）。
+        </li>
+      </ul>
+    </div>
+
+    <div class="foot flag">
+      <h3>本版新撞出的拓扑问题</h3>
+      <ul>
+        <li>
+          <strong>v1 把限流器画错了位置，本版把它移了。</strong>
+          v1 的桶坐在「后端调用方 →
+          上游客户端」之间，那是<strong>调用</strong>的入口，不是<strong>请求</strong>的出口。
+          <code>client.mjs</code> 的 <code>gitlabPage</code> 一次调用会打出 N
+          个分页请求——桶在前面只扣 1 个令牌，而预算的单位是「上游请求次数」。 所以桶必须坐在<strong
+            >收口之后、发 fetch 之前</strong
+          >那个 seam（本图放在平台实现与上游实例之间）。 这同时说明 F3（User-Agent 只有 1
+          处设了）与限流器仍然是<strong>同一个收口动作</strong>——它属于步骤 3，风险一起评。
+        </li>
+        <li>
+          <strong>稳态预算要求令牌桶状态落盘，这条边还没有任何一张图画。</strong> E2
+          说失败重启不得绕过限制，而后端崩溃重启会带走内存里的桶。桶状态必须写进
+          <code>%LOCALAPPDATA%\AES\wayfinder-graph\runtime\</code>， 于是多出一条「限流器 →
+          数据根」的依赖——它跨了图 A 与图 B 两张图的边界，两边都塞不下（各自都会超预算）。
+          要么承认「重启即重置」并改写 E2，要么给这条边找一张图。<strong>这条得你裁。</strong>
+        </li>
+        <li>
+          <strong>「≤2 次 <code>/user</code>」怎么从 4 次压下来，还没指定动作。</strong> 现状 4 次 =
+          <code>launcher.ts:45</code>（GitLab <code>/user</code>）+ <code>:59</code>（GitHub
+          <code>/user</code>）+ <code>credentials.ts:105</code> 的 API 探测（对多个候选 origin
+          可能各探一次）。 两个平台各留 1 次 <code>/user</code> 正好是 2
+          次，<strong>那探测就必须归零</strong>——要么探测结果与
+          <code>/user</code> 合并成同一次请求，要么探测结果缓存进
+          <code>identities/</code> 下次直接读。 这是一处尚未写进任何材料的合并动作。
+        </li>
+        <li>
+          <strong>GitLab 验证器的键设计仍未裁（v1 问题 3 原样保留）。</strong> GitHub 侧键 = 完整
+          URL（<code>api.mjs:107</code> 的 <code>github-validators.json</code>），而本轮 GitLab 的
+          <code>per_page</code> 要从 20 改成 100 并加 <code>simple=true</code>—— URL
+          一变，所有旧键当场全废。键该按「项目 + 端点 + 查询语义」而不是按 URL
+          字面，<strong>这条得你确认</strong>， 否则第一轮升级后条件请求全部落空，A1 的「1
+          次请求收工」直接不成立。
+        </li>
+      </ul>
+    </div>
+  </figure>
+
+  <!-- ══════════════════════ 图 B：跨进程协调 ══════════════════════ -->
+  <figure>
+    <figcaption>
+      <h2>图 B · 跨进程协调：registry、版本接管与一次性向后兼容</h2>
+      <p class="note">
+        对应 impact-surface 第 7 面第 5、6 行。v1
+        这张图问的是「新版本启动时，它凭什么找得到正在跑的旧版本」——
+        <strong
+          >已裁决：额外查一次旧包内 registry（一次性向后兼容，下个大版本删），并显式打破
+          <code>packageDir === PACKAGE_ROOT</code> 门槛</strong
+        >。 旧后端僵死不让位时<strong>报错列出 PID 与端口、由用户手动结束，不自动强杀</strong
+        >。本图画的是这个改后态。
+      </p>
+    </figcaption>
+
+    <svg viewBox="0 0 1072 576" role="img" aria-labelledby="db-title db-desc">
+      <title id="db-title">跨进程协调：registry、版本接管、一次性向后兼容与横切日志层</title>
+      <desc id="db-desc">
+        八个节点。新版本启动器读写本次新增的
+        registry，并向正在跑的旧版本后端发出接管请求；同时有一条橙色虚线表示的临时路径，一次性回读旧包内的旧
+        registry，下个大版本删除。若旧后端不让位，启动器走向「旧后端不让位」这个分支节点：报错并列出
+        PID 与端口，由用户手动结束进程，不自动强杀。新版本启动器 spawn
+        新版本后端，后端读写改址后的数据根；本次新增的日志层横切启动器与后端，落盘到数据根。
+      </desc>
+      <defs>
+        <marker
+          id="db-arrow"
+          viewBox="0 0 10 10"
+          refX="9"
+          refY="5"
+          markerWidth="7"
+          markerHeight="7"
+          orient="auto-start-reverse"
+        >
+          <path d="M0,0 L10,5 L0,10 z" fill="#4f5d75" />
+        </marker>
+        <marker
+          id="db-arrow-accent"
+          viewBox="0 0 10 10"
+          refX="9"
+          refY="5"
+          markerWidth="7"
+          markerHeight="7"
+          orient="auto-start-reverse"
+        >
+          <path d="M0,0 L10,5 L0,10 z" fill="#eb6c36" />
+        </marker>
+      </defs>
+
+      <!-- ── 连线先画 ── -->
+
+      <!-- B1 新启动器 → 新 registry（accent） -->
+      <path
+        d="M 128,176 V 132 Q 128,124 136,124 H 396 Q 404,124 404,116 V 112"
+        fill="none"
+        stroke="#eb6c36"
+        stroke-width="1.75"
+        marker-end="url(#db-arrow-accent)"
+      />
+
+      <!-- B9 新启动器 ⇢ 旧 registry：一次性向后兼容（accent 虚线） -->
+      <path
+        d="M 176,176 V 152 Q 176,144 184,144 H 632 Q 640,144 640,136 V 112"
+        fill="none"
+        stroke="#eb6c36"
+        stroke-width="1.75"
+        stroke-dasharray="5 3"
+        marker-end="url(#db-arrow-accent)"
+      />
+      <rect x="424" y="126" width="112" height="12" fill="#f5f5f5" />
+      <text
+        x="428"
+        y="135"
+        font-family="ui-monospace, Consolas, monospace"
+        font-size="8"
+        fill="#eb6c36"
+      >
+        一次性回读 · 下个大版本删
+      </text>
+
+      <!-- B3 旧版本后端 → 旧 registry -->
+      <path
+        d="M 704,176 V 112"
+        fill="none"
+        stroke="#4f5d75"
+        stroke-width="1.5"
+        marker-end="url(#db-arrow)"
+      />
+
+      <!-- B2 新启动器 → 旧版本后端：接管请求（accent） -->
+      <path
+        d="M 224,216 H 572"
+        fill="none"
+        stroke="#eb6c36"
+        stroke-width="1.75"
+        marker-end="url(#db-arrow-accent)"
+      />
+      <rect x="280" y="184" width="248" height="24" fill="#f5f5f5" />
+      <text
+        x="404"
+        y="193"
+        text-anchor="middle"
+        font-family="ui-monospace, Consolas, monospace"
+        font-size="8"
+        fill="#eb6c36"
+      >
+        POST /api/backend/shutdown
+      </text>
+      <text
+        x="404"
+        y="205"
+        text-anchor="middle"
+        font-family="ui-monospace, Consolas, monospace"
+        font-size="8"
+        fill="#eb6c36"
+      >
+        端点既有（api.ts:321）· 调用方是新的
+      </text>
+
+      <!-- 图内注记：门槛被显式打破 -->
+      <rect x="248" y="228" width="256" height="32" fill="#f5f5f5" />
+      <text
+        x="252"
+        y="240"
+        font-family="ui-monospace, Consolas, monospace"
+        font-size="9"
+        fill="#2d3142"
+      >
+        ※ 已裁决：显式打破 packageDir === PACKAGE_ROOT 门槛
+      </text>
+      <text
+        x="252"
+        y="254"
+        font-family="ui-monospace, Consolas, monospace"
+        font-size="9"
+        fill="#2d3142"
+      >
+        　 打破后靠 identityId + schemaVersion 双重把关
+      </text>
+
+      <!-- B10 新启动器 → 僵死处置（accent） -->
+      <path
+        d="M 176,264 V 280 Q 176,288 184,288 H 936 Q 944,288 944,296 V 300"
+        fill="none"
+        stroke="#eb6c36"
+        stroke-width="1.75"
+        marker-end="url(#db-arrow-accent)"
+      />
+      <rect x="272" y="268" width="120" height="12" fill="#f5f5f5" />
+      <text
+        x="276"
+        y="277"
+        font-family="ui-monospace, Consolas, monospace"
+        font-size="8"
+        fill="#eb6c36"
+      >
+        不响应 / 超时 → 不自动强杀
+      </text>
+
+      <!-- B4 新启动器 → 新后端：spawn -->
+      <path
+        d="M 128,264 V 300 Q 128,308 136,308 H 392 Q 400,308 400,316 V 340"
+        fill="none"
+        stroke="#4f5d75"
+        stroke-width="1.5"
+        marker-end="url(#db-arrow)"
+      />
+
+      <!-- B5 新后端 → 数据根 -->
+      <path
+        d="M 496,388 H 572"
+        fill="none"
+        stroke="#4f5d75"
+        stroke-width="1.5"
+        marker-end="url(#db-arrow)"
+      />
+
+      <!-- B7 新启动器 → 日志层（accent） -->
+      <path
+        d="M 96,264 V 436"
+        fill="none"
+        stroke="#eb6c36"
+        stroke-width="1.75"
+        marker-end="url(#db-arrow-accent)"
+      />
+
+      <!-- B8 新后端 → 日志层（accent） -->
+      <path
+        d="M 304,388 H 208 Q 200,388 200,396 V 436"
+        fill="none"
+        stroke="#eb6c36"
+        stroke-width="1.75"
+        marker-end="url(#db-arrow-accent)"
+      />
+
+      <!-- B6 日志层 → 数据根（accent） -->
+      <path
+        d="M 232,478 H 680 Q 688,478 688,470 V 436"
+        fill="none"
+        stroke="#eb6c36"
+        stroke-width="1.75"
+        marker-end="url(#db-arrow-accent)"
+      />
+      <rect x="288" y="486" width="200" height="12" fill="#f5f5f5" />
+      <text
+        x="388"
+        y="495"
+        text-anchor="middle"
+        font-family="ui-monospace, Consolas, monospace"
+        font-size="8"
+        fill="#eb6c36"
+      >
+        logs/ 滚动落盘 · token 脱敏
+      </text>
+
+      <!-- ── 节点后画 ── -->
+
+      <!-- 新版本启动器 -->
+      <g>
+        <rect
+          x="32"
+          y="176"
+          width="192"
+          height="88"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="40" y="184" width="40" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="60"
+          y="193"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          PROC
+        </text>
+        <text
+          x="128"
+          y="220"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          新版本启动器
+        </text>
+        <text
+          x="128"
+          y="238"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          launcher.ts
+        </text>
+        <text
+          x="128"
+          y="254"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          本次：改名 + TS + 接管
+        </text>
+      </g>
+
+      <!-- 新 registry（accent 处 1 的一半） -->
+      <g class="changed">
+        <rect
+          x="304"
+          y="32"
+          width="200"
+          height="76"
+          rx="6"
+          fill="#fdf1ec"
+          stroke="#eb6c36"
+          stroke-width="2"
+        />
+        <rect x="312" y="40" width="32" height="12" rx="2" fill="#f7dfd3" />
+        <text
+          x="328"
+          y="49"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#eb6c36"
+          letter-spacing="1"
+        >
+          NEW
+        </text>
+        <text
+          x="404"
+          y="74"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          新 registry
+        </text>
+        <text
+          x="404"
+          y="92"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#eb6c36"
+        >
+          runtime/registry.json · schemaVersion
+        </text>
+      </g>
+
+      <!-- 旧 registry -->
+      <g>
+        <rect
+          x="576"
+          y="32"
+          width="208"
+          height="76"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="584" y="40" width="36" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="602"
+          y="49"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          FILE
+        </text>
+        <text
+          x="680"
+          y="74"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          旧 registry（旧包写的）
+        </text>
+        <text
+          x="680"
+          y="92"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          &lt;包目录&gt;\data\backends.json
+        </text>
+      </g>
+
+      <!-- 旧版本后端 -->
+      <g>
+        <rect
+          x="576"
+          y="176"
+          width="192"
+          height="88"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="584" y="184" width="40" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="604"
+          y="193"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          PROC
+        </text>
+        <text
+          x="672"
+          y="220"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          旧版本后端（在跑）
+        </text>
+        <text
+          x="672"
+          y="238"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          既有实例 · 不会被改
+        </text>
+        <text
+          x="672"
+          y="254"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          只写旧位置的 registry
+        </text>
+      </g>
+
+      <!-- 僵死处置（accent 处 1 的另一半：接管协议的失败分支） -->
+      <g class="changed">
+        <rect
+          x="848"
+          y="304"
+          width="192"
+          height="88"
+          rx="6"
+          fill="#fdf1ec"
+          stroke="#eb6c36"
+          stroke-width="2"
+        />
+        <rect x="856" y="312" width="40" height="12" rx="2" fill="#f7dfd3" />
+        <text
+          x="876"
+          y="321"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#eb6c36"
+          letter-spacing="1"
+        >
+          分支
+        </text>
+        <text
+          x="944"
+          y="348"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          旧后端不让位
+        </text>
+        <text
+          x="944"
+          y="366"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#eb6c36"
+        >
+          报错 + 列出 PID / 端口
+        </text>
+        <text
+          x="944"
+          y="382"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#eb6c36"
+        >
+          用户手动 taskkill
+        </text>
+      </g>
+
+      <!-- 新版本后端 -->
+      <g>
+        <rect
+          x="304"
+          y="344"
+          width="192"
+          height="88"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="312" y="352" width="40" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="332"
+          y="361"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          PROC
+        </text>
+        <text
+          x="400"
+          y="388"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          新版本后端
+        </text>
+        <text
+          x="400"
+          y="406"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          server/*.ts
+        </text>
+        <text
+          x="400"
+          y="422"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          本次：转 TS + 调度器
+        </text>
+      </g>
+
+      <!-- 数据根 -->
+      <g>
+        <rect
+          x="576"
+          y="344"
+          width="224"
+          height="88"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="584" y="352" width="28" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="598"
+          y="361"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          DIR
+        </text>
+        <text
+          x="688"
+          y="388"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          数据根（本次改址）
+        </text>
+        <text
+          x="688"
+          y="406"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          %LOCALAPPDATA%\AES\wayfinder-graph
+        </text>
+        <text
+          x="688"
+          y="422"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          identities/ · runtime/ · logs/
+        </text>
+      </g>
+
+      <!-- 日志层（accent 处 2） -->
+      <g class="changed">
+        <rect
+          x="32"
+          y="440"
+          width="200"
+          height="76"
+          rx="6"
+          fill="#fdf1ec"
+          stroke="#eb6c36"
+          stroke-width="2"
+        />
+        <rect x="40" y="448" width="32" height="12" rx="2" fill="#f7dfd3" />
+        <text
+          x="56"
+          y="457"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#eb6c36"
+          letter-spacing="1"
+        >
+          NEW
+        </text>
+        <text
+          x="132"
+          y="482"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          日志层
+        </text>
+        <text
+          x="132"
+          y="500"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#eb6c36"
+        >
+          横切 launcher + server
+        </text>
+      </g>
+    </svg>
+
+    <div class="foot">
+      <h3>删除清单（不占图面）</h3>
+      <ul>
+        <li>
+          <strong
+            ><code>launcher.mjs:150</code> 的
+            <code>entry.packageDir === PACKAGE_ROOT</code> 判定被删除</strong
+          >——这道门槛本来就设计成跨包永不复用， 它和接管协议不能共存。删掉之后「一后端 =
+          一平台一实例一身份」（K4）改由 <code>identityId</code> 与
+          <code>schemaVersion</code> 双重把关。
+        </li>
+        <li>
+          <code>launcher.mjs:187</code> 的 <code>stdio: ["ignore","ignore","ignore"]</code>——后端
+          stdout/stderr 从此不再被丢弃，这是日志层能存在的前提。
+        </li>
+        <li>
+          <strong>下个大版本要删的：本图那条橙虚线</strong>——一次性回读旧包内 registry
+          的路径，跨过首次升级这一次之后就没有存在理由， 删除时机应当写进 D5
+          迁移分支，否则它会永远留在代码里。
+        </li>
+        <li>
+          没有文件被删：<code>backends.json</code> 的既有条目结构继续存在，只是搬位置并加
+          <code>productVersion</code> 与 <code>schemaVersion</code>。
+        </li>
+      </ul>
+    </div>
+
+    <div class="foot">
+      <h3>Fidelity ledger</h3>
+      <dl>
+        <dt>Detail</dt>
+        <dd>
+          balanced · 源 = 2 个进程 + 2 份 registry 文件 + 1 个数据根 + 日志层 +
+          版本接管协议（含一次性向后兼容与僵死分支）→ 绘制 8 节点 / 10 边 / 1 条图内注记
+        </dd>
+        <dt>Merged</dt>
+        <dd>
+          <code>server/lib</code> 的 14
+          个模块并成「新版本后端」一个进程节点（本图讨论的是进程间协调，模块内部见图 C）；<code
+            >backend.json</code
+          >
+          / <code>projects.json</code> / <code>registry.json</code> / <code>snapshots/</code> /
+          <code>logs/</code> 并成「数据根」一个节点，逐个文件画会淹掉接管这条主线。
+        </dd>
+        <dt>Collapsed</dt>
+        <dd>
+          接管协议的握手细节（探 <code>/api/health</code> → 比对 identity → 发 shutdown → 等端口释放
+          → 起新后端）收进一条边 + 边标签；<code>packageDir</code>
+          门槛的判定改法收进图内注记两行；日志脱敏规则、滚动策略收进「token
+          脱敏」四个字；僵死分支的超时阈值与提示文案收进「报错 + 列出 PID / 端口」一行。
+        </dd>
+        <dt>Dropped</dt>
+        <dd>
+          诊断包（它读日志与 registry，但它是可支持性产物、不是拓扑节点）；<code>--port 0</code> 由
+          OS 分配端口的既有避撞机制（K4
+          锁定不变）；旧版本后端自己的数据目录（画出来会引出「缓存搬不搬」的第二条线，那条已在配置差异表里结清）；<strong>「旧包在哪」的发现路径</strong>——它是这次裁决剩下的那半个空缺，见下方问题
+          1，画不出来是因为它还不存在。
+        </dd>
+        <dt>Kept in full</dt>
+        <dd>
+          (1) <strong>那条橙虚线一笔不减</strong>——v1 这里刻意留白、并把留白本身当成问题；v2
+          有了答案，答案就是这条<strong>临时</strong>边，它的临时性必须看得见，所以用虚线而不是实线；
+          (2) 接管边上「端点既有 / 调用方是新的」两行标签一字不减，因为把端点误当新增会直接踩
+          K1/K2； (3)
+          僵死处置画成一个<strong>终点节点</strong>而不是一句边标签——「不自动强杀」是一条安全边界（仓库
+          AGENTS.md 的边界），它必须占图面。
+        </dd>
+      </dl>
+      <p class="note" style="font-size: 12px; color: #4f5d75; margin-top: 12px">
+        <strong>accent 计数说明</strong>：记 2 处——「<strong>版本接管协议</strong>」合并计 1 处（新
+        registry 节点 + 读写边 + 接管边 + 一次性回读的橙虚线 + 僵死分支边 + 僵死处置节点：
+        它们是同一份协议的六个半边，拆开画任何一半都不成立，v1 已按同一口径把「节点 + 两条边」合并计
+        1 处，本版只是把同一处改动补全）； 「日志层节点 + 它横切的 3 条边」合并计 1 处。<br />
+        <strong>第三种标注申报</strong
+        >：一次性向后兼容路径用<strong>橙虚线</strong>——橙表示「本次新增」（它确实是本次新增的代码），虚线表示「临时、下个大版本删」。
+        不另起第三种颜色，是因为颜色语义在色板表里只有一套，加色等于改色板。<br />
+        「数据根改址」是本轮变更但按灰色画，理由沿用 v1：它的改动性质是路径值，不是拓扑边，用 accent
+        会和真正的新组件抢信号——此偏离继续申报。
+      </p>
+    </div>
+
+    <div class="foot ruled">
+      <h3>已裁决 · 本版已落图</h3>
+      <ul>
+        <li>
+          <strong>首次升级接管落空 → 一次性向后兼容。</strong> 新版本启动时额外查一次旧包内
+          <code>&lt;包目录&gt;\data\backends.json</code
+          >（图上那条橙虚线），跨过首次升级这一次；此后新新版本之间只走新位置。
+          这条路径<strong>明确是临时的</strong>，下个大版本删除。
+        </li>
+        <li>
+          <strong
+            >显式打破 <code>packageDir === PACKAGE_ROOT</code> 门槛，与身份键换代一起改。</strong
+          >
+          v1 问题 2 指出这道门槛与接管协议不能共存，且删掉它之后 K4 只剩
+          <code>candidateKey</code> 三段兜底，而其中的 <code>account</code> 正是本轮要换成
+          <code>identityId</code> 的字段。
+          裁决确认这两件事<strong>是同一处改动，一起改</strong>，打破之后靠
+          <code>identityId</code> 与 <code>schemaVersion</code> 双重把关——图内注记两行就是这条。
+        </li>
+        <li>
+          <strong>僵死处置：报错给 PID 与端口，用户手动 <code>taskkill</code>，不自动强杀。</strong>
+          符合仓库 AGENTS.md
+          的安全边界：不代替用户对进程做不可逆动作。图上它是一个终点节点，<strong>没有回到主流程的汇合边</strong>——
+          走到这里就是停在这里，等用户处理完重来一次。
+        </li>
+      </ul>
+    </div>
+
+    <div class="foot flag">
+      <h3>仍待裁决 / 本版新撞出</h3>
+      <ul>
+        <li>
+          <strong>「查旧包内 registry」的前提仍然悬空：旧包在哪？</strong>
+          裁决说额外查一次旧位置，但旧包路径<strong>不登记在任何全局位置</strong>（这正是 v1 问题 1
+          的后半段，没有被这次裁决消掉）。 可选口径只有三条：(a)
+          新包与旧包在同一安装根下的相邻版本目录，按约定推算；(b)
+          由安装器/快捷方式把上一版路径传给新启动器；(c)
+          承认只有「同目录原地升级」这一种场景能接管。
+          <strong>这条得你选</strong>——选不同，这条橙虚线的起点就不同。
+        </li>
+        <li>
+          <strong
+            >旧 registry 没有 schema
+            版本字段，只能靠「文件在旧位置」这一个事实判定它是旧包写的。</strong
+          >
+          <code>launcher.mjs:528-530</code> 按
+          <code>candidateKey + packageDir</code>
+          覆盖条目、从不清理死条目，旧格式里没有任何可用于判别的字段。 这条要写进 D5 的迁移分支（v1
+          已提，本次裁决未涉及，原样保留）。
+        </li>
+        <li>
+          <strong>新撞出：僵死判定的门槛没有定义，而它决定用户多久看到那条报错。</strong>
+          「旧后端不响应」是探 <code>/api/health</code> 超时、还是发了 shutdown
+          后端口迟迟不释放、还是两者都要？ 等多久算不让位（3 秒？10 秒？）——这个数字直接进 E
+          组时延预算，也直接决定「首次升级」这一次的体验。图上那条分支边现在没有条件标签，就是因为还没有数。
+        </li>
+        <li>
+          <strong>新撞出：令牌桶状态要落盘到本图的数据根（见图 A 问题 2）。</strong> E2
+          契约要求失败重启不得绕过稳态预算，桶状态必须写进 <code>runtime/</code>——那是一条「限流器 →
+          数据根」的新边，跨在图 A 与图 B 之间，两张图都塞不下。 它现在只活在两张图的页脚里，<strong
+            >需要你裁它归哪张图，或者裁掉 E2 对稳态预算的适用性</strong
+          >。
+        </li>
+      </ul>
+    </div>
+  </figure>
+
+  <!-- ══════════════════════ 图 C：模块与共享类型边界 ══════════════════════ -->
+  <figure>
+    <figcaption>
+      <h2>图 C · 模块与类型边界：共享类型提取之后谁依赖谁</h2>
+      <p class="note">
+        对应 impact-surface 第 7 面第 7 行。v1 这张图问的是「<code>model.mjs</code> 65
+        行、零类型声明，怎么当类型体系的根」——
+        <strong
+          >已裁决：提取共享类型到 <code>products/graph/shared/types.ts</code>，前后端都 import
+          它，tsconfig 结构跟着改</strong
+        >。 箭头方向 = 依赖方向（A → B 读作「A import B」）。转 TS 的 16 个文件挂
+        <code>TS</code> 小签而不是 accent：<strong>全转，全标橙等于没标</strong>——此偏离在页脚
+        ledger 申报。
+      </p>
+    </figcaption>
+
+    <svg viewBox="0 0 1200 576" role="img" aria-labelledby="dc-title dc-desc">
+      <title id="dc-title">
+        模块与类型边界：共享类型提取后 server、launcher 与 web-src 的 import 图
+      </title>
+      <desc id="dc-desc">
+        九个模块节点的依赖图。本次新增的共享类型模块是唯一的类型源，后端 HTTP 面与前端 web-src 各自
+        import 它。启动器直接 import 后端的凭据读取模块，这条跨目录源码依赖说明启动器与后端在同一张
+        import 图里，十六个文件只能一个 commit 转完。model
+        模块退回纯函数角色，不再承担类型根；同步与存储、平台客户端工厂、后端 HTTP 面仍依赖它。
+      </desc>
+      <defs>
+        <marker
+          id="dc-arrow"
+          viewBox="0 0 10 10"
+          refX="9"
+          refY="5"
+          markerWidth="7"
+          markerHeight="7"
+          orient="auto-start-reverse"
+        >
+          <path d="M0,0 L10,5 L0,10 z" fill="#4f5d75" />
+        </marker>
+        <marker
+          id="dc-arrow-accent"
+          viewBox="0 0 10 10"
+          refX="9"
+          refY="5"
+          markerWidth="7"
+          markerHeight="7"
+          orient="auto-start-reverse"
+        >
+          <path d="M0,0 L10,5 L0,10 z" fill="#eb6c36" />
+        </marker>
+      </defs>
+
+      <!-- ── 连线先画 ── -->
+
+      <!-- C1 launcher → credentials：跨界 import（accent） -->
+      <path
+        d="M 224,68 H 332"
+        fill="none"
+        stroke="#eb6c36"
+        stroke-width="1.75"
+        marker-end="url(#dc-arrow-accent)"
+      />
+      <rect x="228" y="48" width="104" height="12" fill="#f5f5f5" />
+      <text
+        x="280"
+        y="57"
+        text-anchor="middle"
+        font-family="ui-monospace, Consolas, monospace"
+        font-size="8"
+        fill="#eb6c36"
+      >
+        跨目录源码 import
+      </text>
+
+      <!-- C2 api → credentials -->
+      <path
+        d="M 96,200 V 132 Q 96,124 104,124 H 400 Q 408,124 408,116 V 108"
+        fill="none"
+        stroke="#4f5d75"
+        stroke-width="1.5"
+        marker-end="url(#dc-arrow)"
+      />
+
+      <!-- C9 api → 共享类型（accent） -->
+      <path
+        d="M 160,200 V 168 Q 160,160 168,160 H 936 Q 944,160 944,152 V 140"
+        fill="none"
+        stroke="#eb6c36"
+        stroke-width="1.75"
+        marker-end="url(#dc-arrow-accent)"
+      />
+      <rect x="520" y="140" width="208" height="12" fill="#f5f5f5" />
+      <text
+        x="524"
+        y="149"
+        font-family="ui-monospace, Consolas, monospace"
+        font-size="8"
+        fill="#eb6c36"
+      >
+        server/*.ts import shared/types（type-only）
+      </text>
+
+      <!-- C10 前端 → 共享类型（accent） -->
+      <path
+        d="M 1040,376 V 140"
+        fill="none"
+        stroke="#eb6c36"
+        stroke-width="1.75"
+        marker-end="url(#dc-arrow-accent)"
+      />
+      <rect x="888" y="244" width="144" height="12" fill="#f5f5f5" />
+      <text
+        x="892"
+        y="253"
+        font-family="ui-monospace, Consolas, monospace"
+        font-size="8"
+        fill="#eb6c36"
+      >
+        前端 import 同一份
+      </text>
+
+      <!-- C3 api → client -->
+      <path
+        d="M 224,244 H 332"
+        fill="none"
+        stroke="#4f5d75"
+        stroke-width="1.5"
+        marker-end="url(#dc-arrow)"
+      />
+
+      <!-- C5 client → 平台实现 -->
+      <path
+        d="M 528,244 H 604"
+        fill="none"
+        stroke="#4f5d75"
+        stroke-width="1.5"
+        marker-end="url(#dc-arrow)"
+      />
+
+      <!-- C4 api → 同步与存储 -->
+      <path
+        d="M 96,288 V 336 Q 96,344 104,344 H 424 Q 432,344 432,352 V 372"
+        fill="none"
+        stroke="#4f5d75"
+        stroke-width="1.5"
+        marker-end="url(#dc-arrow)"
+      />
+
+      <!-- C6 client → model -->
+      <path
+        d="M 480,288 V 320 Q 480,328 488,328 H 688 Q 696,328 696,336 V 372"
+        fill="none"
+        stroke="#4f5d75"
+        stroke-width="1.5"
+        marker-end="url(#dc-arrow)"
+      />
+
+      <!-- C8 同步与存储 → model -->
+      <path
+        d="M 528,420 H 604"
+        fill="none"
+        stroke="#4f5d75"
+        stroke-width="1.5"
+        marker-end="url(#dc-arrow)"
+      />
+
+      <!-- C7 api → model（跨 C4 的横线处加半圆桥） -->
+      <path
+        d="M 160,288 V 336 a 8,8 0 0,0 0,16 V 496 Q 160,504 168,504 H 744 Q 752,504 752,496 V 468"
+        fill="none"
+        stroke="#4f5d75"
+        stroke-width="1.5"
+        marker-end="url(#dc-arrow)"
+      />
+
+      <!-- 图内注记：一个 commit -->
+      <rect x="336" y="528" width="392" height="16" fill="#f5f5f5" />
+      <text
+        x="340"
+        y="540"
+        font-family="ui-monospace, Consolas, monospace"
+        font-size="9"
+        fill="#2d3142"
+      >
+        ※ 已裁决：launcher 与 server 同在一张 import 图 —— 16 个文件只能一个 commit 转完
+      </text>
+
+      <!-- ── 节点后画 ── -->
+
+      <!-- launcher.ts -->
+      <g>
+        <rect
+          x="32"
+          y="32"
+          width="192"
+          height="72"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="40" y="40" width="24" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="52"
+          y="49"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          TS
+        </text>
+        <text
+          x="128"
+          y="74"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          启动器
+        </text>
+        <text
+          x="128"
+          y="92"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          launcher.ts · 548 行
+        </text>
+      </g>
+
+      <!-- credentials.ts -->
+      <g>
+        <rect
+          x="336"
+          y="32"
+          width="192"
+          height="72"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="344" y="40" width="24" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="356"
+          y="49"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          TS
+        </text>
+        <text
+          x="432"
+          y="74"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          凭据读取
+        </text>
+        <text
+          x="432"
+          y="92"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          server/lib/credentials.ts
+        </text>
+      </g>
+
+      <!-- 共享类型（accent 处 1） -->
+      <g class="changed">
+        <rect
+          x="880"
+          y="32"
+          width="224"
+          height="104"
+          rx="6"
+          fill="#fdf1ec"
+          stroke="#eb6c36"
+          stroke-width="2"
+        />
+        <rect x="888" y="40" width="32" height="12" rx="2" fill="#f7dfd3" />
+        <text
+          x="904"
+          y="49"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#eb6c36"
+          letter-spacing="1"
+        >
+          NEW
+        </text>
+        <text
+          x="992"
+          y="76"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          共享类型（单一类型源）
+        </text>
+        <text
+          x="992"
+          y="94"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#eb6c36"
+        >
+          products/graph/shared/types.ts
+        </text>
+        <text
+          x="992"
+          y="110"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#eb6c36"
+        >
+          376 行 interface 迁入 · 前后端同源
+        </text>
+        <text
+          x="992"
+          y="126"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#eb6c36"
+        >
+          tsconfig：rootDir 上提或拆双 project
+        </text>
+      </g>
+
+      <!-- api.ts -->
+      <g>
+        <rect
+          x="32"
+          y="200"
+          width="192"
+          height="88"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="40" y="208" width="24" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="52"
+          y="217"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          TS
+        </text>
+        <text
+          x="128"
+          y="244"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          后端 HTTP 面
+        </text>
+        <text
+          x="128"
+          y="262"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          server/lib/api.ts
+        </text>
+        <text
+          x="128"
+          y="278"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          779 行 · 12 条路由
+        </text>
+      </g>
+
+      <!-- client.ts -->
+      <g>
+        <rect
+          x="336"
+          y="200"
+          width="192"
+          height="88"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="344" y="208" width="24" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="356"
+          y="217"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          TS
+        </text>
+        <text
+          x="432"
+          y="244"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          平台客户端工厂
+        </text>
+        <text
+          x="432"
+          y="262"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          server/lib/client.ts
+        </text>
+        <text
+          x="432"
+          y="278"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          256 行
+        </text>
+      </g>
+
+      <!-- 平台实现 ×2 -->
+      <g>
+        <rect
+          x="608"
+          y="200"
+          width="192"
+          height="88"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="616" y="208" width="24" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="628"
+          y="217"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          TS
+        </text>
+        <text
+          x="704"
+          y="244"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          平台实现 ×2
+        </text>
+        <text
+          x="704"
+          y="262"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          gitlab.ts 109 行
+        </text>
+        <text
+          x="704"
+          y="278"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          github.ts 277 行
+        </text>
+      </g>
+
+      <!-- 同步与存储 -->
+      <g>
+        <rect
+          x="336"
+          y="376"
+          width="192"
+          height="88"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="344" y="384" width="24" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="356"
+          y="393"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          TS
+        </text>
+        <text
+          x="432"
+          y="420"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          同步与存储
+        </text>
+        <text
+          x="432"
+          y="438"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          sync.ts + store.ts
+        </text>
+        <text
+          x="432"
+          y="454"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          既有
+        </text>
+      </g>
+
+      <!-- model.ts（退回纯函数） -->
+      <g>
+        <rect
+          x="608"
+          y="376"
+          width="192"
+          height="88"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="616" y="384" width="24" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="628"
+          y="393"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          TS
+        </text>
+        <text
+          x="704"
+          y="420"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          派生纯函数
+        </text>
+        <text
+          x="704"
+          y="438"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          server/lib/model.ts
+        </text>
+        <text
+          x="704"
+          y="454"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          65 行 · 不再是类型根
+        </text>
+      </g>
+
+      <!-- 前端 web-src -->
+      <g>
+        <rect
+          x="880"
+          y="376"
+          width="224"
+          height="88"
+          rx="6"
+          fill="#ffffff"
+          stroke="#4f5d75"
+          stroke-width="1.25"
+        />
+        <rect x="888" y="384" width="32" height="12" rx="2" fill="#eef1f6" />
+        <text
+          x="904"
+          y="393"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="8"
+          fill="#4f5d75"
+          letter-spacing="1"
+        >
+          WEB
+        </text>
+        <text
+          x="992"
+          y="420"
+          text-anchor="middle"
+          font-family="system-ui, sans-serif"
+          font-size="12"
+          font-weight="600"
+          fill="#2d3142"
+        >
+          前端
+        </text>
+        <text
+          x="992"
+          y="438"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          web-src/*.ts · 8 文件
+        </text>
+        <text
+          x="992"
+          y="454"
+          text-anchor="middle"
+          font-family="ui-monospace, Consolas, monospace"
+          font-size="9"
+          fill="#4f5d75"
+        >
+          types.ts 只留 re-export
+        </text>
+      </g>
+    </svg>
+
+    <div class="foot">
+      <h3>删除清单（不占图面）</h3>
+      <ul>
+        <li>
+          <strong><code>web-src/types.ts</code> 那 376 行手写 interface 离开原位</strong>——迁进
+          <code>products/graph/shared/types.ts</code>， 原文件按裁决只留
+          re-export（或直接删除，取决于前端 import 路径要不要一起改）。
+        </li>
+        <li>
+          <strong
+            ><code>tsconfig.json</code> 的 <code>"rootDir": "web-src"</code> 被删除或上提</strong
+          >——就是这一行把类型体系锁在前端， 它和「前后端共用一份类型」不能共存。改法二选一：rootDir
+          上提到 <code>products/graph</code>，或拆成 server / web-src 两个 project 并引用 shared。
+        </li>
+        <li>
+          <strong>「同一份报文有两个类型源」这个机制被删除。</strong> v1 问题 2 的 (b)
+          分支（两边各写各的）正是 F4 那种漂移的成因——<code>/api/diagnostics</code> 回
+          1.1.0、MANIFEST 回 1.0.0，
+          靠的就是两份声明各自演化。类型源合一之后<strong>这条通路不存在了</strong>（但版本号本身还需要单一来源，见下方问题
+          2）。
+        </li>
+        <li>
+          没有模块被删：16 个 <code>.mjs</code> 全部原地换扩展名，server 内部的 import
+          关系一条不增不减。
+        </li>
+      </ul>
+    </div>
+
+    <div class="foot">
+      <h3>Fidelity ledger</h3>
+      <dl>
+        <dt>Detail</dt>
+        <dd>
+          high · 源 = <code>server/lib</code> 14 模块 + <code>server/index</code> +
+          <code>launcher</code> 共 16 个待转文件的实际 import 关系 + <code>web-src</code> 8 个
+          <code>.ts</code> + 本次新增的共享类型模块 → 绘制 9 节点 / 10 边 / 1 条图内注记
+        </dd>
+        <dt>Merged</dt>
+        <dd>
+          <code>gitlab.ts</code> + <code>github.ts</code> 并成「平台实现 ×2」（对
+          <code>client.ts</code> 的依赖形状完全相同，永远同进同出）；<code>sync.ts</code> +
+          <code>store.ts</code> 并成「同步与存储」（同理）；<code>web-src</code> 的 8 个
+          <code>.ts</code>
+          并成「前端」一个节点——本图只问它<strong>从哪里拿类型</strong>，前端内部结构与这条边无关。行数在
+          sub 行里留着，合并没有藏掉规模。
+        </dd>
+        <dt>Collapsed</dt>
+        <dd>
+          Node 内置模块的 import 全部收起（不构成本产品的类型边界）；<code>server/index.ts</code>
+          收进「后端 HTTP 面」；<code>adapters.ts</code> / <code>graph.ts</code> /
+          <code>search.ts</code> / <code>relations.ts</code> /
+          <code>static.ts</code> 五个叶子模块收起；tsconfig 的两种改法收进共享类型节点的第三条 sub
+          行。
+        </dd>
+        <dt>Dropped</dt>
+        <dd>
+          <code>acceptance/</code> 的 25 个 <code>.mjs</code>——本轮明确保持 mjs 不转（Q8R
+          裁决），画进来会让人误以为它们也在转换范围内；<strong
+            ><code>errors.ts</code> 节点与它的 3 条入边</strong
+          >——v1 画它是为了数清 import 图的规模，v2
+          的主题是<strong>类型源的位置</strong>，运行时错误分类不参与这个判定，节点预算让位给共享类型与前端两个新节点；<code
+            >launcher</code
+          >
+          → 共享类型的那条边（启动器目前只用 credentials 的函数、不用报文类型，等它需要时再画）。
+        </dd>
+        <dt>Kept in full</dt>
+        <dd>
+          (1)
+          <strong><code>launcher</code> → <code>credentials</code> 这条跨目录边一笔不减</strong>——v1
+          画它是为了证伪「各自单独 commit」，v2 画它是为了坐实裁决：两个目录在同一张 import 图里，16
+          个文件只能一个 commit 转完； (2)
+          <strong>指向共享类型的两条入边都画</strong
+          >——只画一条（无论哪一条）都会让「单一类型源」这四个字失去意义，这两条边就是这次裁决的全文；
+          (3) 指向
+          <code>model</code>
+          的三条入边全留——它不再是类型根，但它<strong>仍然是派生逻辑的公共依赖</strong>，减掉入边会让人误以为它也被搬空了。
+        </dd>
+      </dl>
+      <p class="note" style="font-size: 12px; color: #4f5d75; margin-top: 12px">
+        <strong>accent 计数说明 / 偏离申报</strong>：本轮 16 个文件全部转 TS，若逐个标 accent
+        则全图皆橙、信号归零（绘图内核第 2 节明令禁止）， 故转换本身沿用 v1 的做法——每节点挂
+        <code>TS</code> 小签。accent 收窄到 2 处： 「<strong
+          >共享类型节点 + 指向它的两条 import 边</strong
+        >」合并计 1 处（节点与边是同一处改动的两半：只画节点看不出谁在用它，只画边看不出源在哪）；
+        「<code>launcher</code> → <code>credentials</code> 跨界边」计 1 处（它是本轮 commit
+        边界的唯一硬约束）。
+      </p>
+    </div>
+
+    <div class="foot ruled">
+      <h3>已裁决 · 本版已落图</h3>
+      <ul>
+        <li>
+          <strong>提取共享类型，前后端 import 同一份。</strong> v1 问题 2 给了两条路：(a)
+          前端从后端源码 import（新增跨 HTTP 边界的源码依赖，且撞
+          <code>rootDir: "web-src"</code>）、(b) 两边各写各的（同一份报文两个源）。
+          裁决走<strong>第三条</strong>：把类型抽到
+          <code>products/graph/shared/types.ts</code>，谁都不依赖谁的实现目录，只依赖类型目录。
+          <code>model.ts</code> 因此退回它本来的角色——65
+          行派生纯函数，不再被硬扶成「类型体系的根」。
+        </li>
+        <li>
+          <strong>tsconfig 结构跟着改。</strong> <code>rootDir</code> 上提到
+          <code>products/graph</code>，或拆成两个 project（server / web-src）并让 shared
+          作为被引用的一段。 注意前端这段是<strong>要产出</strong>的（<code>outDir: "web"</code
+          >，不是
+          <code>noEmit</code>），所以这不是一行元数据的改动，是构建输出结构的改动——见下方问题 1。
+        </li>
+        <li>
+          <strong>16 个文件一个 commit。</strong> <code>launcher/launcher.mjs:11</code> 的
+          <code>import { … } from "../server/lib/credentials.mjs"</code> 是一条源码级跨目录 import：
+          <code>credentials.mjs</code> 改成 <code>.ts</code> 的那一刻，<code>launcher.mjs</code>
+          那行字面路径就断了。 转换的 commit
+          边界只能按<strong>依赖</strong>切，不能按<strong>目录</strong>切——图上那条橙色跨界边加底部注记就是这条裁决。
+        </li>
+      </ul>
+    </div>
+
+    <div class="foot flag">
+      <h3>本版新撞出的拓扑问题</h3>
+      <ul>
+        <li>
+          <strong>共享类型提取把<em>前端</em>拽进了「纯机械转换」这一步。</strong> 流程视图的步骤 1
+          原本只碰 <code>server/</code> 与 <code>launcher/</code>，说法是「纯机械、零逻辑改动」。
+          现在这一步还要：迁出 <code>web-src/types.ts</code> 的 376 行、改前端 import 路径、改
+          tsconfig 的 rootDir/outDir 结构。 而 tsconfig 的输出结构是<strong
+            >发行构建（步骤 5）的输入</strong
+          >（<code>release/build.mjs</code> 按 <code>web/</code> 收产物）。 于是步骤 1 与步骤 5
+          之间多了一条以前没有的依赖：<strong>「纯机械」这句话现在跨了前端和发行两条线，得重新评风险</strong>。
+        </li>
+        <li>
+          <strong>类型源合一 ≠ 版本号合一，F4 只被消掉一半。</strong>
+          删除清单里那条只成立到「两份手写声明各自漂移」这一层。<code>/api/diagnostics</code> 回
+          1.1.0、MANIFEST 回 1.0.0
+          是<strong>值</strong>的两个来源，不是<strong>类型</strong>的两个来源——即便类型合一，仍然需要一个单一版本源（<code
+            >package.json</code
+          >
+          → 生成 MANIFEST 与 diagnostics 响应）。 <strong>这条得单独裁</strong>，否则「F4
+          已随共享类型消除」会是一句假话。
+        </li>
+        <li>
+          <strong>转 TS 的运行时前提仍未写进架构面（v1 问题 3 原样保留）。</strong>
+          <code>launcher.ts</code> 与
+          <code>server/*.ts</code> 要在<strong>无构建步骤</strong>下直接跑，靠的是 Node 的 type
+          stripping（22.6+，实际打包 24.19.0）。 发行包里的
+          <code>node.exe</code> 版本从「运行依赖」升格成「<strong>语言依赖</strong>」——engines 从
+          <code>node&gt;=20</code> 提到 <code>&gt;=24</code> 不只是一行元数据， 它是 K12「运行时零
+          npm 依赖」能继续成立的唯一支点。<strong>而共享类型让这条更紧了</strong>：
+          <code>shared/types.ts</code> 若只含 <code>interface</code>/<code>type</code>，type
+          stripping 之后它是一个空模块， 后端运行时 import 一个空文件是否会留下真实的
+          <code>import</code>
+          语句（进而在发行包里必须存在这个文件），得在实现前确认——<strong>这是本版新增的一条实施前提</strong>。
+        </li>
+      </ul>
+    </div>
+  </figure>
+
+  <p class="lede" style="margin-top: 32px">
+    overview（架构视图主干 + 五步流程视图）见同目录 <code>v2-diagram.html</code>。
+  </p>
+</div>

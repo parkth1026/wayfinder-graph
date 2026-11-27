@@ -1,0 +1,65 @@
+{
+  "at": "2026-09-08T16:41:46.824Z",
+  "status": "DRAFT_UNCONFIRMED",
+  "scope": [
+    "gitlab",
+    "github.com"
+  ],
+  "excluded": [
+    "GHES",
+    "write-operations",
+    "PR-management",
+    "Discussions"
+  ],
+  "artifacts": [
+    {
+      "name": "v2-api-mock.md",
+      "sha256": "64db24f3446ffe062d3985681a61c28c95a99cdb0402ab58ec1f2fa63f13aab2"
+    },
+    {
+      "name": "v2-behavior.md",
+      "sha256": "ea733f4667ae2af24a85190c7502b89b62af9315ef1fd5df6bd5d8bbef05abf1"
+    },
+    {
+      "name": "v2-diagram.html",
+      "sha256": "adb48e31dc7bfac299d7953be2d9a548824d23a7152e8b2df99030e08147cfa9"
+    },
+    {
+      "name": "v2-example-run.md",
+      "sha256": "a13099db32dfb21057765600180b60bf57aad16b47646322a76b0ebc0f981517"
+    },
+    {
+      "name": "v2-mock.html",
+      "sha256": "45c6ff0b5b3bb23c220dd0cf62db07f47b87df2aed219cd4412f827355941205"
+    },
+    {
+      "name": "v2-platform-scope.md",
+      "sha256": "e7e53c499c9f3adf5a30b87dcf8da5002d3c1423c7783b47867b00b2c9b373b9"
+    }
+  ],
+  "browserChecks": [
+    "github-participating-repo-search-enter",
+    "github-native-parent-label",
+    "github-rate-limit-feedback",
+    "gitlab-member-project-label",
+    "cross-platform-demo-reset"
+  ],
+  "nativeCredentialEvidence": [
+    "../1-interview/facts/launch-auth.md",
+    "../1-interview/facts/github-auth.md"
+  ],
+  "notRun": [
+    "product-GitHub-implementation",
+    "real-Issue-relations",
+    "rate-budget-load-test",
+    "native-multiaccount",
+    "release-package"
+  ],
+  "preview": {
+    "pid": 83136,
+    "url": "http://127.0.0.1:55276",
+    "previousVersionPid": 67748,
+    "keptForReview": true
+  },
+  "userConfirmation": null
+}

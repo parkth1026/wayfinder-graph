@@ -1,0 +1,158 @@
+{
+  "at": "2026-09-08T18:06:08.327Z",
+  "contracts": [
+    {
+      "file": "contract.md",
+      "sha256": "e0cdb92aa0d89325dd49fdca3d01b29271bc97d93ebc2f1c447be5fc612a21a9",
+      "validationExit": 0,
+      "validationOutput": "AC_COUNT: 4\nVALID: G:\\GIT\\AI_WorkFlow\\aes-agent-manual\\.aes-workflow\\grilling\\2026-09-08-graph-ux-refinement\\3-contract\\contract.md\n",
+      "smoke": [
+        {
+          "ac": "AC-001",
+          "command": "node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs credentials",
+          "verdict": "FAIL",
+          "exitCode": 1,
+          "output": "unknown suite: ux-credentials\nFAIL: fresh ux-credentials assertions have not passed (new UX suite may not yet be implemented)\n"
+        },
+        {
+          "ac": "AC-002",
+          "command": "node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs projects",
+          "verdict": "FAIL",
+          "exitCode": 1,
+          "output": "unknown suite: ux-projects\nFAIL: fresh ux-projects assertions have not passed (new UX suite may not yet be implemented)\n"
+        },
+        {
+          "ac": "AC-003",
+          "command": "node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs relations",
+          "verdict": "FAIL",
+          "exitCode": 1,
+          "output": "unknown suite: ux-relations\nFAIL: fresh ux-relations assertions have not passed (new UX suite may not yet be implemented)\n"
+        },
+        {
+          "ac": "AC-004",
+          "command": "node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs release",
+          "verdict": "FAIL",
+          "exitCode": 1,
+          "output": "unknown suite: ux-release\nFAIL: fresh ux-release assertions have not passed (new UX suite may not yet be implemented)\n"
+        }
+      ],
+      "manual": [
+        {
+          "ac": "AC-001",
+          "steps": "在Windows通过Graph.cmd，以已有glab/gh格式凭据完成候选选择、回车、取消、过期重检与身份核对；不显示secret，不以模拟启动代替实体操作。"
+        },
+        {
+          "ac": "AC-002",
+          "steps": "只读核对neon/AntAgent2、neon/TWE/AesDataCenter、neon/TWE/aes-agent三个实际GitLab池；另使用当前凭据能读取Issue的github.com仓库核对参与发现与Issue权限。缺真实GitHub样例时该项BLOCKED，不新建票凑数。"
+        },
+        {
+          "ac": "AC-003",
+          "steps": "在实际GitLab及GitHub仓库对照来源API/原页的Issue编号、正文、评论与可用关系；原生能力不可用必须注明，受控fixture覆盖稀有冲突不冒充真实来源。"
+        },
+        {
+          "ac": "AC-004",
+          "steps": "将交付包放入脱离主仓、无Node/前端构建工具/glab.exe/gh.exe运行依赖的Windows验证目录，双击Graph.cmd进入真实项目；记录包hash、PID和端口，关闭自身不影响另一后端。"
+        }
+      ]
+    },
+    {
+      "file": "contract-m2.md",
+      "sha256": "558f3c65901535a4fa5dc0bfca74d9d52502423e5c8dd292e2573c9672992855",
+      "validationExit": 0,
+      "validationOutput": "AC_COUNT: 4\nVALID: G:\\GIT\\AI_WorkFlow\\aes-agent-manual\\.aes-workflow\\grilling\\2026-09-08-graph-ux-refinement\\3-contract\\contract-m2.md\n",
+      "smoke": [
+        {
+          "ac": "AC-001",
+          "command": "node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs discovery",
+          "verdict": "FAIL",
+          "exitCode": 1,
+          "output": "unknown suite: ux-discovery\nFAIL: fresh ux-discovery assertions have not passed (new UX suite may not yet be implemented)\n"
+        },
+        {
+          "ac": "AC-002",
+          "command": "node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs graph",
+          "verdict": "FAIL",
+          "exitCode": 1,
+          "output": "unknown suite: ux-graph\nFAIL: fresh ux-graph assertions have not passed (new UX suite may not yet be implemented)\n"
+        },
+        {
+          "ac": "AC-003",
+          "command": "node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs reading",
+          "verdict": "FAIL",
+          "exitCode": 1,
+          "output": "unknown suite: ux-reading\nFAIL: fresh ux-reading assertions have not passed (new UX suite may not yet be implemented)\n"
+        },
+        {
+          "ac": "AC-004",
+          "command": "node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs handoff",
+          "verdict": "FAIL",
+          "exitCode": 1,
+          "output": "unknown suite: ux-handoff\nFAIL: fresh ux-handoff assertions have not passed (new UX suite may not yet be implemented)\n"
+        }
+      ],
+      "manual": [
+        {
+          "ac": "AC-002",
+          "steps": "按冻结mock.html的相同固定数据逐状态对照，并使用真实三项目及GitHub长内容检查同一排版规则；480×900、640×900、930×1066在100%全验，85%/125%检查重排，1440×1000补宽屏截图；实际鼠标/触控板与键盘完成缩放平移、选择阅读和退出。"
+        },
+        {
+          "ac": "AC-003",
+          "steps": "在真实项目完成查找→阅读正文/讨论→正文链接A到B→返回A→关闭回原图；核对原文结构、分页完整性和返回位置，不以HTML存在/HTTP200代替UI。"
+        },
+        {
+          "ac": "AC-004",
+          "steps": "人工核对真实Issue的交接目标、原始正文、来源/时间、不完整提示与系统剪贴板，阅读B不暗改A目标；粘贴核对后不发送给Agent。"
+        }
+      ]
+    },
+    {
+      "file": "contract-m3.md",
+      "sha256": "c6857f49a6c52659653ddec9f84f8e75bb28770803887523a6b0fe4eeeb48bb1",
+      "validationExit": 0,
+      "validationOutput": "AC_COUNT: 4\nVALID: G:\\GIT\\AI_WorkFlow\\aes-agent-manual\\.aes-workflow\\grilling\\2026-09-08-graph-ux-refinement\\3-contract\\contract-m3.md\n",
+      "smoke": [
+        {
+          "ac": "AC-001",
+          "command": "node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs windows",
+          "verdict": "FAIL",
+          "exitCode": 1,
+          "output": "unknown suite: ux-windows\nFAIL: fresh ux-windows assertions have not passed (new UX suite may not yet be implemented)\n"
+        },
+        {
+          "ac": "AC-002",
+          "command": "node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs baseline",
+          "verdict": "FAIL",
+          "exitCode": 1,
+          "output": "unknown suite: ux-baseline\nFAIL: fresh ux-baseline assertions have not passed (new UX suite may not yet be implemented)\n"
+        },
+        {
+          "ac": "AC-003",
+          "command": "node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs sync",
+          "verdict": "FAIL",
+          "exitCode": 1,
+          "output": "unknown suite: ux-sync\nFAIL: fresh ux-sync assertions have not passed (new UX suite may not yet be implemented)\n"
+        },
+        {
+          "ac": "AC-004",
+          "command": "node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs performance",
+          "verdict": "FAIL",
+          "exitCode": 1,
+          "output": "unknown suite: ux-performance\nFAIL: fresh ux-performance assertions have not passed (new UX suite may not yet be implemented)\n"
+        }
+      ],
+      "manual": [
+        {
+          "ac": "AC-003",
+          "steps": "记录两平台真实冷加载/同步耗时、请求量、最后成功时间及实际限流响应（若发生）；真实网络指标独立报告，不声称满足本地交互时延。缺少限流实况不制造流量，用受控fixture验证该分支。"
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "valid": 3,
+    "pass": 0,
+    "fail": 12,
+    "unrunnable": 0,
+    "manual": 8
+  }
+}

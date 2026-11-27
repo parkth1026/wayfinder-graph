@@ -1,0 +1,81 @@
+// 离线壳（G'3）：后端没跑时浏览器仍能拿到界面，界面再从本机缓存的快照渲染「离线数据 · 正在连接」。
+// 只缓存静态壳；API 一律不经缓存直通网络——数据快照由页面自己按身份缓存。
+// A15 实现义务①：「API 不缓存」闸门按注册 scope 相对计算（经 hub 反代时 scope 为 /c/{id}/，
+// 业务 API 路径是 /c/{id}/api/…、hub 端点是 scope 外的 /api/hub/…，两者都不得进缓存）。
+// 策略：网络优先（后端在跑时永远拿最新前端），网络失败回落缓存。
+const CACHE = "wayfinder-graph-shell-v1";
+const SHELL = [
+  "./",
+  "./index.html",
+  "./styles.css",
+  "./app.js",
+  "./api.js",
+  "./events.js",
+  "./graph.js",
+  "./reader.js",
+  "./dom.js",
+];
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    caches
+      .open(CACHE)
+      .then((cache) => Promise.all(SHELL.map((path) => cache.add(path).catch(() => undefined))))
+      .then(() => self.skipWaiting()),
+  );
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))),
+      ),
+  );
+});
+
+/** 请求是否落在注册 scope 内的业务 API 面（scope 相对路径以 api/ 开头，
+ * 覆盖直连的 /api/… 与反代的 /c/{id}/api/… 两种形态）。 */
+function isScopedApi(url) {
+  if (url.origin !== self.location.origin) return false;
+  const scope = new URL(self.registration.scope);
+  if (!url.pathname.startsWith(scope.pathname)) return false;
+  const remainder = url.pathname.slice(scope.pathname.length);
+  return remainder.startsWith("api/") || remainder === "api";
+}
+
+self.addEventListener("fetch", (event) => {
+  const request = event.request;
+  if (request.method !== "GET") return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  // scope 内业务 API（直连 /api/… 或反代 /c/{id}/api/…）一律不经缓存直通网络。
+  if (isScopedApi(url)) return;
+  // scope 之外的同源请求（hub 端点 /api/hub/…、hub 首屏 /、其他连接 /c/{other}/…）
+  // 不属本壳：包括导航（返回 hub 首页不该被兜成应用壳），全部直通。
+  const scope = new URL(self.registration.scope);
+  if (!url.pathname.startsWith(scope.pathname)) return;
+  event.respondWith(
+    fetch(request)
+      .then((response) => {
+        if (response.ok && response.type === "basic") {
+          const copy = response.clone();
+          const key = request.mode === "navigate" ? "./index.html" : request;
+          caches
+            .open(CACHE)
+            .then((cache) => cache.put(key, copy))
+            .catch(() => undefined);
+        }
+        return response;
+      })
+      .catch(async () => {
+        const cache = await caches.open(CACHE);
+        const hit =
+          request.mode === "navigate"
+            ? await cache.match("./index.html")
+            : await cache.match(request);
+        return hit ?? Response.error();
+      }),
+  );
+});

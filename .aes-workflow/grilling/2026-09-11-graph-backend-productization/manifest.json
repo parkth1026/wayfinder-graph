@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "slug": "2026-09-11-graph-backend-productization",
+  "created_at": "2026-09-10T16:15:29Z",
+  "updated_at": "2026-09-11T19:26:00Z",
+  "original_request": "https://claude.ai/code/artifact/c6bd16c4-25e9-4e1b-96d4-4ec11a9b24c2 基于这个 我们开始定 goal contract\n\n【上游材料】Artifact《Graph 后端产品化》（2026-09-10 真实 GitLab 实测诊断，git.51vr.local GitLab 15.0.5-ee，700 成员项目，样本 157 Issue，Node 24.19.0，使用场景自述为「发给团队多人多机长期用」）。核心结论：根问题是 products/graph 至今是「可验收的交付物」而非「可安装的产品」。含实测台账（项目选择器 25-34s、空闲一轮 51 请求/30s、换版本缓存清零等）、五个根因（请求放大/缓存层缺失/调度权在前端/缓存身份错位/零可支持性）、R1-R8 改进方向、四步落地顺序（1 先定产品身份与安装位 2 性能三条+预算断言 3 分发就绪 4 存储引擎与推送）、以及五条明确不做。建议产品名 Wayfinder，安装位 %LOCALAPPDATA%/AES/Wayfinder/。",
+  "goal_oneline": "把 products/graph 从可验收的交付物改造成可安装的产品：定死产品身份 wayfinder-graph 与本机安装位、server 与 launcher 全转 TS、空闲轮上游请求从 51 次降到条件请求命中即收工、数据目录搬出发行包并带配置迁移、补齐日志落盘与一键诊断包，同时把验收尺子修到断言真的会红",
+  "target": null,
+  "stage": "3-contract",
+  "next_action": "契约 Ready（已过一轮行业实践审查并修订），可交接执行；先做「挡着的事」里的 GitLab detail/links ETag 实测，它是第 3 步的第一个动作。注意 D-06：ux-performance suite 今天不存在，AC-003 引用的 verify.mjs performance 依赖它。",
+  "stage_gates": {
+    "1-interview": {
+      "status": "done",
+      "closed_at": "2026-09-10T17:12:41Z",
+      "self_assessment": {
+        "意图": "已定",
+        "结果": "已定",
+        "边界": "已定",
+        "约束": "已定",
+        "现状": "已定"
+      }
+    },
+    "2-prototype": {
+      "status": "done",
+      "closed_at": "2026-09-10T18:33:06Z",
+      "artifacts_confirmed": ["mock", "behavior", "api-mock", "example-run", "diagram"]
+    },
+    "3-contract": {
+      "status": "done",
+      "closed_at": "2026-09-10T18:46:12Z"
+    }
+  },
+  "validation": {
+    "status": "valid",
+    "ac_count": 7,
+    "warnings": [],
+    "ran_at": "2026-09-10T19:25:48Z",
+    "verify_tiers": {
+      "A": 8,
+      "B": 0,
+      "C": 1,
+      "D": 1
+    }
+  },
+  "blocked": [],
+  "residual_risk": "团队10人各自的上游环境未确认（是否同为 git.51vr.local、是否有人用 github.com、成员项目数是否也在700量级）；四条预算数字全部取自单机实测，在他人环境可能偏紧或偏松（已用确定性/统计两级门禁部分缓解，但阈值中心仍来自那一次测量）；产品运行方式绑在 Node type stripping 这个 experimental 特性上（自带 node.exe 锁死运行时使风险可控，逃生舱是退回 tsc 预编译后端）。",
+  "status": "ready",
+  "review": {
+    "at": "2026-09-11T19:26:00Z",
+    "scope": "行业最佳实践审查",
+    "fixed": [
+      "AC-007 的 build:web 逐字节断言测不到后端（tsconfig include 仅 web-src、release/build.mjs:29 对 server 是 cpSync 原样拷贝）——补后端行为等价断言：转换 commit 父提交与该提交上 access/discovery/graph/sync/reading 五个既有 suite 结果集逐条一致",
+      "尺子锁定拆成确定性门禁与统计门禁两级；冻结路径保留 20 样本 sorted[18] 不动并改用连跑 3 次取多数的判定程序，新 latency suite 设 100 样本下限",
+      "本机 HTTP 入口的 Host/Origin 来源校验（api.mjs:246-247）从背景提升为显式不变量，AC-004 加拒绝断言",
+      "改名本身构成一次换版本清零——新增 D-05 首启数据定位提示，并入 AC-001",
+      "补 D-06：ux-performance suite 不存在，AC-003 引用的 verify.mjs performance 跑不起来，此前从未列为交付物",
+      "新增 acceptance suite 数量由 5 更正为 7",
+      "跨契约吸收改为双向标注：contract-m3.md 的 AC-003/AC-004 已加 Superseded-by",
+      "令牌桶跨重启存活补时钟边界（单调时钟 + 读回 clamp）",
+      "AC-005 [C] 档定死三件落盘证据，缺一记 NOT_RUN",
+      "残留风险补 type stripping 的 experimental 属性与逃生舱",
+      "访谈记录百分比标注为无校准的主观置信度",
+      "AC-006 是唯一无法自我证伪的 AC（用尺子测尺子）——补注入矩阵证据：每个注入 case 的注入内容/注入前退出码/注入后退出码/红在哪条断言哪一行，四列落盘 ac006.json",
+      "实施顺序第 2 步补上 ux-performance；必须保持不变里 verify.mjs 可跑条数由四条更正为四条现存 + 第五条 performance 待补"
+    ],
+    "corrected_claims": [
+      "原「实测 run.mjs 缺参数打印 usage 却退出码 0」经复核证伪：run.mjs:31 与 :52 均为 process.exit(2)，三种误用实测退出码都是 2。决定保留、依据更换，更正记录留在契约内"
+    ]
+  }
+}

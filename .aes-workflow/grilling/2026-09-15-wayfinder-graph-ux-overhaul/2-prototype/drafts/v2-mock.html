@@ -1,0 +1,270 @@
+<!doctype html>
+<!-- draft v2 | published 2026-09-15T03:48:00+08:00
+     用户意见：v1 质疑 + 4 subagent 审查折入（异步进入、直连模式卡、节点级 stale、受阻态、直连对话框不降级）
+     状态：draft（supersedes v1）
+     本文件是界面结构/状态/交互方向的对照物（状态级），不是像素规格。
+     视觉基调沿用实发产品 #111215（2026-09-11 契约已裁决口径）。
+     底部注释列清「新增什么、不变什么」。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>wayfinder-graph 修复轮 · 界面 mock v1</title>
+<style>
+  :root { --bg:#111215; --panel:#1a1c20; --panel2:#22252b; --line:#2e323a; --fg:#e8eaed;
+          --muted:#9aa3ad; --accent:#eb6c36; --accent-tint:rgba(235,108,54,.12);
+          --green:#3fb68b; --warn:#d9a441; --mono:ui-monospace,"Cascadia Mono",Consolas,monospace; }
+  * { box-sizing:border-box; margin:0; }
+  body { background:var(--bg); color:var(--fg);
+         font:14px/1.6 system-ui,"Segoe UI","Microsoft YaHei",sans-serif; padding:24px; }
+  .states { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:20px; }
+  .states button { background:var(--panel2); color:var(--muted); border:1px solid var(--line);
+                   border-radius:6px; padding:4px 10px; cursor:pointer; font-size:12px; }
+  .states button.on { color:var(--fg); border-color:var(--accent); }
+  .frame { max-width:900px; margin:0 auto; border:1px solid var(--line); border-radius:10px;
+           background:var(--panel); overflow:hidden; }
+  .topbar { display:flex; justify-content:space-between; align-items:center; padding:10px 16px;
+            border-bottom:1px solid var(--line); background:var(--panel); }
+  .brand { font-weight:600; }
+  .brand small { color:var(--muted); font-weight:400; margin-left:8px; }
+  .urlbar { font-family:var(--mono); font-size:12px; color:var(--muted); background:var(--bg);
+            border:1px solid var(--line); border-radius:6px; padding:3px 10px; }
+  .body { padding:24px; }
+  .card { background:var(--panel2); border:1px solid var(--line); border-radius:8px;
+          padding:14px 16px; margin-bottom:12px; display:flex; align-items:center; gap:14px; }
+  .card.selected { border-color:var(--green); }
+  .grow { flex:1; }
+  .card strong { font-size:15px; }
+  .card p { color:var(--muted); font-size:12.5px; }
+  .badge { font-size:12px; border-radius:999px; padding:2px 10px; border:1px solid var(--line);
+           color:var(--muted); white-space:nowrap; }
+  .badge.green { color:var(--green); border-color:var(--green); }
+  .badge.warn { color:var(--warn); border-color:var(--warn); }
+  button.act { background:var(--panel); color:var(--fg); border:1px solid var(--line);
+               border-radius:6px; padding:6px 12px; cursor:pointer; font-size:13px; }
+  button.act.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.act.small { padding:3px 10px; font-size:12px; }
+  input.add { flex:1; background:var(--bg); border:1px solid var(--line); border-radius:6px;
+              color:var(--fg); padding:8px 12px; font-family:var(--mono); font-size:13px; }
+  .muted { color:var(--muted); }
+  .small { font-size:12.5px; }
+  code { font-family:var(--mono); background:var(--bg); border:1px solid var(--line);
+         border-radius:4px; padding:1px 6px; font-size:12.5px; }
+  .banner { display:flex; justify-content:space-between; align-items:center; gap:12px;
+            background:var(--accent-tint); border:1px solid var(--accent); border-radius:8px;
+            padding:10px 14px; margin-bottom:16px; }
+  .reconcile { display:inline-flex; gap:8px; align-items:center; background:var(--accent-tint);
+               border:1px solid var(--accent); color:var(--accent); border-radius:999px;
+               padding:2px 12px; font-size:12.5px; }
+  .dots { display:flex; gap:4px; }
+  .dots span { width:8px; height:8px; border-radius:50%; background:var(--line); }
+  .dots span.on { background:var(--accent); }
+  /* 改动点角标：①… */
+  .chg { position:relative; }
+  .chg::after { content:attr(data-chg); position:absolute; top:-9px; right:-9px; width:18px;
+                height:18px; border-radius:50%; background:var(--accent); color:#fff;
+                font-size:11px; line-height:18px; text-align:center; }
+  .chg { outline:1.5px dashed var(--accent); outline-offset:3px; border-radius:8px; }
+  .hidden { display:none; }
+  .state { display:none; }
+  .state.on { display:block; }
+  .hint { max-width:900px; margin:12px auto 0; color:var(--muted); font-size:12.5px; }
+</style>
+</head>
+<body>
+<nav class="states" id="stateNav"></nav>
+<div class="frame" id="frame">
+  <div class="topbar">
+    <span class="brand">Wayfinder Graph <small id="context">连接首屏</small></span>
+    <span class="urlbar" id="url">http://127.0.0.1:17600/</span>
+  </div>
+
+  <!-- ① hub 首屏 · 空态（新用户/新数据根） -->
+  <section class="state" data-state="1">
+    <div class="body">
+      <h2 style="margin-bottom:6px">从第一个连接开始</h2>
+      <p class="muted small" style="margin-bottom:18px">一个连接 = 平台 + 实例 + 身份。凭据来自本机 glab / gh 登录，本工具不收 token。</p>
+      <div class="card chg" data-chg="①" style="display:block">
+        <p class="small" style="margin-bottom:10px">添加连接：粘贴实例地址</p>
+        <div style="display:flex; gap:10px">
+          <input class="add" value="https://git.51vr.local" aria-label="实例地址">
+          <button class="act primary">检测并添加…</button>
+        </div>
+        <p class="small muted" style="margin-top:10px">仅检测本机凭据，不访问网络。支持 GitLab（glab）与 github.com（gh）。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ② hub 首屏 · 连接列表 -->
+  <section class="state" data-state="2">
+    <div class="body">
+      <p class="small muted" style="margin-bottom:14px">上次使用 · <span class="badge green">运行中</span> 的连接会直接进入；其它连接点卡片进入。</p>
+      <div class="card selected">
+        <div class="grow"><strong>piaotonghu @ git.51vr.local</strong><p>GitLab · 运行中 · 上次使用 · v1.3.0</p></div>
+        <span class="badge green">使用中</span>
+        <button class="act small">新窗口打开</button>
+      </div>
+      <div class="card chg" data-chg="②">
+        <div class="grow"><strong>svc-reader @ git.51vr.local</strong><p>GitLab · 未运行 · 上次验证 09-04</p></div>
+        <button class="act small primary chg" data-chg="②">启动并进入</button>
+        <button class="act small">新窗口打开</button>
+      </div>
+      <div class="card">
+        <div class="grow"><strong>parking @ github.com</strong><p>GitHub · 未运行</p></div>
+        <button class="act small primary">启动并进入</button>
+        <button class="act small">新窗口打开</button>
+      </div>
+      <div class="card" style="display:block">
+        <div style="display:flex; gap:10px; align-items:center">
+          <input class="add" placeholder="添加连接：粘贴实例地址，如 https://gitlab.example.test" aria-label="新连接地址">
+          <button class="act">添加…</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ③ 添加连接 · 无凭据引导 -->
+  <section class="state" data-state="3">
+    <div class="body">
+      <div class="card chg" data-chg="③" style="display:block">
+        <div class="grow">
+          <strong>gitlab.example.test</strong>
+          <p style="margin:8px 0 10px">未找到该实例的凭据。请在任意终端运行：</p>
+          <p style="margin-bottom:10px"><code>glab auth login --hostname gitlab.example.test</code></p>
+          <p class="small muted">hub 不会替你登录，也不在浏览器里输入 token。</p>
+        </div>
+        <button class="act primary">我已登录，重新检测</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ④ 启动中 -->
+  <section class="state" data-state="4">
+    <div class="body">
+      <div class="card" style="display:block">
+        <div class="grow">
+          <strong>已切换：svc-reader @ git.51vr.local</strong>
+          <p class="small" style="margin-top:10px">立即进入 · 连接就绪中（后端后台启动，身份由后端验证）</p>
+          <div class="dots" style="margin-top:10px"><span class="on"></span><span class="on"></span><span></span></div>
+        </div>
+      </div>
+      <p class="small muted">此窗口可关；启动完成后自动进入。地址保持 <code>127.0.0.1:17600</code>。</p>
+    </div>
+  </section>
+
+  <!-- ⑤ 主界面（经反代，地址栏固定）+ 切换连接新形态 -->
+  <section class="state" data-state="5">
+    <div class="body">
+      <div class="topbar" style="border:1px solid var(--line); border-radius:8px; margin-bottom:14px">
+        <span class="small">neon/TWE/aes-agent · <span class="muted">piaotonghu @ git.51vr.local（经 hub）</span></span>
+        <button class="act small chg" data-chg="④">切换连接…</button>
+      </div>
+      <p class="small muted" style="margin-bottom:12px">（主体界面 = 现有产品原样，此处略画；mock 只锁新增面）</p>
+      <div class="card selected">
+        <div class="grow"><strong>piaotonghu @ git.51vr.local</strong><p>GitLab · 当前连接 · v1.3.0</p></div>
+        <span class="badge green">使用中</span>
+        <button class="act small">新窗口打开</button>
+      </div>
+      <div class="card">
+        <div class="grow"><strong>parking @ github.com</strong><p>GitHub · 未运行</p></div>
+        <button class="act small primary">启动并切换</button>
+        <button class="act small">新窗口打开</button>
+      </div>
+      <div class="card chg" data-chg="⑦">
+        <div class="grow"><strong>reader-old @ git.51vr.local</strong><p>GitLab · 运行中 · 直连模式（--pick 启动）</p></div>
+        <button class="act small">直连打开 ↗</button>
+      </div>
+      <p class="small muted">对话框底部保留：添加连接输入框（同首屏）与「缓存按平台+实例+身份分目录，切换不清空」。</p>
+    </div>
+  </section>
+
+  <!-- ⑥ 图视图 · 关系复验中 -->
+  <section class="state" data-state="6">
+    <div class="body">
+      <div style="display:flex; gap:12px; align-items:center; margin-bottom:14px">
+        <input class="add" style="max-width:320px" value="关系图崩溃" aria-label="查找 Issue">
+        <span class="reconcile chg" data-chg="⑤">关系复验中 · 剩 37 条</span>
+        <button class="act small" id="blockedToggle" style="border-color:var(--warn);color:var(--warn)">↻ 看受阻态</button>
+        <span class="badge green">匹配 12</span>
+      </div>
+      <div style="border:1px dashed var(--line); border-radius:8px; height:220px; display:flex;
+                  align-items:center; justify-content:center; color:var(--muted)" class="small">
+        关系图（现有渲染原样）——搜索已即时生效；<br><b style="color:var(--warn)">虚化节点 = 关系尚未验证</b>（缺边≠无边）；补齐完成后自动恢复实线。
+      </div>
+      <p class="small muted" style="margin-top:10px">对照现状：此场景每键白等上游补齐（实测 500 节点 ×150ms = 14.1s）。受阻态角标文案：「复验受阻 · 稍后重试」（上游限流/不可达时）。</p>
+    </div>
+  </section>
+
+  <!-- ⑦ 后端崩溃横幅 -->
+  <section class="state" data-state="7">
+    <div class="body">
+      <div class="banner chg" data-chg="⑥">
+        <div class="grow small">
+          连接的后端已停止 · 死因：<code>uncaught exception</code> · 日志 <code>logs\backend-2026-09-15.log</code>
+        </div>
+        <button class="act primary small">重启此连接</button>
+      </div>
+      <p class="small muted">hub 存活所以界面仍在；对照现状：白屏断连，只能重跑 cmd。</p>
+    </div>
+  </section>
+
+  <!-- ⑧ 直连老书签（不变示意） -->
+  <section class="state" data-state="8">
+    <div class="body">
+      <p class="small muted" style="margin-bottom:12px">老书签直连后端端口——不经 hub，行为与 v1.2.0 一致（不变项示意）。</p>
+      <div class="topbar" style="border:1px solid var(--line); border-radius:8px">
+        <span class="brand small">Wayfinder Graph <small>neon/TWE/aes-agent · piaotonghu</small></span>
+        <span class="urlbar">http://127.0.0.1:51733/</span>
+      </div>
+      <p class="small muted" style="margin-top:12px">切换连接对话框在此形态下与 v1.2.0 完全一致（跳端口切换在跑连接；不降级）。</p>
+    </div>
+  </section>
+</div>
+<p class="hint">状态切换按钮在页首。改动点角标 ①–⑦；⑧ 为不变项示意。</p>
+
+<script>
+  const states = [
+    ["1","① 首屏·空态（添加第一个连接）"],
+    ["2","② 首屏·连接列表（启动并进入）"],
+    ["3","③ 添加·无凭据引导"],
+    ["4","④ 启动中（转场）"],
+    ["5","⑤ 主界面·切换连接（含直连模式卡）"],
+    ["6","⑥ 图视图·关系复验中"],
+    ["7","⑦ 后端崩溃横幅"],
+    ["8","⑧ 直连老书签（不变）"],
+  ];
+  const nav = document.getElementById("stateNav");
+  const urls = { "1":"http://127.0.0.1:17600/","2":"http://127.0.0.1:17600/","3":"http://127.0.0.1:17600/?add=1",
+    "4":"http://127.0.0.1:17600/?starting=gitlab-git.51vr.local-9182","5":"http://127.0.0.1:17600/c/wayfinder-graph-gitlab-git.51vr.local-143/",
+    "6":"http://127.0.0.1:17600/c/wayfinder-graph-gitlab-git.51vr.local-143/?view=graph",
+    "7":"http://127.0.0.1:17600/c/wayfinder-graph-gitlab-git.51vr.local-143/","8":"http://127.0.0.1:51733/" };
+  const ctxs = { "8":"直连（不经 hub）","5":"主界面 · 经 hub 反代","6":"图视图 · 经 hub 反代" };
+  for (const [id,label] of states) {
+    const b = document.createElement("button");
+    b.textContent = label; b.dataset.id = id;
+    b.onclick = () => show(id);
+    nav.append(b);
+  }
+  function show(id) {
+    for (const b of nav.children) b.classList.toggle("on", b.dataset.id === id);
+    for (const s of document.querySelectorAll(".state")) s.classList.toggle("on", s.dataset.state === id);
+    document.getElementById("url").textContent = urls[id] ?? urls["1"];
+    document.getElementById("context").textContent = ctxs[id] ?? "连接首屏";
+  }
+  show("1");
+</script>
+
+<!--
+新增（本轮改动面，mock 只锁结构与状态）：
+  ① hub 连接首屏：空态添加输入 + 连接列表 + 未运行连接「启动并进入」（角标①②）
+  ③ 添加连接无凭据引导：精确命令 + 重新检测按钮（角标③）
+  ④ 主界面顶部经 hub 的连接标识与「切换连接…」新形态：启动并切换/新窗口/添加（角标④）
+  ⑤ 图视图「关系复验中」角标：快照即时 + 边异步补齐的可见状态（角标⑤）
+  ⑥ 后端崩溃横幅：hub 存活下的死因摘要 + 重启此连接（角标⑥）
+  ⑦ 直连模式连接卡：--pick/独立启动的后端呈「直连打开」，hub 不代理不重启（角标⑦）
+不变（对照示意）：
+  ⑦ 现有主界面主体（列表/树/图渲染、筛选、阅读器）原样——mock 略画
+  ⑧ 直连后端端口的老书签形态与 v1.2.0 一致
+  凭据安全立场：全程无 token 输入框
+-->
+</body>
+</html>

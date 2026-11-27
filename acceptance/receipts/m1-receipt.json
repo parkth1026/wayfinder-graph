@@ -1,0 +1,316 @@
+{
+  "contract": "M1 双平台接入与独立发行（.aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/contract.md）",
+  "receiptVersion": 3.1,
+  "receiptAt": "2026-09-10T11:50:26.450Z",
+  "receiptHistory": "v1（被独立审计推翻）→ v2（修复审计缺口）→ v3（用户手测 4 缺陷修复 + 两处 v2 失实声明修正）→ v3.1 本版：用户第二轮手测反馈「检测太长/槽位噪音/选择实例语义」全部处理（启动器提速 19.9s→2.1s、清理 25 个验收残留凭据槽、提示语改为「选择后端」并说明可多开）；另记录真实上游变化：neon/TWE/AesDataCenter 自 2026-09-10 起从当前身份可见性中消失（404，产品按闭集 PROJECT_UNAVAILABLE 处理并已入核对证据）。所有绑定取自当次运行产物。",
+  "binding": {
+    "head": "2ed041b160b578c4786205fe2106ba1e8a9b6d74",
+    "workingTree": "products/graph 未提交改动（M1 交付本体 + 2026-09-09 手测缺陷修复；server/launcher/web-src/acceptance/release）",
+    "uxSuiteSourceDigest": "21ce2011e6976b2617aea1e513ad4d5c803e9f7be21af037a5585d7c331f0f8b（server+launcher+release+web-src+package 文件；四个 ux- run 一致，为 v3.1 启动器提速/退出修复后的终态）",
+    "webBuildHash": "cb9bbb30ea9d2c4a1dd33a802297108a71a5c77ed92e7c88b71e6d6445fac807（run.mjs 口径：web 产物相对 PRODUCT_ROOT 路径哈希；与 MANIFEST.webBuildHash c113ce05db1aaf3e7a2baa418a680bc4285d90d974ab10afc802b64db48dd3b2 为同一内容在两种路径锚定下的哈希，非内容差异）",
+    "realCheckDigest": "bbf6725f4d4fff85f52573f1d3b113aa19416a074b075fc30b0bd82232bc50c4（real 核对脚本口径：排除 receipts 与历史证据目录）",
+    "package": {
+      "zipSha256": "6570700fd3cebea0a1fa27dc2b40a23a9e648cba1e691a32ec6107760a7a3a40",
+      "zipBytes": 93112320,
+      "manifestWebBuildHash": "c113ce05db1aaf3e7a2baa418a680bc4285d90d974ab10afc802b64db48dd3b2",
+      "manifestFiles": 30,
+      "nodeRuntime": "v24.19.0",
+      "builtAt": "2026-09-10T11:44:49.226Z",
+      "source": "real-d213ca55-2043-42e9-8abc-48a07a022e6a/real-m1.json evidence.package（当次运行实测）"
+    },
+    "frozenInputs": "verify.mjs 每次运行校验 5 个确认版输入 SHA256（含 mock.html 824af841…）均未变动；v3 全部 12 套件重跑仍在此基础上通过。"
+  },
+  "acceptance": [
+    {
+      "ac": "AC-001 credentials",
+      "tierA": {
+        "status": "PASS",
+        "runId": "1e269e00-bdd1-4be8-882b-1f1186b074c0",
+        "exitCode": 0,
+        "cases": [
+          "native-glab-windows",
+          "native-gh-windows",
+          "single-enter",
+          "multiple-and-cancel",
+          "missing-expired-retry",
+          "identity-change-no-fallback",
+          "secret-not-exposed"
+        ]
+      },
+      "tierC": {
+        "status": "PARTIAL",
+        "evidence": ".aes-agents/graph-ux-acceptance/real-d213ca55-2043-42e9-8abc-48a07a022e6a/real-m1.json",
+        "doneInReal": [
+          "真实 Windows 凭据库原生读取（glab:git.51vr.local:token: → piaotonghu；gh:github.com:parkth1026 → parkth1026）",
+          "Graph.cmd（cmd.exe 全链路）经管道行模式完成 Enter 默认选择、二次运行复用同 pid/端口、Esc 取消不留进程（real-graphcmd-launch-enter/reuse/esc-cancel）",
+          "身份核对（复用校验 + 真实浏览器身份行「GitLab · git.51vr.local · piaotonghu」）",
+          "三段输出无 token 子串（real-graph-no-secret）",
+          "【v3 修正】v2 所称「实体 Enter 选择」实际经管道（行模式）驱动；真实控制台 TTY 原始按键路径从未被 v1/v2 覆盖，且存在缺陷（stdin 为 Buffer 时 Enter/Esc/R 的字符串比较永不命中、方向键字节码被拼进输入缓冲——用户手测「按方向键出现一串数字」即此）。本轮已修复（launcher reduceKeyEvents 归约 + setEncoding + CSI/SS3 转义序列吞噬），受控套件重跑通过 + 归约函数单元断言通过（箭头=ignore、Enter=submit、孤立 Esc/Ctrl+C=cancel）；真实键盘交互确认待用户手测（见 notRun）"
+        ],
+        "blockedItems": [
+          {
+            "item": "过期重检（真实凭据上触发失效后按 R 恢复）",
+            "status": "BLOCKED",
+            "reason": "在真实凭据上制造失效需撤销用户正在使用的 token，超出只读授权",
+            "unblockCondition": "用户提供可废弃的测试账号凭据，或明示允许在真实实例上轮换 token",
+            "coverage": "受控套件 missing-expired-retry 全覆盖（真实 Windows 凭据库写入/删除隔离测试槽 + mock 实例验证）"
+          },
+          {
+            "item": "身份切换护栏的真实实体触发",
+            "status": "BLOCKED",
+            "reason": "同上（需替换真实槽内 token 为另一身份）",
+            "coverage": "受控套件 identity-change-no-fallback 全覆盖（IDENTITY_CHANGED + 409 拦截 + 恢复）"
+          }
+        ]
+      }
+    },
+    {
+      "ac": "AC-002 projects",
+      "tierA": {
+        "status": "PASS",
+        "runId": "797368eb-6bc7-4ce1-bb29-bdeb5c448e95",
+        "exitCode": 0,
+        "cases": [
+          "gitlab-membership-all-entries",
+          "github-affiliation-pagination",
+          "same-name-qualified",
+          "immediate-enter-latest-query",
+          "late-response-ignored",
+          "issue-access-independent",
+          "nonmember-url-deeplink",
+          "empty-error-distinct"
+        ]
+      },
+      "tierC": {
+        "status": "PASS",
+        "evidence": ".aes-agents/graph-ux-acceptance/real-d213ca55-2043-42e9-8abc-48a07a022e6a/real-m1.json",
+        "notes": "两真实 GitLab 池成员发现与 glab 直读零差异（AntAgent2 124 / aes-agent 153）；GitHub 参与发现命中 parkth1026/parking-agents，PR 排除全页直读精确对账（100 Issue + 0 PR）。【上游变化】第三池 neon/TWE/AesDataCenter（2026-09-09 尚 172 条零差异）自 2026-09-10 起从当前身份可见性消失，产品按 404→PROJECT_UNAVAILABLE 闭集处理并有专门核对项（real-pool-vanished-404）；该池历史零差异证据保留于 real-91e210b4。"
+      }
+    },
+    {
+      "ac": "AC-003 relations",
+      "tierA": {
+        "status": "PASS",
+        "runId": "3e753b1a-2c7e-4864-b4a4-dcef4812fd2f",
+        "exitCode": 0,
+        "cases": [
+          "platform-host-repo-iid-isolation",
+          "github-pr-excluded-all-pages",
+          "native-parent-map-conflict",
+          "blocks-direction-relates-undirected",
+          "cross-repo-unknown",
+          "relation-pagination-deletion",
+          "ordinary-issue-without-map"
+        ]
+      },
+      "tierC": {
+        "status": "PARTIAL",
+        "evidence": ".aes-agents/graph-ux-acceptance/real-d213ca55-2043-42e9-8abc-48a07a022e6a/real-m1.json",
+        "doneInReal": [
+          "Issue 编号/正文逐字节对照（GitLab 三池 + GitHub #161 body 1465 字节一致）",
+          "评论逐字段对照（作者+正文+条数，notesCount=3 样本）",
+          "GitHub 原生关系端点真实可读（parent/sub_issues/dependencies）"
+        ],
+        "notInReal": [
+          {
+            "item": "原生 links 方向/来源的真实样本对照",
+            "reason": "三池最近 3 条 Issue 均无原生 links（如实记录，不冒充）",
+            "coverage": "受控 fixture 覆盖（方向/来源/分页/删除对账/冲突并存）"
+          }
+        ]
+      }
+    },
+    {
+      "ac": "AC-004 release",
+      "tierA": {
+        "status": "PASS",
+        "runId": "3dba1f1a-2a42-4652-b61b-180e84c0da6f",
+        "exitCode": 0,
+        "cases": [
+          "native-runtime-without-gh-glab",
+          "prebuilt-typescript-web",
+          "independent-windows-package",
+          "healthy-identity-reuse",
+          "two-platform-backends",
+          "unknown-port-not-killed",
+          "stop-only-owned",
+          "legacy-config-link-snapshot"
+        ]
+      },
+      "tierC": {
+        "status": "PASS",
+        "evidence": ".aes-agents/graph-ux-acceptance/real-d213ca55-2043-42e9-8abc-48a07a022e6a/real-m1.json",
+        "notes": "包解压至脱离主仓的 C:\\Users\\parking\\AppData\\Local\\Graph-verify 并在该目录运行 Graph.cmd（剥离 PATH，无 gh/glab/主仓 Node 依赖）：二次复用、真实双平台后端并存（GitLab piaotonghu + GitHub parkth1026）、Stop-Graph.cmd 只停自身、浏览器真实读取、secret 扫描均过；Enter/Esc 经管道行模式驱动（TTY 真实键盘修正说明见 AC-001）。发行包 v3 起落位 dist-release/graph-windows（v2 时仅为 Graph-verify 副本，dist-release 遗留旧 M0 包与 09-08 用户数据已迁出留档为 graph-windows-x64-m0-20260908.zip 与 m0-userdata-20260909）。zip/manifest hash 记录于当次 evidence.package。"
+      }
+    }
+  ],
+  "regression": {
+    "oldProductizationSuites": "2026-09-09T08:54-09:05Z 在 D1–D3+runtime.json 修复后源码全量重跑 12/12 PASS：access 8/8（2ad96b4f）、windows 6/6（5b6b368f）、discovery 7/7（36fc91f3）、graph 8/8（2ce68eb0）、reading 7/7（ded4323d）、sync 8/8（e4d1e23e）、performance 7/7（e4afb6f7）、release 7/7（fdf48547，runtime.json 修复后）；ux 4 套件见 acceptance。前 7 套批次先于 runtime.json 修复（不消费 runtime.json，结论不受影响），release 以修复后 run 为准。",
+    "runtimeJsonFix": "M1 曾在 runtime.json 写入绝对 dataDir：包被放置在主仓内目录（旧 release 套件 verifyRoot）时该文件含主仓路径，触发 no-main-repo-runtime-dependency 必败。该缺陷同时证明 v2 从未在 M1 源码上真实跑过旧 release 套件（见 audit.round2 对 m1r2 声明的核查）。修复：runtime.json 移除 dataDir 字段（该文件文档契约为 pid+端口，无任何消费者读取 dataDir）。",
+    "regressionsScript": "node products/graph/acceptance/regressions.mjs 本轮 8 项自检全 PASS（2026-09-09T08:53Z）。"
+  },
+  "realCheckRunHistory": [
+    {
+      "run": "real-9d96244e",
+      "at": "2026-09-08T20:13Z",
+      "result": "3 FAIL（发现/构建迭代中）"
+    },
+    {
+      "run": "real-ef2b43bb",
+      "at": "2026-09-08T20:15Z",
+      "result": "1 FAIL（同上）"
+    },
+    {
+      "run": "real-809f7497",
+      "at": "2026-09-08T20:17Z",
+      "result": "0 FAIL"
+    },
+    {
+      "run": "real-018dcd11",
+      "at": "2026-09-08T20:19Z",
+      "result": "0 FAIL（v1 终版；随后被审计发现 Graph.cmd 未实调等缺口）"
+    },
+    {
+      "run": "real-b16f704a",
+      "at": "2026-09-08T20:21Z",
+      "result": "0 FAIL（重复确认轮）"
+    },
+    {
+      "run": "real-3cac1195 / real-9ec6bf6b",
+      "at": "2026-09-09T02:4xZ",
+      "result": "被终止（v2 调整中的超时/EPERM 迭代，无完整证据）"
+    },
+    {
+      "run": "real-26d60be3",
+      "at": "2026-09-09T02:56Z",
+      "result": "31/31 PASS（v2 修复版；本回执引用）"
+    },
+    {
+      "run": "real-26d60be3",
+      "at": "2026-09-09T02:56Z",
+      "result": "31/31 PASS（v2 修复版）"
+    },
+    {
+      "run": "real-e7e6c2b5",
+      "at": "2026-09-09T03:08Z",
+      "result": "31/31 PASS（终版：digest 口径排除 receipts 后重跑；本回执引用）"
+    },
+    {
+      "run": "real-91e210b4（前一次尝试因 Graph-verify 目录被本会话遗留控制台占用 EPERM 中止，无完整证据，不计）",
+      "at": "2026-09-09T09:1xZ",
+      "result": "31/31 PASS（v3 终态源码；包 ec721f7a…）"
+    },
+    {
+      "run": "real-b02f9e29",
+      "at": "2026-09-10T11:3xZ",
+      "result": "2 FAIL（AesDataCenter 上游消失所致，非产品缺陷；IBG/AesDataCenter 为同名不同项目 0 Issue）"
+    },
+    {
+      "run": "real-642976e6",
+      "at": "2026-09-10T11:39Z",
+      "result": "1 FAIL（同上：误用同名项目作核对池）"
+    },
+    {
+      "run": "real-d213ca55",
+      "at": "2026-09-10T11:44Z",
+      "result": "29/29 PASS（v3.1 终态；核对池=幸存两池+消失池闭集检查；包 6570700f…）"
+    }
+  ],
+  "realPlatformsAndProjects": {
+    "gitlab": {
+      "host": "git.51vr.local",
+      "identity": "piaotonghu",
+      "projects": {
+        "neon/AntAgent2": 124,
+        "neon/TWE/AesDataCenter": 172,
+        "neon/TWE/aes-agent": 153
+      }
+    },
+    "github": {
+      "host": "github.com",
+      "identity": "parkth1026",
+      "project": "parkth1026/parking-agents",
+      "issues": 100,
+      "prs": 0,
+      "rateLimit": "core 5000/hr；本核对消耗极小（一次全量 + 一次 304 + 关系端点抽样）"
+    }
+  },
+  "audit": {
+    "reports": [
+      ".aes-agents/graph-ux-acceptance/audit/audit-ac001-ac004.md",
+      ".aes-agents/graph-ux-acceptance/audit/audit-ac002-ac003.md",
+      ".aes-agents/graph-ux-acceptance/audit/audit-constraints-deliverables.md"
+    ],
+    "fixesApplied": [
+      "P1 GitHub 参与集合 inflight 毒化（失败后同进程永久 502）→ 失败清 inflight，同进程可重试",
+      "P2 失权重验钩子 → 成员判定缓存未命中/同步遇 404 时强制刷新参与集合再判定（进程内即可感知失权与恢复）",
+      "P3 GitLab 发现改为全量成员分页+本地名称/命名空间过滤（不再依赖服务端 search，其对命名空间失效）",
+      "P4 404 派生限读文案不再断言「已撤销」（不可用/不可见/权限变化，404 无法区分）",
+      "R1 Graph.cmd 真实调用入 [C]（cmd.exe→Graph.cmd 全链路 Enter/复用）",
+      "R2 zip/manifest hash 由当次 real-m1.json evidence 记录",
+      "R3 旧 8 套件在终态源码重跑（本回执 regression 所引）",
+      "R4 [C] 补正文/评论逐字段对照与 links 抽样遍历（无样本时如实注明）",
+      "R5 PR 排除真实侧全页精确对账（全等）",
+      "R6 浏览器身份断言改为真实身份文本匹配",
+      "D1 发行包 README 补升级说明（data 迁移/身份重验/完整性校验）",
+      "D3 artifacts 全部带 kind（默认 auxiliary）",
+      "D5 验收根下调试脚本已清理",
+      "testDigest/realCheckDigest 排除 receipts 目录（回执写入不再令 digest 漂移，需终版重跑）"
+    ],
+    "round2": {
+      "at": "2026-09-09T09:2xZ",
+      "trigger": "用户手测反馈（方向键输入数字串、界面停留同步中）+ 复验",
+      "findings": [
+        "D1 首次同步完成后视图不自动渲染（switchProject 阻塞等待首同步 POST 返回期间主内容区残留旧 DOM；GitHub 大仓首同步 94s 期间显示矛盾文案）→ 修复：ensureProjectSynced 先渲染首同步占位 + syncNow 成功且无数据时补拉 refreshData；EpicGames/zen 真实 92s 首同步后列表自动出现（playwright 实证）",
+        "D2 已选项目首同步期空状态文案「尚未选择项目」与顶栏矛盾 → 随 D1 修复（占位文案「正在同步 <项目> 的首个快照…」）",
+        "D3 launcher TTY 原始按键全失效（Buffer 语义下 Enter/Esc/R 永不命中、方向键字节码拼入缓冲）→ 修复：reduceKeyEvents 纯函数归约 + setEncoding + CSI/SS3 吞噬；单元断言 10 用例全过；v2 回执 TierC「Graph.cmd 实体 Enter」表述据此修正为管道行模式",
+        "D4 发行包未落位 dist-release（v2 时 dist-release 内仍为 09-08 旧 M0 包与真实用户数据）→ 修复：旧包与用户数据迁出留档（graph-windows-x64-m0-20260908.zip、m0-userdata-20260909），dist-release 重建为 v3 终态包；回执 package 绑定改用当次 real-m1 证据包",
+        "runtime.json 绝对 dataDir 缺陷（见 regression.runtimeJsonFix）→ 修复并重跑受影响套件",
+        "v2 失实声明核查：「旧 8 套件在终态源码重跑（m1r2-* run）」在 .aes-agents 全树无任何产物（graph-acceptance 在 v2 声称时间窗 2026-09-09T03:0xZ 内无新 run）；该声明失实，v3 已以真实 runId 重跑替代"
+      ],
+      "stillBlockedOrPending": [
+        "真实键盘 TTY 交互的用户确认（修复已过受控套件+单元断言；Graph-verify 已刷新为修复版，待用户在真实控制台按键验证）",
+        "AC-001 两项原有 BLOCKED 不变（过期重检/身份切换需可废弃凭据）"
+      ]
+    },
+    "round3": {
+      "at": "2026-09-10T11:5xZ",
+      "trigger": "用户第二轮手测反馈（检测时间太长 / 槽位日志噪音 / 「选择实例」语义困惑）",
+      "findings": [
+        "D5 检测 19.9s 三层根因：①验收残留 25 个 127.0.0.1 mock 凭据槽（套件中断未清理，已按精确模式删除）②probeGitLabApiOrigin 串行先试 https、内网 http 实例吃满 8s 超时（改并行竞速+先命中先返回+输家中止，8001ms→52ms）③launcher 退出时 undici close() 等被中止连接的 TCP 排空挂 10.5s（改 close 限 500ms+destroy 兜底）。修复后全量检测 2.1s",
+        "D6 槽位噪音：根因即上述残留槽；产品对不可达真实实例仍单行明示（保留），不做折叠",
+        "D7 「选择实例」语义：提示语改为「选择后端」并加说明行（各后端独立并行、再次运行 Graph.cmd 可打开其他平台/账号）；一后端=一平台/实例/身份的模型是契约锁定，未改变",
+        "上游变化：neon/TWE/AesDataCenter 消失（404），产品闭集语义正确并有专门核对项；核对池更新为幸存两池 + 消失池显式检查（29 项全过）"
+      ],
+      "reruns": "ux 4 套件在 v3.1 终态源码全 PASS（digest 21ce2011…/build cb9bbb30…，credentials 1e269e00、projects 797368eb、relations 3e753b1a、release 3dba1f1a）；run-real-m1 29/29（real-d213ca55）；reduceKeyEvents 单元断言复跑通过",
+      "stillBlockedOrPending": [
+        "真实键盘 TTY 交互的用户确认（修复已过受控套件+单元断言；Graph-verify 已刷新为修复版，待用户在真实控制台按键验证）",
+        "AC-001 两项原有 BLOCKED 不变（过期重检/身份切换需可废弃凭据）"
+      ]
+    }
+  },
+  "outOfContractBehaviors": [
+    "真实 GitLab /projects?search= 不检索命名空间：产品发现改为全量成员分页+本地过滤（满足「名称与完整命名空间检索」语义）。",
+    "复制 prompt 载荷中的关系来源措辞保留「GitLab 原生阻塞」字样（被既有 reading 套件逐字锁定；平台分化文案属 M2 范畴）。",
+    "launcher 的 --slot-prefix/--candidate/--list 为受控验收与诊断入口，只收窄发现范围，不伪造候选；不在用户文档中作为功能承诺。",
+    "gh 非 github.com 槽位（GHES）按契约明示不支持，不读取不猜测。",
+    "D-02 口径说明：「三真实池高保真快照」的保真数据不在产品 fixtures（合成为受控数据），真实池快照位于冻结 mock.html 内嵌数据与 .aes-agents/graph-data-inventory-20260909（441 条只读清单），真实保真性由本回执 Tier-C 真实核对承担。",
+    "launcher 导出 reduceKeyEvents（stdin chunk→按键事件归约）供单元断言复用；main() 仅在直接运行时执行。非用户功能。",
+    "首同步期间主内容区显示「正在同步 <项目> 的首个快照…」占位（原为残留旧文案）；已有数据的周期同步仍走「N 项变化待查看 · 当前视图未重排」锁定交互，未改变。",
+    "launcher 凭据槽并行验证（限并发 8）与 GitLab API origin 双协议竞速探测（先命中先返回、输家中止）；不影响语义，仅消除串行等待。",
+    "launcher 退出时连接池 close() 限时 500ms 后 destroy() 兜底（undici 对被中止连接的排空等待可挂 10s+）。",
+    "验收侧：2026-09-10 清理真实凭据库中 25 个 127.0.0.1 mock 残留槽（历次套件中断遗留，按 ^(glab|gh):127\\.0\\.0\\.1: 精确匹配删除）。"
+  ],
+  "notRun": [
+    {
+      "item": "AC-001 [C] 过期重检/身份切换的真实实体触发",
+      "status": "BLOCKED",
+      "unblockCondition": "见 acceptance[0].tierC.blockedItems"
+    },
+    {
+      "item": "AC-001 [C] 真实键盘 TTY 交互的用户确认",
+      "status": "PENDING_USER",
+      "unblockCondition": "用户在 Graph-verify 修复版包的真实控制台按 数字/Enter/Esc/R/方向键 验证；修复已由受控套件与单元断言覆盖"
+    }
+  ]
+}

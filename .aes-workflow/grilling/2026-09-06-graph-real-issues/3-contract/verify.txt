@@ -1,0 +1,18 @@
+# verify @ 2026-09-07T02:48:17Z
+# cwd: G:\GIT\AI_WorkFlow\aes-agent-manual
+
+[FAIL] AC-001  exit=1  $ node .aes-workflow/grilling/2026-09-06-graph-real-issues/3-contract/smoke-live.mjs index
+         FAIL  live/index 返回 JSON 且 HTTP 200（实际 404 · 非 JSON 响应）
+         RESULT: FAIL（1 项）
+[FAIL] AC-002  exit=1  $ node .aes-workflow/grilling/2026-09-06-graph-real-issues/3-contract/smoke-live.mjs map
+         FAIL  live/map/82 返回 JSON 且 HTTP 200（实际 404 · 非 JSON 响应）
+         RESULT: FAIL（1 项）
+[FAIL] AC-003  exit=1  $ node .aes-workflow/grilling/2026-09-06-graph-real-issues/3-contract/smoke-live.mjs issue
+         FAIL  live/issue/85 返回 JSON 且 HTTP 200（实际 404 · 非 JSON 响应）
+         RESULT: FAIL（1 项）
+[PASS] AC-006  exit=0  $ node .aes-workflow/grilling/2026-09-06-graph-real-issues/3-contract/smoke-live.mjs boundary
+         PASS  server/data 两份 mock JSON 逐字节未改
+         RESULT: PASS
+
+绿 1 / 红 3 / 跑不起来 0
+另有 2 段非 [A] 档没跑：AC-004 [C]、AC-005 [C]

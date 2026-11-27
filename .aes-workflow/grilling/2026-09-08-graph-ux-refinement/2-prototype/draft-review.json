@@ -1,0 +1,49 @@
+{
+  "at": "2026-09-08T16:21:13.070Z",
+  "status": "DRAFT_UNCONFIRMED",
+  "files": [
+    {
+      "name": "v1-api-mock.md",
+      "sha256": "7f56fd5330c2102c7e3bd927a8debc55f81ef8fcb23900f6d1174856cd0da099"
+    },
+    {
+      "name": "v1-behavior.md",
+      "sha256": "7e8414eb9a030c9753de50e4d94a40437ccd35be3f6693a35c505e155f5042be"
+    },
+    {
+      "name": "v1-diagram.html",
+      "sha256": "2b0f6d285d58bcd0000e2284a86d9253a60d5c6ed2e44cdc65181038815d9edf"
+    },
+    {
+      "name": "v1-example-run.md",
+      "sha256": "034f232699efbcd45514fcaa59111293f4969ed92762c62e4de2b2e698a2e336"
+    },
+    {
+      "name": "v1-mock.html",
+      "sha256": "27e36e50e73142aa6ca61569ecb12e6af2ca67992f5604663e7a68ec4ad08c98"
+    }
+  ],
+  "browserChecks": [
+    "project-search-enter",
+    "member-unreadable-feedback",
+    "no-results-clear",
+    "720px-project-picker",
+    "720px-graph-scroll",
+    "720px-reader",
+    "single-candidate-enter"
+  ],
+  "notRun": [
+    "real-product-regression",
+    "native-credential-compatibility-matrix",
+    "GitLab-membership-pagination",
+    "physical-half-screen",
+    "real-Graph.cmd",
+    "pixel-fidelity"
+  ],
+  "preview": {
+    "pid": 67748,
+    "url": "http://127.0.0.1:51987",
+    "keptForUserReview": true
+  },
+  "userConfirmation": null
+}
