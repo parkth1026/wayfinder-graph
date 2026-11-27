@@ -1,0 +1,224 @@
+{
+  "_comment": "真实快照数据集：Map #73 八张真票（+Map 节点），2026-08-31 快照，与 mock 同源同文、逐字保留。",
+  "id": "map-73-snapshot",
+  "label": "真实快照 · Map #73",
+  "truth": "ISSUE FACT",
+  "truthLine": "8 张真票真实快照（状态/决议/依赖），非实时；交互只改视图。",
+  "initialSelection": "MAP-73",
+  "primaryTarget": "I-79",
+  "parallel": { "label": "看 #80 收口票", "target": "I-80" },
+  "story": {
+    "title": "#73 · AesAgent Graph 驱动与 Story Work Graph",
+    "badges": [
+      ["MAP OPEN", "info"],
+      ["决策已录 5/6", "ok"],
+      ["#79 对照物进行中", "warn"],
+      ["CONTRACT 未发布", "neutral"]
+    ]
+  },
+  "storyContextHtml": "<strong>Story</strong> = 两里程碑（M1 Graph 驱动 / M2 story-work-graph）；<strong>Issue</strong> = 持久工作单；<strong>Graph</strong> = 组织与推进视图；<strong>原生会话</strong> = Codex 桌面内处理 Issue。打开已有 Map 是入口，起图机制暂缓。",
+  "discoverySub": "3 线索 · 8 真票 · 6 谈清",
+  "deliverySub": "NOT_CONNECTED · 契约未锁定",
+  "pulseLabel": "当前判断 · 全局待办常驻",
+  "pulse": {
+    "text": "停等 0 · 待确认 1",
+    "title": "唯一待办：#79 对照物 v2 待你逐处认可",
+    "copy": "停等 0；待确认 1（本页）。认可后 #80 解锁，地图只剩收口。",
+    "primary": "定位 #79 对照物"
+  },
+  "bridgeTextHtml": "<strong>#80 收拢并锁定执行契约</strong>后才产生执行图事实；当前 0 VERIFIED",
+  "summaryHtml": "<h2>事实边界</h2><p>真实：8 票状态与决议、正文 Blocked by 依赖、#75/#81 研究归档（分支+commit）。未发生：派单、原生会话、停等、执行 wave——全部留在模拟数据集，不与真实混排。</p><p>结论落单一行 = 票内 resolution 的 gist；全文点节点进 GitLab。</p>",
+  "phases": {
+    "discovery": {
+      "title": "Discovery Graph · Map #73 真实快照",
+      "subtitle": "8 张真票 · 真状态真决议真依赖 · 2026-08-31 快照文件，非实时",
+      "height": 688,
+      "legend": [
+        "实线：真实依赖（票面 Blocked by）",
+        "虚线：派生引用 / 模拟依赖",
+        "红虚线：回流 / 失效"
+      ],
+      "nodes": [
+        {
+          "id": "MAP-73",
+          "n": "#73 · WAYFINDER MAP",
+          "title": "AesAgent Graph 驱动与 Story Work Graph",
+          "kind": "story",
+          "status": "OPEN",
+          "x": 224,
+          "y": 12,
+          "truth": "ISSUE FACT",
+          "meta": "wayfinder:map · Decisions 5 · 子票 8",
+          "why": "终点是设计/决策收拢与可交接执行契约，不实施产品。",
+          "next": "消化 #79 对照物 → #80 收拢契约。",
+          "gist": "两里程碑：M1 AesAgent Graph 驱动能力；M2 story-work-graph 工作流。传统 Session 保留。"
+        },
+        {
+          "id": "I-74",
+          "n": "#74 · 旅程",
+          "title": "Graph 工作台：用户旅程与探索委托边界",
+          "kind": "decision",
+          "status": "CLOSED",
+          "x": 16,
+          "y": 172,
+          "truth": "ISSUE FACT",
+          "lane": "A",
+          "meta": "谈清 2026-08-31 · note 148077 · assignee @piaotonghu",
+          "gist": "方向内连续委托 · 六类停等点 · 小批并行 2-3 · 显式双向接管 · 系统逐单配 agent+skill 可改 · 返回=单票增量+全局待办合一",
+          "why": "探索侧的起点、主要动作、停等点与接管体验由此锁定。",
+          "next": "结论已落单，进入 #76/#77 消化。",
+          "src": 74
+        },
+        {
+          "id": "I-76",
+          "n": "#76 · 真源",
+          "title": "Issue 真源：结论与契约变更如何落定",
+          "kind": "decision",
+          "status": "CLOSED",
+          "x": 224,
+          "y": 172,
+          "truth": "ISSUE FACT",
+          "lane": "A",
+          "meta": "谈清 2026-08-31 · note 148089",
+          "gist": "三分类：材料自动记入（结论+证据指针，可驳回）/操作级亲口即生效/承诺级提案+双通道显式认可；Issue 唯一权威、产物为证据附件；波及按影响分级暂停",
+          "why": "往返之间什么算记录、什么算决定由此锁定。",
+          "next": "结论已落单。",
+          "src": 76
+        },
+        {
+          "id": "I-77",
+          "n": "#77 · 首版",
+          "title": "首版工作面：支持范围与恢复体验",
+          "kind": "decision",
+          "status": "CLOSED",
+          "x": 432,
+          "y": 172,
+          "truth": "ISSUE FACT",
+          "lane": "A",
+          "meta": "谈清 2026-08-31 · note 148102",
+          "gist": "GitLab（自建）+本地文件 × Codex 桌面端唯一（验收模型 gpt-5.6 luna medium）；GitHub/Claude/Copilot 明确不支持；断连=诚实停等；组合按真实旅程验收",
+          "why": "首版矩阵与「不能假装成功」的界线由此锁定。",
+          "next": "#81 已对账维持。",
+          "src": 77
+        },
+        {
+          "id": "I-78",
+          "n": "#78 · 边界",
+          "title": "扩展边界：Graph Host 与业务分工",
+          "kind": "decision",
+          "status": "CLOSED",
+          "x": 16,
+          "y": 310,
+          "truth": "ISSUE FACT",
+          "lane": "A",
+          "meta": "谈清 2026-08-31 · note 148108",
+          "gist": "分层归属：M1 通用能力进 Host（Graph 聚合/会话桥/载体适配/停等认可状态机，全通用词）；M2 双图/wave/契约门禁进 Extension；dev 独立身份+载体携带；声明式 AST 优先",
+          "why": "职责与不变量由此锁定；ADR 素材在票内。",
+          "next": "正式 ADR 随 #80 落产品仓。",
+          "src": 78
+        },
+        {
+          "id": "I-75",
+          "n": "#75 · 研究",
+          "title": "原生 Agent 往返证据",
+          "kind": "research",
+          "status": "CLOSED",
+          "x": 16,
+          "y": 448,
+          "truth": "ISSUE FACT",
+          "lane": "B",
+          "meta": "research · 报告 commit 8f130d1",
+          "gist": "三家有创建/resume/深链原语；原生可发现性/同人续聊/结果读回均 NOT_RUN",
+          "why": "Agent 侧证据面。",
+          "next": "未证实项已由 #77 矩阵收拢对账。",
+          "src": 75
+        },
+        {
+          "id": "I-81",
+          "n": "#81 · 研究",
+          "title": "Issue 载体读写原语",
+          "kind": "research",
+          "status": "CLOSED",
+          "x": 224,
+          "y": 448,
+          "truth": "ISSUE FACT",
+          "lane": "B",
+          "meta": "research · 报告 commit a982b9b6",
+          "gist": "GitLab relates_to 可用、blocking 属 Premium（正文 Blocked by 行即地图形态）；本地文件可行但无服务端原子性；GitHub 有原生 blocked-by API（后续加分）",
+          "why": "载体侧证据面，#77 对账维持。",
+          "next": "已闭票，对账补记 #77。",
+          "src": 81
+        },
+        {
+          "id": "I-79",
+          "n": "#79 · 对照物",
+          "title": "双图旅程对照物 v2 · 待你逐处认可",
+          "kind": "review",
+          "status": "IN PROGRESS",
+          "x": 16,
+          "y": 586,
+          "truth": "ISSUE FACT",
+          "lane": "C",
+          "meta": "prototype · 已认领 · v1 已推翻，v2 当前页",
+          "gist": "七面扫描+五份对照物；v2 按用户要求对照 v6 重做，数据改用本地图真实票样",
+          "why": "mock 是你推进此事最关键的决策点（原话）。",
+          "next": "你逐处质疑 → 认可版本 → 结案。",
+          "src": 79
+        },
+        {
+          "id": "I-80",
+          "n": "#80 · 收口",
+          "title": "交付收拢：执行契约与验收划分",
+          "kind": "work",
+          "status": "QUEUED",
+          "x": 224,
+          "y": 586,
+          "truth": "ISSUE FACT",
+          "lane": "C",
+          "meta": "Blocked by #78 #79（正文行 · 许可无原生 blocking）",
+          "gist": "两里程碑划成可独立交接、可验收的执行目标；workflow-interview/aes-goal-contract 收口",
+          "why": "Map 的收口票。",
+          "next": "等 #79 认可后开谈。",
+          "src": 80
+        }
+      ],
+      "edges": [
+        { "a": "I-74", "b": "I-76", "k": "dependency", "source": "票面 Blocked by 行（真实）" },
+        { "a": "I-74", "b": "I-77", "k": "dependency", "source": "票面 Blocked by 行（真实）" },
+        { "a": "I-75", "b": "I-77", "k": "dependency", "source": "票面 Blocked by 行（真实）" },
+        { "a": "I-76", "b": "I-77", "k": "dependency", "source": "票面 Blocked by 行（真实）" },
+        { "a": "I-74", "b": "I-78", "k": "dependency", "source": "票面 Blocked by 行（真实）" },
+        { "a": "I-76", "b": "I-78", "k": "dependency", "source": "票面 Blocked by 行（真实）" },
+        { "a": "I-77", "b": "I-78", "k": "dependency", "source": "票面 Blocked by 行（真实）" },
+        { "a": "I-74", "b": "I-79", "k": "dependency", "source": "票面 Blocked by 行（真实）" },
+        { "a": "I-76", "b": "I-79", "k": "dependency", "source": "票面 Blocked by 行（真实）" },
+        { "a": "I-77", "b": "I-79", "k": "dependency", "source": "票面 Blocked by 行（真实）" },
+        { "a": "I-78", "b": "I-79", "k": "dependency", "source": "票面 Blocked by 行（真实）" },
+        { "a": "I-78", "b": "I-80", "k": "dependency", "source": "票面 Blocked by 行（真实）" },
+        { "a": "I-79", "b": "I-80", "k": "dependency", "source": "票面 Blocked by 行（真实）" }
+      ],
+      "bands": [
+        {
+          "y": 134,
+          "h": 292,
+          "title": "线索A · 产品旅程与边界",
+          "note": "旅程→真源→首版→边界（#74/#76/#77/#78，全部谈清）"
+        },
+        {
+          "y": 430,
+          "h": 132,
+          "title": "线索B · 证据调查",
+          "note": "研究票 #75/#81（AFK research）"
+        },
+        { "y": 568, "h": 130, "title": "线索C · 对照物与收口", "note": "#79 进行中 · #80 排队" }
+      ]
+    },
+    "delivery": {
+      "empty": true,
+      "title": "Delivery Graph · 尚无执行数据",
+      "subtitle": "NOT_CONNECTED · 0 VERIFIED · 契约未锁定（#80 未谈），不补造执行状态",
+      "height": 400,
+      "emptyHtml": "<div class=\"empty\"><span class=\"badge neutral\">NOT_CONNECTED</span><h2 style=\"margin-top:18px\">执行图还没有事实可画。</h2><p>契约未锁定（#80 未谈）、无 wave、无 Receipt。这是真话，不是「都做完了」。</p><div class=\"counts\"><div><strong>0</strong><small>VERIFIED waves</small></div><div><strong>0</strong><small>Receipts</small></div></div><p>要看执行图形态，请在页面顶部数据条切换为「隔离演练」。</p></div>"
+    }
+  }
+}

@@ -1,0 +1,762 @@
+{
+  "_comment": "隔离演练数据集：SIM 委托旅程（真票为底 + 会话桥/停等/冲突补全）与执行图双变体，与 mock 同源同文、逐字保留。全部为 SIMULATED GAP，不冒充已发生。",
+  "id": "sim-journey",
+  "label": "隔离演练 · SIM",
+  "truth": "SIMULATED GAP",
+  "truthLine": "旅程状态全部为隔离模拟：派单/会话桥/停等/冲突/wave 未真实发生，由已锁决策派生。",
+  "initialSelection": "SES-79",
+  "story": {
+    "title": "SIM-JOURNEY · 对照物线索的委托旅程",
+    "badges": [
+      ["SIMULATED GAP", "sim"],
+      ["连续委托 · 批 1/3", "info"]
+    ],
+    "appendPulseBadge": true
+  },
+  "summaryHtml": "<h2>本页演示的已锁规则</h2><p>#74 线索制委托 · 六停等点 · 批 1/3 · 显式接管 ｜ #76 三分类 · 双通道认可 · 冲突冻结 · 波及分级 ｜ #77 Codex 桌面唯一 · 诚实停等 · 真实旅程验收 ｜ #78 分层归属 · dev 独立身份 · 声明式 AST。</p>",
+  "bridgeTextHtml": "<strong>契约锁定后进入执行图</strong> · wave 推进 · 契约内修复自动续推，越界回流探索图",
+  "pulseDelivery": {
+    "text": "停等 0 · 缺证 1",
+    "title": "M1 required Lane 已满足 · M2 取证中",
+    "copy": "W1/W2 → Receipt → GATE·M1 全链 PASS；W3 控制轴 running、W4 等 W3；GATE·M2 缺 current Receipt。",
+    "primary": "定位 GATE · M2"
+  },
+  "phases": {
+    "discovery": {
+      "title": "Discovery Graph · 委托旅程（SIM 叠加）",
+      "subtitle": "SIMULATED GAP · 真票为底 + 会话桥/停等/冲突补全 · 交互只改视图",
+      "height": 448,
+      "bands": [
+        {
+          "y": 134,
+          "h": 292,
+          "title": "线索D · 对照物与收口（连续委托中）",
+          "note": "批 1/3 · 系统替你谈到哪，一目了然"
+        }
+      ],
+      "nodes": [
+        {
+          "id": "MAP-73S",
+          "n": "#73 · MAP",
+          "title": "AesAgent Graph 驱动与 Story Work Graph",
+          "kind": "story",
+          "status": "OPEN",
+          "x": 224,
+          "y": 12,
+          "truth": "SIMULATED GAP",
+          "meta": "SIM 委托旅程叠加 · 真票为底",
+          "why": "模拟：假设你已对「对照物线索」发出连续委托。",
+          "next": "观察委托推进与停等。",
+          "src": 73
+        },
+        {
+          "id": "SES-79",
+          "n": "会话桥 · #79",
+          "title": "对照物 v2 深谈（Codex 桌面）",
+          "kind": "session",
+          "status": "RUNNING",
+          "x": 16,
+          "y": 172,
+          "truth": "SIMULATED GAP",
+          "lane": "D",
+          "meta": "派单：#79 + Codex 桌面 + prototype · 批 1/3 · 建议理由随单",
+          "gist": "系统第 3 轮：已落单 4 条材料；第 3 轮触及「对照物须逐处认可」门槛",
+          "why": "演示 #74 派单组成与 #76 三分类在同一张卡上的样子。",
+          "next": "进入会话=接管；交还=系统续推。"
+        },
+        {
+          "id": "SES-77R",
+          "n": "会话桥 · #77",
+          "title": "首版矩阵复核（你已接管 · 挂起）",
+          "kind": "session",
+          "status": "HOLDING",
+          "x": 224,
+          "y": 172,
+          "truth": "SIMULATED GAP",
+          "lane": "D",
+          "meta": "你辩论 2 轮后离开 · 显式交还才续推",
+          "gist": "你亲口：「Copilot 保留为实验性观察」——操作级，已标注生效",
+          "why": "演示显式双向接管：你接手过的会话不自动续写。",
+          "next": "交还系统 / 保持挂起。"
+        },
+        {
+          "id": "I-79S",
+          "n": "#79 · 对照物",
+          "title": "双图旅程对照物",
+          "kind": "review",
+          "status": "IN PROGRESS",
+          "x": 432,
+          "y": 172,
+          "truth": "ISSUE FACT",
+          "lane": "D",
+          "meta": "真票 · 当前由会话桥推进",
+          "gist": "v2 mock 待逐处认可",
+          "why": "真实票据。",
+          "next": "认可后结案。",
+          "src": 79
+        },
+        {
+          "id": "I-80S",
+          "n": "#80 · 收口",
+          "title": "交付收拢",
+          "kind": "work",
+          "status": "QUEUED",
+          "x": 432,
+          "y": 310,
+          "truth": "ISSUE FACT",
+          "lane": "D",
+          "meta": "真票 · Blocked by #79",
+          "gist": "执行契约收拢",
+          "why": "真实票据。",
+          "next": "等 #79。",
+          "src": 80
+        }
+      ],
+      "edges": [
+        { "a": "MAP-73S", "b": "SES-79", "k": "derived", "source": "SIM 派生" },
+        { "a": "MAP-73S", "b": "SES-77R", "k": "derived", "source": "SIM 派生" },
+        { "a": "SES-79", "b": "I-79S", "k": "derived", "source": "SIM 派生" },
+        { "a": "I-79S", "b": "I-80S", "k": "dependency", "source": "SIM 派生" }
+      ]
+    },
+    "delivery": {
+      "defaultVariant": "base",
+      "variants": {
+        "base": {
+          "title": "Delivery Graph · 模拟执行（领域对象链）",
+          "subtitle": "SIMULATED GAP · Contract → WorkTicket(lifecycle/control/gate) → Attempt/Receipt → Lane Gate → Story Reducer · 对照 v6 领域对象",
+          "height": 545,
+          "legend": [
+            "虚线：契约产出 / 待补证据（SIM）",
+            "蓝实线：票面依赖 Blocked by",
+            "金实线：Receipt → Gate → Reducer",
+            "红虚线：回流 / 失效"
+          ],
+          "labels": [
+            { "x": 372, "y": 108, "t": "契约产出 wave 票" },
+            { "x": 560, "y": 238, "t": "gate 证据流" },
+            { "x": 442, "y": 364, "t": "required 收口" }
+          ],
+          "bands": [],
+          "nodes": [
+            {
+              "id": "SIM-CT1",
+              "n": "CONTRACT",
+              "title": "执行契约 · M1/M2 里程碑",
+              "kind": "contract",
+              "status": "FROZEN",
+              "x": 224,
+              "y": 6,
+              "truth": "SIMULATED GAP",
+              "meta": "sha256:SIM-CT-1 · required/optional 冻结",
+              "gist": "领域链起点：Contract 约束 Delivery 全链，required/optional 分类在此冻结。",
+              "why": "真实还没发生：#80 未谈。模拟其形态。",
+              "next": "到 Discovery 图查看契约来源。"
+            },
+            {
+              "id": "SIM-W1",
+              "n": "TICKET · W1",
+              "title": "M1 · Host Graph 聚合落地",
+              "kind": "work",
+              "type": "work-ticket",
+              "status": "PASSED",
+              "x": 16,
+              "y": 120,
+              "truth": "SIMULATED GAP",
+              "axes": { "lifecycle": "closed", "control": "idle", "gate": "passed" },
+              "meta": "attempt AT-2 · cand git:SIM-C2",
+              "why": "wave-1 · #78 分层归属派生的模拟执行票。",
+              "next": "证据见 RECEIPT · M1（Attempt → Receipt）。"
+            },
+            {
+              "id": "SIM-W2",
+              "n": "TICKET · W2",
+              "title": "M1 · 会话桥 + 载体适配",
+              "kind": "work",
+              "type": "work-ticket",
+              "status": "PASSED",
+              "x": 224,
+              "y": 120,
+              "truth": "SIMULATED GAP",
+              "axes": { "lifecycle": "closed", "control": "idle", "gate": "passed" },
+              "meta": "attempt AT-1 · QA+Review PASS",
+              "why": "wave-2 · 与 W1 同 Lane 并行，模拟已收口。",
+              "next": "证据汇入 RECEIPT · M1。"
+            },
+            {
+              "id": "SIM-RC1",
+              "n": "RECEIPT · M1",
+              "title": "Typed Receipt 证据包",
+              "kind": "receipt",
+              "status": "PASSED",
+              "x": 432,
+              "y": 120,
+              "truth": "SIMULATED GAP",
+              "axes": {
+                "subject": "git:SIM-C2 · W1+W2",
+                "actor": "QA/Review/IntQA ≠ impl",
+                "contract": "sha256:SIM-CT-1",
+                "digests": "profile+policy 精确匹配"
+              },
+              "meta": "full-suite PASS · actor 分离 · digest 匹配",
+              "gist": "领域链：Attempt 产生绑定精确 subject 的 Receipt。",
+              "why": "独立 QA / Review / 集成 QA 三方证据合并展示。",
+              "next": "作为 GATE · M1 的门禁输入。"
+            },
+            {
+              "id": "SIM-W3",
+              "n": "TICKET · W3",
+              "title": "M2 · story-work-graph 插件（dev 身份）",
+              "kind": "work",
+              "type": "work-ticket",
+              "status": "RUNNING",
+              "x": 16,
+              "y": 246,
+              "truth": "SIMULATED GAP",
+              "axes": { "lifecycle": "active", "control": "running", "gate": "pending" },
+              "meta": "attempt AT-3 · 独立 QA 取证中",
+              "why": "wave-3 · dev 独立身份 + 载体携带。",
+              "next": "取证完成后汇入 GATE · M2。"
+            },
+            {
+              "id": "SIM-W4",
+              "n": "TICKET · W4",
+              "title": "M2 · 真实旅程对账（GitLab×Codex）",
+              "kind": "work",
+              "type": "work-ticket",
+              "status": "PENDING",
+              "x": 224,
+              "y": 246,
+              "truth": "SIMULATED GAP",
+              "axes": { "lifecycle": "open", "control": "idle", "gate": "pending" },
+              "meta": "blocked by W3 · 未启动",
+              "why": "wave-4 · SDK 成功 ≠ 原生可见，按真实旅程验收。",
+              "next": "W3 完成后启动对账。"
+            },
+            {
+              "id": "SIM-G1",
+              "n": "GATE · M1",
+              "title": "M1 集成验证",
+              "kind": "gate",
+              "status": "PASSED",
+              "x": 432,
+              "y": 246,
+              "truth": "SIMULATED GAP",
+              "axes": {
+                "requires": "full-suite Receipt",
+                "human": "无待完成必需项",
+                "lane": "M1 · required"
+              },
+              "meta": "git:SIM-I1 · full-suite PASS",
+              "gist": "领域链：Gate 从 Receipt 事实计算，required-only。",
+              "why": "M1 Lane 的 required 门禁已满足。",
+              "next": "作为 STORY reducer 的 required 输入。"
+            },
+            {
+              "id": "SIM-G2",
+              "n": "GATE · M2",
+              "title": "M2 集成验证",
+              "kind": "gate",
+              "status": "PENDING",
+              "x": 16,
+              "y": 404,
+              "truth": "SIMULATED GAP",
+              "axes": {
+                "requires": "current Receipt",
+                "missing": "W3 取证中 · W4 未启动",
+                "lane": "M2 · required"
+              },
+              "meta": "integration: null · 缺 current receipt",
+              "gist": "其他 Lane 的 PASS 不能抵消这条 Lane 的缺证。",
+              "why": "M2 尚无任何可贡献 Gate 的 Receipt。",
+              "next": "W3 / W3B 取证后重看。"
+            },
+            {
+              "id": "SIM-STORY",
+              "n": "REDUCER · STORY",
+              "title": "Story 尚未收敛",
+              "kind": "story",
+              "status": "PENDING",
+              "x": 224,
+              "y": 404,
+              "truth": "SIMULATED GAP",
+              "axes": {
+                "required": "1/2 满足",
+                "optional": "无 optional 债务",
+                "rule": "required-only 合成"
+              },
+              "meta": "不是工作票 · 全局收敛判断",
+              "gist": "全部 wave 终态 + 停等清零才收敛。",
+              "why": "M2 Lane 缺 current Receipt，required 未满足。",
+              "next": "优先看 GATE · M2 缺证。"
+            }
+          ],
+          "edges": [
+            { "a": "SIM-CT1", "b": "SIM-W1", "k": "derived", "source": "SIM 契约产出 wave 票" },
+            { "a": "SIM-CT1", "b": "SIM-W2", "k": "derived", "source": "SIM 契约产出 wave 票" },
+            { "a": "SIM-W1", "b": "SIM-W3", "k": "dependency", "source": "票面依赖（SIM）" },
+            { "a": "SIM-W2", "b": "SIM-W4", "k": "dependency", "source": "票面依赖（SIM）" },
+            {
+              "a": "SIM-W3",
+              "b": "SIM-W4",
+              "k": "dependency",
+              "source": "票面依赖 · W4 blocked by W3"
+            },
+            {
+              "a": "SIM-W2",
+              "b": "SIM-RC1",
+              "k": "derived",
+              "source": "Attempt → Receipt（W1+W2 合并）"
+            },
+            {
+              "a": "SIM-RC1",
+              "b": "SIM-G1",
+              "k": "gate",
+              "source": "exact subject · full-suite PASS"
+            },
+            {
+              "a": "SIM-W3",
+              "b": "SIM-G2",
+              "k": "derived",
+              "shift": -76,
+              "source": "待补证据 · W3 取证中"
+            },
+            {
+              "a": "SIM-W4",
+              "b": "SIM-G2",
+              "k": "derived",
+              "shift": 60,
+              "dy": 10,
+              "source": "待补证据 · W4 未启动"
+            },
+            {
+              "a": "SIM-G1",
+              "b": "SIM-STORY",
+              "k": "gate",
+              "shift": 40,
+              "source": "required 收口"
+            },
+            { "a": "SIM-G2", "b": "SIM-STORY", "k": "gate", "source": "required 收口" }
+          ]
+        },
+        "flow": {
+          "title": "Delivery Graph · 回流后（Contract@2）",
+          "subtitle": "SIMULATED GAP · Contract → WorkTicket(lifecycle/control/gate) → Attempt/Receipt → Lane Gate → Story Reducer · 对照 v6 领域对象",
+          "height": 545,
+          "legend": [
+            "虚线：契约产出 / 待补证据（SIM）",
+            "蓝实线：票面依赖 Blocked by",
+            "金实线：Receipt → Gate → Reducer",
+            "红虚线：回流 / 失效"
+          ],
+          "labels": [
+            { "x": 372, "y": 108, "t": "Contract@2 · 旧证据全部失效", "k": "warn" },
+            { "x": 300, "y": 364, "t": "新票重新取证" }
+          ],
+          "bands": [],
+          "nodes": [
+            {
+              "id": "PC-FLOW",
+              "n": "待确认变更",
+              "title": "执行契约增加 M2 验收条款",
+              "kind": "contract",
+              "status": "PENDING",
+              "x": 16,
+              "y": 6,
+              "truth": "SIMULATED GAP",
+              "meta": "Wave-3 发现 · 触及已锁契约 · 未生效",
+              "gist": "认可后 Contract@2 → M2 旧 Receipt 失效；M1 证据按影响分级复核。",
+              "why": "演示回流起点。",
+              "next": "见执行图红色回流链。"
+            },
+            {
+              "id": "SIM-CT1",
+              "n": "CONTRACT",
+              "title": "执行契约 · M1/M2 里程碑",
+              "kind": "contract",
+              "status": "FROZEN",
+              "x": 224,
+              "y": 6,
+              "truth": "SIMULATED GAP",
+              "meta": "sha256:SIM-CT-2 · 修订 M2 验收",
+              "gist": "领域链起点：Contract 约束 Delivery 全链，required/optional 分类在此冻结。",
+              "why": "Wave-3 发现契约级变更；认可后 Contract@2 生效。",
+              "next": "认可待确认变更，旧 Receipt 全部转审计。"
+            },
+            {
+              "id": "SIM-W1",
+              "n": "TICKET · W1",
+              "title": "M1 · Host Graph 聚合落地",
+              "kind": "work",
+              "type": "work-ticket",
+              "status": "PASSED",
+              "x": 16,
+              "y": 120,
+              "truth": "SIMULATED GAP",
+              "axes": { "lifecycle": "closed", "control": "idle", "gate": "passed" },
+              "meta": "attempt AT-2 · cand git:SIM-C2",
+              "why": "wave-1 · #78 分层归属派生的模拟执行票。",
+              "next": "证据见 RECEIPT · M1（Attempt → Receipt）。"
+            },
+            {
+              "id": "SIM-W2",
+              "n": "TICKET · W2",
+              "title": "M1 · 会话桥 + 载体适配",
+              "kind": "work",
+              "type": "work-ticket",
+              "status": "PASSED",
+              "x": 224,
+              "y": 120,
+              "truth": "SIMULATED GAP",
+              "axes": { "lifecycle": "closed", "control": "idle", "gate": "passed" },
+              "meta": "attempt AT-1 · QA+Review PASS",
+              "why": "wave-2 · 与 W1 同 Lane 并行，模拟已收口。",
+              "next": "证据汇入 RECEIPT · M1。"
+            },
+            {
+              "id": "SIM-RC1",
+              "n": "RECEIPT · M1",
+              "title": "Typed Receipt 证据包",
+              "kind": "receipt",
+              "status": "STALE",
+              "x": 432,
+              "y": 120,
+              "truth": "SIMULATED GAP",
+              "axes": {
+                "subject": "git:SIM-C2 · audit only",
+                "actor": "QA/Review/IntQA ≠ impl",
+                "contract": "sha256:SIM-CT-1（旧）",
+                "digests": "profile+policy 精确匹配"
+              },
+              "meta": "Contract@2 使旧 Receipt 全部失效",
+              "gist": "领域链：Attempt 产生绑定精确 subject 的 Receipt。",
+              "why": "契约修订后旧证据不贡献新 Gate，仅存审计。",
+              "next": "由 W3B 新票重新取证。"
+            },
+            {
+              "id": "SIM-W3",
+              "n": "TICKET · W3",
+              "title": "M2 · story-work-graph 插件（dev 身份）",
+              "kind": "work",
+              "type": "work-ticket",
+              "status": "STALE",
+              "x": 16,
+              "y": 246,
+              "truth": "SIMULATED GAP",
+              "axes": { "lifecycle": "active", "control": "paused", "gate": "pending" },
+              "meta": "Contract@2 · 旧 Receipt 失效",
+              "why": "旧票留存审计，不原地复活。",
+              "next": "由 W3B 承接，重新取证。"
+            },
+            {
+              "id": "SIM-W3B",
+              "n": "TICKET · W3B",
+              "title": "M2 修正票（Contract@2）",
+              "kind": "work",
+              "type": "work-ticket",
+              "status": "PENDING",
+              "x": 432,
+              "y": 246,
+              "truth": "SIMULATED GAP",
+              "axes": { "lifecycle": "open", "control": "idle", "gate": "pending" },
+              "meta": "wave-3b · 新承诺下的新票",
+              "why": "通过新 WorkTicket 承接变更；旧 Attempt / Receipt 留档。",
+              "next": "取证后作为 GATE · M2 的输入。"
+            },
+            {
+              "id": "SIM-W4",
+              "n": "TICKET · W4",
+              "title": "M2 · 真实旅程对账（GitLab×Codex）",
+              "kind": "work",
+              "type": "work-ticket",
+              "status": "PENDING",
+              "x": 224,
+              "y": 246,
+              "truth": "SIMULATED GAP",
+              "axes": { "lifecycle": "open", "control": "idle", "gate": "pending" },
+              "meta": "等 Contract@2 下重排 wave",
+              "why": "wave-4 · SDK 成功 ≠ 原生可见，按真实旅程验收。",
+              "next": "契约落定后重排。"
+            },
+            {
+              "id": "SIM-G1",
+              "n": "GATE · M1",
+              "title": "M1 集成验证",
+              "kind": "gate",
+              "status": "STALE",
+              "x": 432,
+              "y": 404,
+              "truth": "SIMULATED GAP",
+              "axes": {
+                "requires": "current Receipt",
+                "missing": "Contract@2 · 全部 stale",
+                "lane": "M1 · required"
+              },
+              "meta": "旧证据 audit only",
+              "gist": "领域链：Gate 从 Receipt 事实计算，required-only。",
+              "why": "契约修订使 M1 旧证据同样失效。",
+              "next": "等 Contract@2 新证据。"
+            },
+            {
+              "id": "SIM-G2",
+              "n": "GATE · M2",
+              "title": "M2 集成验证",
+              "kind": "gate",
+              "status": "PENDING",
+              "x": 16,
+              "y": 404,
+              "truth": "SIMULATED GAP",
+              "axes": {
+                "requires": "current Receipt",
+                "missing": "等 W3B 取证",
+                "lane": "M2 · required"
+              },
+              "meta": "Contract@2 · 新证据未形成",
+              "gist": "其他 Lane 的 PASS 不能抵消这条 Lane 的缺证。",
+              "why": "M2 尚无任何可贡献 Gate 的 Receipt。",
+              "next": "W3 / W3B 取证后重看。"
+            },
+            {
+              "id": "SIM-STORY",
+              "n": "REDUCER · STORY",
+              "title": "Story 回流后待新 wave",
+              "kind": "story",
+              "status": "BLOCKED",
+              "x": 224,
+              "y": 404,
+              "truth": "SIMULATED GAP",
+              "axes": {
+                "required": "0/2 满足",
+                "optional": "无 optional 债务",
+                "rule": "required-only 合成"
+              },
+              "meta": "不是工作票 · 全局收敛判断",
+              "gist": "全部 wave 终态 + 停等清零才收敛。",
+              "why": "Contract@2 后旧 Gate 失效，新证据未形成。",
+              "next": "优先看红色回流链。"
+            }
+          ],
+          "edges": [
+            { "a": "PC-FLOW", "b": "SIM-CT1", "k": "blocks", "source": "契约级变更 · 回流" },
+            { "a": "SIM-CT1", "b": "SIM-W1", "k": "derived", "source": "SIM 契约产出 wave 票" },
+            { "a": "SIM-CT1", "b": "SIM-W2", "k": "derived", "source": "SIM 契约产出 wave 票" },
+            { "a": "SIM-W1", "b": "SIM-W3", "k": "dependency", "source": "票面依赖（SIM）" },
+            { "a": "SIM-W2", "b": "SIM-W4", "k": "dependency", "source": "票面依赖（SIM）" },
+            {
+              "a": "SIM-W3",
+              "b": "SIM-W4",
+              "k": "dependency",
+              "source": "票面依赖 · W4 blocked by W3"
+            },
+            {
+              "a": "SIM-W2",
+              "b": "SIM-RC1",
+              "k": "derived",
+              "source": "Attempt → Receipt（W1+W2 合并）"
+            },
+            {
+              "a": "SIM-RC1",
+              "b": "SIM-G1",
+              "k": "blocks",
+              "route": [
+                [620, 166],
+                [628, 166],
+                [628, 450],
+                [620, 450]
+              ],
+              "source": "旧证据失效 · 不贡献 Gate"
+            },
+            { "a": "SIM-W3B", "b": "SIM-G2", "k": "derived", "source": "新票重新取证" },
+            { "a": "SIM-G1", "b": "SIM-STORY", "k": "blocks", "source": "stale · 不贡献收敛" },
+            { "a": "SIM-G2", "b": "SIM-STORY", "k": "gate", "source": "required 收口（待证据）" }
+          ]
+        }
+      }
+    }
+  },
+  "scenarios": {
+    "delegate": {
+      "label": "01 · 委托进行中",
+      "initialSelection": "SES-79",
+      "discoverySub": "委托旅程叠加 · 01 · 委托进行中",
+      "deliverySub": "2 required Lane · M1 满足 / M2 取证中",
+      "pulseLabel": "SIM · 01 · 委托进行中",
+      "pulse": {
+        "text": "停等 0 · 待确认 0",
+        "title": "连续委托进行中 · 系统替你谈到第 3 轮",
+        "copy": "批 1/3；线索D 内自动续推；你可随时进入接管或暂停。",
+        "primary": "看会话桥"
+      },
+      "storyContextHtml": "<strong>演示焦点：</strong>方向内连续委托——系统替你推进，Graph 实时可见谈到哪（#74 Q8）。",
+      "primaryTargets": { "discovery": "SES-79", "delivery": "SIM-G2" }
+    },
+    "confirm": {
+      "label": "02 · 待确认呈报",
+      "initialSelection": "SES-79",
+      "discoverySub": "委托旅程叠加 · 02 · 待确认呈报",
+      "deliverySub": "2 required Lane · M1 满足 / M2 取证中",
+      "pulseLabel": "SIM · 02 · 待确认呈报",
+      "pulse": {
+        "text": "停等 1 · 待确认 1",
+        "title": "承诺级变更停等：v2 为基线进入 #80？",
+        "copy": "说了只算提案；双通道认可才生效（#76 Q13/Q14）。",
+        "primary": "处理待确认"
+      },
+      "storyContextHtml": "<strong>演示焦点：</strong>三分类与双通道认可——材料已自动落单，承诺级停等你（#76）。",
+      "primaryTargets": { "discovery": "SES-79", "delivery": "SIM-G2" },
+      "discoveryExtra": {
+        "nodes": [
+          {
+            "id": "PC-MOCKV2",
+            "n": "待确认变更",
+            "title": "以 v2 为对照物基线进入 #80",
+            "kind": "contract",
+            "status": "PENDING",
+            "x": 16,
+            "y": 310,
+            "truth": "SIMULATED GAP",
+            "lane": "D",
+            "meta": "触及已锁门槛「对照物须逐处质疑后认可」· 未生效",
+            "gist": "结论：v2 定稿 + 其余四份 v1 对齐后重发；需你双通道认可",
+            "why": "演示承诺级提案：说了只算提案，认可才生效。",
+            "next": "Graph 确认 或 Codex 内答复，等价。"
+          }
+        ],
+        "edges": [{ "a": "SES-79", "b": "PC-MOCKV2", "k": "derived", "source": "SIM 会话产出" }]
+      }
+    },
+    "conflict": {
+      "label": "03 · 冲突冻结",
+      "initialSelection": "CF-79A",
+      "discoverySub": "委托旅程叠加 · 03 · 冲突冻结",
+      "deliverySub": "2 required Lane · M1 满足 / M2 取证中",
+      "pulseLabel": "SIM · 03 · 冲突冻结",
+      "pulse": {
+        "text": "停等 2 · 待确认 0",
+        "title": "两段会话结论对撞 · 线索冻结",
+        "copy": "各记各票、均不生效；等你裁决，败方留历史材料。",
+        "primary": "裁决冲突"
+      },
+      "storyContextHtml": "<strong>演示焦点：</strong>冲突即停等——两边证据并排，裁决前均不生效（#74 Q9）。",
+      "primaryTargets": { "discovery": "CF-79A", "delivery": "SIM-G2" },
+      "discoveryExtra": {
+        "nodes": [
+          {
+            "id": "CF-79A",
+            "n": "结论 A",
+            "title": "旅程=七状态页签",
+            "kind": "decision",
+            "status": "FROZEN",
+            "x": 16,
+            "y": 310,
+            "truth": "SIMULATED GAP",
+            "lane": "D",
+            "meta": "未生效 · 证据：会话 #79 第 5 轮",
+            "gist": "按旅程阶段切页签",
+            "why": "演示冲突冻结。",
+            "next": "等你裁决。"
+          },
+          {
+            "id": "CF-79B",
+            "n": "结论 B",
+            "title": "旅程=单页滚动",
+            "kind": "decision",
+            "status": "FROZEN",
+            "x": 224,
+            "y": 310,
+            "truth": "SIMULATED GAP",
+            "lane": "D",
+            "meta": "未生效 · 证据：会话 #77R 第 2 轮",
+            "gist": "单页滚动更近 v6",
+            "why": "演示冲突冻结。",
+            "next": "等你裁决。"
+          }
+        ],
+        "edges": [
+          { "a": "SES-79", "b": "CF-79A", "k": "derived", "source": "SIM" },
+          { "a": "SES-77R", "b": "CF-79B", "k": "derived", "source": "SIM" },
+          { "a": "CF-79A", "b": "CF-79B", "k": "blocks", "source": "SIM 冲突互斥" }
+        ]
+      }
+    },
+    "stop": {
+      "label": "04 · 诚实停等",
+      "initialSelection": "ST-79",
+      "discoverySub": "委托旅程叠加 · 04 · 诚实停等",
+      "deliverySub": "2 required Lane · M1 满足 / M2 取证中",
+      "pulseLabel": "SIM · 04 · 诚实停等",
+      "pulse": {
+        "text": "停等 1 · 待确认 0",
+        "title": "Codex 桌面 resume 失败 · 诚实停等",
+        "copy": "原因显式；重试/换载体/显式转后台，全部你说了算。",
+        "primary": "看出路"
+      },
+      "storyContextHtml": "<strong>演示焦点：</strong>诚实停等——不可续即停，出路全由你显式选（#77 Q17）。",
+      "primaryTargets": { "discovery": "ST-79", "delivery": "SIM-G2" },
+      "stopBannerHtml": "<strong>诚实停等 · 1</strong><p>SES-79 · Codex 桌面 resume 失败（thread 不存在）· 线索冻结 · 票退回推荐位</p><p>三条出路全部由你显式选；系统绝不自动转后台（#77 Q17）。必修缺口：adapter resume fresh-start。</p>",
+      "discoveryExtra": {
+        "nodes": [
+          {
+            "id": "ST-79",
+            "n": "不可继续",
+            "title": "Codex 桌面 resume 失败",
+            "kind": "blocked",
+            "status": "BLOCKED",
+            "x": 16,
+            "y": 310,
+            "truth": "SIMULATED GAP",
+            "lane": "D",
+            "meta": "thread 不存在 · 线索冻结 · 票退回推荐位",
+            "gist": "诚实停等：原因显式，三条出路全由你显式选",
+            "why": "演示 #77 诚实停等与必修缺口（resume fresh-start）的关系。",
+            "next": "重试 / 换载体（首版无）/ 显式转后台。"
+          }
+        ],
+        "edges": [{ "a": "SES-79", "b": "ST-79", "k": "blocks", "source": "SIM 不可继续" }]
+      }
+    },
+    "flow": {
+      "label": "05 · 回流与收敛",
+      "initialSelection": "PC-FLOW",
+      "initialPhase": "delivery",
+      "deliveryVariant": "flow",
+      "discoverySub": "委托旅程叠加 · 05 · 回流与收敛",
+      "deliverySub": "回流后 · Contract@2 旧证据 stale",
+      "pulseLabel": "SIM · 05 · 回流与收敛",
+      "pulse": {
+        "text": "停等 1 · 待确认 1",
+        "title": "执行期发现契约级变更 · 回流",
+        "copy": "认可后 Contract@2 生效，W3 旧证据全部失效，开新票不复活旧票。",
+        "primary": "看回流链"
+      },
+      "pulseDelivery": {
+        "text": "停等 1 · 待确认 1",
+        "title": "Contract@2 使旧 Receipt 全部失效",
+        "copy": "RCPT / GATE 旧证据转审计；W3B 新票承接，不复活旧票。",
+        "primary": "看回流链"
+      },
+      "storyContextHtml": "<strong>演示焦点：</strong>回流——契约变更使旧证据失效，新 wave 用新票（旧 #147 裁决继承）。",
+      "primaryTargets": { "discovery": "PC-FLOW", "delivery": "PC-FLOW" },
+      "discoveryExtra": {
+        "nodes": [
+          {
+            "id": "PC-FLOW",
+            "n": "待确认变更",
+            "title": "执行契约增加 M2 验收条款",
+            "kind": "contract",
+            "status": "PENDING",
+            "x": 16,
+            "y": 310,
+            "truth": "SIMULATED GAP",
+            "lane": "D",
+            "meta": "Wave-3 发现 · 触及已锁契约",
+            "gist": "认可后 Contract@2 → 旧 Receipt 全部失效",
+            "why": "演示回流起点。",
+            "next": "见执行图红色回流链。"
+          }
+        ],
+        "edges": [{ "a": "SES-79", "b": "PC-FLOW", "k": "derived", "source": "SIM 会话产出" }]
+      }
+    }
+  }
+}

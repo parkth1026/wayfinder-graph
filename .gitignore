@@ -5,3 +5,4 @@ dist-release/
 *.log
 !release/
 !release/**
+!docs/uiux/design/graph-prototype/server/data/

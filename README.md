@@ -36,6 +36,8 @@
 - `release/` — Windows 发行包构建（内置 node.exe v24）
 - `.aes-workflow/grilling/` — 设计记录（访谈、原型、契约）。2026-11-27 产品自 aes-agent 的 `products/graph`
   拆出为独立仓库时一并带入；其中两份冻结尺子在「验收」一节调用
+- `docs/uiux/design/graph-prototype/server/data/` — `release` 套件的 `mock-isolation` 用例锁定的三个原型
+  数据集；原型本体仍在 aes-agent 仓库
 
 ## 运行（开发）
 

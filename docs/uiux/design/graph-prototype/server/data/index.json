@@ -1,0 +1,13 @@
+{
+  "_comment": "原型评审数据集注册表。数据集/场景下拉是评审演示控件（round 19 裁决：不进正式产品界面）；样本方向=e2e 测试夹具。",
+  "default": "sim-journey",
+  "issueBaseUrl": "http://git.51vr.local/neon/TWE/aes-agent/-/issues/",
+  "review": {
+    "title": "来源与真相分级 · 只读",
+    "bodyHtml": "<article class=\"receipt-card\"><h3>ISSUE FACT（真实）</h3><p>8 张真票：#73 Map 与子票 #74-#81。状态、决议 gist、正文 Blocked by 依赖，快照日 2026-08-31。研究票归档：#75 commit 8f130d1 · #81 commit a982b9b6（research 分支，未推送）。</p></article><article class=\"receipt-card\"><h3>SIMULATED GAP（隔离模拟）</h3><p>派单、会话桥时间线、待确认变更、冲突对撞、诚实停等、执行 wave 全部为旅程演示，由已锁决策派生；不冒充已发生。</p></article><article class=\"receipt-card\"><h3>NOT_CONNECTED（真话）</h3><p>真实数据集的执行图为空：契约未锁定、0 VERIFIED——不补造执行状态。</p></article><p class=\"explain\">决策出处：#74 note 148077 · #76 note 148089 · #77 note 148102 · #78 note 148108 · #81 note 148115。</p>"
+  },
+  "datasets": [
+    { "id": "map-73-snapshot", "label": "真实快照 · Map #73", "file": "map-73-snapshot.json" },
+    { "id": "sim-journey", "label": "隔离演练 · SIM", "file": "sim-journey.json" }
+  ]
+}
