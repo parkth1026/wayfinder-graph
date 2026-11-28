@@ -1,0 +1,988 @@
+{
+  "repository": "parkth1026/wayfinder-graph",
+  "date": "2026-11-28",
+  "timezone": "Asia/Shanghai",
+  "capturedAtUtc": "2026-11-28T15:48:52.0724204+00:00",
+  "authority": "Read-only snapshot. GitHub Issues remain the live authority; this snapshot precedes the archive publication receipt.",
+  "codeBaseline": "50f0f4e06ea8ead0cc29d1e552dc08a19b36c8e3",
+  "issueCount": 12,
+  "issues": [
+    {
+      "assignees": [],
+      "blockedBy": {
+        "nodes": [],
+        "totalCount": 0
+      },
+      "blocking": {
+        "nodes": [],
+        "totalCount": 0
+      },
+      "body": "## Destination\n\n为“人和 Agent 共用的 Issue 关系理解工具”形成产品体验与代码方向设计：优先减轻人类在 GitHub 阅读 Issue 关系网的负担，确定阅读旅程、关系语义、交互对照、代码职责与验证路线，达到可移交实施的清晰程度。\n\n## Notes\n\n- 已确认产品原则见 [Graph 与 Billboard 产品原则的决议](https://github.com/parkth1026/wayfinder-graph/issues/10)；本地正文 `docs/product/relationship-reading-principles.md`。从首次使用到界面交互的差距见 `docs/research/2026-11-28-map-first-journey-gaps.md`；后续建议仍待讨论。\n\n- 2026-11-28 用户明确将关系理解工具与 CLI 能力强化拆成两张地图；当前集中推进本图的产品与代码设计。\n- 人与 Agent 共用的是可解释、一致的 Issue 关系事实。CLI 命令、机器协议和固定业务编排单列于[CLI 能力强化：地图查询与固定业务能力](https://github.com/parkth1026/wayfinder-graph/issues/8)，不作为本图交付路线的前置。\n- 本图需要讨论产品阅读体验，也需要讨论既有代码怎样支撑体验；不因拆图而只做视觉美化。\n- 用户将先深入阅读产品与代码参考，再继续讨论。选读入口为本地 `docs/research/2026-11-28-map1-reference-shortlist.md`，排名仅表示本图的推荐阅读顺序，不是已采纳产品或技术方案。\n- 两份研究：`docs/research/2026-11-28-wayfinder-graph-research.md`（产品代码基线 `7622d80cdac1236b4fe7a1752f8dd5780c3de92b`），以及 `docs/research/sources/2026-11-28-wayfinder-skills-ecosystem/` 下的用户 HTML 原件与归档说明。HTML 归档日为 2026-11-28，SHA-256 为 `60b2eec0fed3e651657c00eb97a5eaa5fc7cb342d64ab408439566ba4b60f87c`。\n- 本地研究资料当前未提交或推送；路径不是 GitHub 在线文件链接。外部来源、版本及证据边界见选读清单和原报告。\n- 按 wayfinder 规划；决策讨论使用 grilling 与 domain-modeling，具体体验比较使用 prototype。GitHub 原生子事项与 blocked-by 为权威关系；开放队列从子事项查询。\n- 仅在用户表达真实决策后记录 resolution 并关闭决策票，地图保留一句索引。功能、交互、代码模式和参考项目是否采用仍待讨论。\n\n## Decisions so far\n\n- [整体优化应如何拆分关系理解设计与 CLI 强化？](https://github.com/parkth1026/wayfinder-graph/issues/2)：用户确认关系理解工具的产品与代码设计为第一张地图，CLI 强化另建第二张地图；当前推进第一张。\n\n- [Graph 与 Billboard 应遵循什么产品原则？](https://github.com/parkth1026/wayfinder-graph/issues/10)：用户确认产品关系视图称 Graph；默认从 Billboard 根事项折叠层级进入 Graph；支持状态/标签筛选及 GitHub、自建 GitLab。\n\n## Not yet specified\n\n- 真实样本中的节点密度、标签规模和各阅读任务的复杂程度，后续可能产生不同的细节设计。\n- 选定场景后的信息密度、跨范围关系、部分数据与阅读返回细节。\n- 选定体验后所需的兼容、渐进改造边界和实现交接粒度。\n\n## Out of scope\n\n- CLI 能力强化、命令与机器契约、业务规则/模板的程序化设计：移入[CLI 能力强化地图](https://github.com/parkth1026/wayfinder-graph/issues/8)；原 CLI 决策票已迁移，不在本图重复保留。\n- 网页讨论/批准引擎、多 Agent、worktree 与会话派发，不作为本图的交付目标；未来需要时另立规划范围。\n- 本图规划产品与代码方向，不实施产品代码、替换依赖、发布或修改业务事项状态。\n- 商业市场规模、营收与销售策略。\n\r\n\r\n",
+      "closedAt": null,
+      "comments": [],
+      "createdAt": "2026-11-28T04:05:55Z",
+      "labels": [
+        {
+          "id": "LA_kwDOV-ThVs8AAAADFid82A",
+          "name": "wayfinder:map",
+          "description": "Wayfinder planning decision",
+          "color": "7057ff"
+        }
+      ],
+      "number": 1,
+      "parent": null,
+      "state": "OPEN",
+      "subIssues": {
+        "nodes": [
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgOnQ",
+            "number": 2,
+            "state": "CLOSED",
+            "title": "整体优化应如何拆分关系理解设计与 CLI 强化？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/2"
+          },
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgRhA",
+            "number": 3,
+            "state": "OPEN",
+            "title": "用哪些真实地图和阅读任务证明关系网更好读？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/3"
+          },
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgT2Q",
+            "number": 4,
+            "state": "OPEN",
+            "title": "Issue 的归属、依赖、范围与状态应如何一致表达？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/4"
+          },
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgYTg",
+            "number": 6,
+            "state": "OPEN",
+            "title": "Graph 与 Billboard 应怎样协同阅读？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/6"
+          },
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgauQ",
+            "number": 7,
+            "state": "OPEN",
+            "title": "关系理解工具应按什么顺序改进，怎样验证并移交实施？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/7"
+          },
+          {
+            "id": "I_kwDOV-ThVs8AAAABjUdfWg",
+            "number": 9,
+            "state": "OPEN",
+            "title": "既有代码应如何承接选定的关系阅读体验？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/9"
+          },
+          {
+            "id": "I_kwDOV-ThVs8AAAABjVsTHA",
+            "number": 10,
+            "state": "CLOSED",
+            "title": "Graph 与 Billboard 应遵循什么产品原则？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/10"
+          },
+          {
+            "id": "I_kwDOV-ThVs8AAAABjVsYSg",
+            "number": 11,
+            "state": "OPEN",
+            "title": "Billboard 的层级筛选、视图保存与 Graph 联动应如何设计？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/11"
+          },
+          {
+            "id": "I_kwDOV-ThVs8AAAABjVsbnQ",
+            "number": 12,
+            "state": "OPEN",
+            "title": "从首次启动到持续读图，应优先补齐哪些使用体验？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/12"
+          }
+        ],
+        "totalCount": 9
+      },
+      "title": "Issue 关系理解工具：产品体验与代码设计",
+      "updatedAt": "2026-11-28T15:00:20Z",
+      "url": "https://github.com/parkth1026/wayfinder-graph/issues/1",
+      "workflowStatus": {
+        "id": 2,
+        "name": "Backlog",
+        "category": "backlog"
+      }
+    },
+    {
+      "assignees": [
+        {
+          "id": "MDQ6VXNlcjE4NzE2ODUy",
+          "login": "parkth1026",
+          "name": "",
+          "databaseId": 18716852
+        }
+      ],
+      "blockedBy": {
+        "nodes": [],
+        "totalCount": 0
+      },
+      "blocking": {
+        "nodes": [
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgT2Q",
+            "number": 4,
+            "state": "OPEN",
+            "title": "Issue 的归属、依赖、范围与状态应如何一致表达？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/4"
+          },
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgRhA",
+            "number": 3,
+            "state": "OPEN",
+            "title": "用哪些真实地图和阅读任务证明关系网更好读？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/3"
+          }
+        ],
+        "totalCount": 2
+      },
+      "body": "## Question\n\n“Issue 关系理解工具的产品与代码设计”与“CLI 能力强化”应放在同一张优化地图，还是拆成独立地图？当前应集中推进哪一张？\n\n本票承接先前对总体产品边界的讨论。用户于 2026-11-28 明确拆图，具体决定记录在本票 resolution comment；不借拆图决定推定首期功能、平台写入权限或技术方案。",
+      "closedAt": "2026-11-28T12:45:07Z",
+      "comments": [
+        {
+          "id": "IC_kwDOV-ThVs8AAAABr4EbpA",
+          "author": {
+            "login": "parkth1026"
+          },
+          "authorAssociation": "OWNER",
+          "body": "## Resolution — 用户确认拆成两张地图\n\n2026-11-28（Asia/Shanghai），用户明确：\n\n1. “人和 Agent 共用的 Issue 关系理解工具”作为第一张 Wayfinder 地图；当前针对它进行产品与代码方向设计。\n2. “CLI 能力强化”独立作为第二张 Wayfinder 地图。\n\n据此收窄第一张地图，将 CLI 专项决策迁到第二张地图，并清理第一张地图对 CLI 决策的依赖。\n\n本决议仅确认规划边界与当前讨论重点。首期功能、具体交互、平台写入范围、技术栈与参考项目是否采纳均未由此确定。产品设计与代码设计 Top 3 是供用户深入阅读的候选清单，等待后续反馈。",
+          "createdAt": "2026-11-28T12:45:06Z",
+          "includesCreatedEdit": false,
+          "isMinimized": false,
+          "minimizedReason": "",
+          "reactionGroups": [],
+          "url": "https://github.com/parkth1026/wayfinder-graph/issues/2#issuecomment-7239441316",
+          "viewerDidAuthor": true
+        }
+      ],
+      "createdAt": "2026-11-28T04:06:06Z",
+      "labels": [
+        {
+          "id": "LA_kwDOV-ThVs8AAAADFid9Vw",
+          "name": "wayfinder:grilling",
+          "description": "Wayfinder planning decision",
+          "color": "7057ff"
+        }
+      ],
+      "number": 2,
+      "parent": {
+        "id": "I_kwDOV-ThVs8AAAABjOgHZQ",
+        "number": 1,
+        "state": "OPEN",
+        "title": "Issue 关系理解工具：产品体验与代码设计",
+        "url": "https://github.com/parkth1026/wayfinder-graph/issues/1"
+      },
+      "state": "CLOSED",
+      "subIssues": {
+        "nodes": [],
+        "totalCount": 0
+      },
+      "title": "整体优化应如何拆分关系理解设计与 CLI 强化？",
+      "updatedAt": "2026-11-28T12:45:07Z",
+      "url": "https://github.com/parkth1026/wayfinder-graph/issues/2",
+      "workflowStatus": {
+        "id": 5,
+        "name": "Done",
+        "category": "completed"
+      }
+    },
+    {
+      "assignees": [
+        {
+          "id": "MDQ6VXNlcjE4NzE2ODUy",
+          "login": "parkth1026",
+          "name": "",
+          "databaseId": 18716852
+        }
+      ],
+      "blockedBy": {
+        "nodes": [
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgOnQ",
+            "number": 2,
+            "state": "CLOSED",
+            "title": "整体优化应如何拆分关系理解设计与 CLI 强化？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/2"
+          }
+        ],
+        "totalCount": 1
+      },
+      "blocking": {
+        "nodes": [
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgYTg",
+            "number": 6,
+            "state": "OPEN",
+            "title": "Graph 与 Billboard 应怎样协同阅读？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/6"
+          }
+        ],
+        "totalCount": 1
+      },
+      "body": "## Question\n\n为人类在 GitHub 阅读 Issue 关系的首要问题，选择哪些真实地图和关键阅读任务作为设计对照与验证依据？怎样判断优化减少了阅读负担？\n\n讨论应落到用户需要回答的问题，例如“谁阻塞了当前事项”“它属于哪个目标”“下一步能做什么”“为什么看到这个节点”；同时选出实际的关系规模、分支、跨范围依赖及不完整数据情形。确定比较方式和成功证据，阈值由讨论决定，不预填任意性能或效率指标。\n\n参考本地 Jira 研究中的依赖方向、局部聚焦、列表与时间线互补、缺失信息提示；不预设复制 Jira 的完整项目管理界面。",
+      "closedAt": null,
+      "comments": [
+        {
+          "id": "IC_kwDOV-ThVs8AAAABr5jT3A",
+          "author": {
+            "login": "parkth1026"
+          },
+          "authorAssociation": "OWNER",
+          "body": "继续推进记录（2026-11-28，Asia/Shanghai）：已认领本票，保持开放，尚未形成 resolution。\n\n本轮将研究整理为两份本地讨论资产（尚未提交/推送，以下不是 GitHub 在线文件链接）：\n\n- `docs/research/2026-11-28-reading-task-baseline.md`：真实样本、阅读任务、正确性核对与对照记录方法。\n- `docs/product/2026-11-28-phase1-design-draft.md`：首阶段旅程、候选范围、代码落点与建议后置项；不代表其他决策票已解决。\n\n建议先用本仓库产品地图及其阅读协同问题作为可复核的真实 GitHub 样本，GitLab 真实业务样本仍须补齐；合成数据仅重放未知前置、跨范围等边界。小型规划图不能代表复杂业务地图。\n\n当前最重要的用户取舍是首轮优先旅程：已有 Issue 进入并理解归属/阻塞/影响，或先看 Map 全貌，或先用 Billboard 找单。已向用户提出选择，等待反馈；推荐第一种，但保持 Map 主要表达，其他入口继续保留。\n\n先核对关系答案和未知边界，再比较跳转、重复设置和完成时间；不填写没有基线的提效百分比。没有修改产品代码或执行 GitLab 实例验收。\r\n",
+          "createdAt": "2026-11-28T14:51:54Z",
+          "includesCreatedEdit": false,
+          "isMinimized": false,
+          "minimizedReason": "",
+          "reactionGroups": [],
+          "url": "https://github.com/parkth1026/wayfinder-graph/issues/3#issuecomment-7240995804",
+          "viewerDidAuthor": true
+        },
+        {
+          "id": "IC_kwDOV-ThVs8AAAABr5lhnw",
+          "author": {
+            "login": "parkth1026"
+          },
+          "authorAssociation": "OWNER",
+          "body": "用户已回复优先旅程：从 Billboard 开始，按 Issue 归属层级优先列出根事项、按需展开，选 Map 后读其中关系图。此前“用户尚未选择”的进展已被此次回复替代；原则记录见本地图的产品原则决策票补充。\n\n已更新本地阅读任务对照与首阶段草案，验证顺序改为：找到根项 → 展开/筛选并保留路径 → 进入 Map → 核对关系与依据 → 返回原处。当前票仍保持开放：GitLab 真实业务样本、规模覆盖和最终判据尚未完成，不能只因入口选择就视为整个验证问题已解决。\n\n最新分析与代码位置：`docs/research/2026-11-28-map-first-journey-gaps.md` 第 8 节。现有 renderTree 已有折叠和上下文提示，但按 mapIid 分组、默认展开、对子项使用平铺分页结果，并非完整递归层级目录。未修改产品代码。\r\n",
+          "createdAt": "2026-11-28T14:54:43Z",
+          "includesCreatedEdit": false,
+          "isMinimized": false,
+          "minimizedReason": "",
+          "reactionGroups": [],
+          "url": "https://github.com/parkth1026/wayfinder-graph/issues/3#issuecomment-7241032095",
+          "viewerDidAuthor": true
+        }
+      ],
+      "createdAt": "2026-11-28T04:06:11Z",
+      "labels": [
+        {
+          "id": "LA_kwDOV-ThVs8AAAADFid9Vw",
+          "name": "wayfinder:grilling",
+          "description": "Wayfinder planning decision",
+          "color": "7057ff"
+        }
+      ],
+      "number": 3,
+      "parent": {
+        "id": "I_kwDOV-ThVs8AAAABjOgHZQ",
+        "number": 1,
+        "state": "OPEN",
+        "title": "Issue 关系理解工具：产品体验与代码设计",
+        "url": "https://github.com/parkth1026/wayfinder-graph/issues/1"
+      },
+      "state": "OPEN",
+      "subIssues": {
+        "nodes": [],
+        "totalCount": 0
+      },
+      "title": "用哪些真实地图和阅读任务证明关系网更好读？",
+      "updatedAt": "2026-11-28T14:54:43Z",
+      "url": "https://github.com/parkth1026/wayfinder-graph/issues/3",
+      "workflowStatus": {
+        "id": 3,
+        "name": "Todo",
+        "category": "planned"
+      }
+    },
+    {
+      "assignees": [
+        {
+          "id": "MDQ6VXNlcjE4NzE2ODUy",
+          "login": "parkth1026",
+          "name": "",
+          "databaseId": 18716852
+        }
+      ],
+      "blockedBy": {
+        "nodes": [
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgOnQ",
+            "number": 2,
+            "state": "CLOSED",
+            "title": "整体优化应如何拆分关系理解设计与 CLI 强化？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/2"
+          }
+        ],
+        "totalCount": 1
+      },
+      "blocking": {
+        "nodes": [
+          {
+            "id": "I_kwDOV-ThVs8AAAABjVsYSg",
+            "number": 11,
+            "state": "OPEN",
+            "title": "Billboard 的层级筛选、视图保存与 Graph 联动应如何设计？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/11"
+          },
+          {
+            "id": "I_kwDOV-ThVs8AAAABjUdfWg",
+            "number": 9,
+            "state": "OPEN",
+            "title": "既有代码应如何承接选定的关系阅读体验？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/9"
+          },
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgYTg",
+            "number": 6,
+            "state": "OPEN",
+            "title": "Graph 与 Billboard 应怎样协同阅读？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/6"
+          },
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgV_g",
+            "number": 5,
+            "state": "OPEN",
+            "title": "Agent CLI 首批应承接哪些查询和固定业务规则？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/5"
+          }
+        ],
+        "totalCount": 4
+      },
+      "body": "## Question\n\n为第一张地图的关系理解目标，怎样定义 Graph 阅读范围、父子层级、阻塞、相关、阅读范围，以及缺失或陈旧数据，才能让图、列表、详情和上下文材料表达一致事实？\n\n必须区分 Wayfinder 决策票与普通 Issue，避免把“开放、无阻塞、未认领的决策”当成所有业务的可开展状态。明确 GitHub 原生父子与正文 Part of 约定冲突时的解释，保留来源、方向与完整性。\n\n代码现状是讨论输入：普通 Issue 图沿 blocks 的无向连通分量展开；旧 Map 容器范围是正文 Part of 子项与直接 blocker。原生 GitHub parent 目前在详情展示，未用于图范围的归属组装。\n\n本票确定可复用领域语义；第二张 CLI 地图可以依赖结果，但命令和机器协议不在本票设计。术语得到用户确认后再按 domain-modeling 更新领域文档。\n\n新增研究输入（2026-11-28）：GitHub repository Views 已显示原生工作流状态，原型票 REST 返回 open + Todo，当前通用模型未保留该字段。需区分平台开闭状态、工作流状态、标签与派生阻塞判断，并按 GitLab 实例版本/套餐/权限处理能力差异。证据与旅程差距见本地 docs/research/2026-11-28-map-first-journey-gaps.md；映射尚未决定。\r\n",
+      "closedAt": null,
+      "comments": [
+        {
+          "id": "IC_kwDOV-ThVs8AAAABr5sKig",
+          "author": {
+            "login": "parkth1026"
+          },
+          "authorAssociation": "OWNER",
+          "body": "## 用户已确认的部分决策 — 平台来源与 Graph 范围\n\n2026-11-28（Asia/Shanghai）本轮对话确认：\n\n1. GitHub 使用原生父子和依赖；GitLab 面向用户通常无付费会员的情况，沿用已有 relation 加正文 Part of、Blocked by 等约定，不要求付费原生层级/阻塞能力。\n2. Graph 默认展示目标范围内全部后代及关系，并补直接外部关系；更远依赖按需展开。\n3. 产品视图统一称 Graph；被查看对象称目标/事项。Wayfinder 规划 map、上游标签及代码字段不随本次视图命名迁移。\n\n只读代码复核确认 GitLab 已有 links 读取、普通 relates 与 typed link 分离、正文解析及方向归一，可复用。正文精确支持大小写敏感的 Part of 独占行和首个 Blocked by 行，不泛化为任意 block 关键词。\n\n主要差距：GitHub nativeParent/nativeChildren 已读取且详情已展示，但列表/归属树/Graph 范围仍依赖正文 mapIid；现有 Map 范围只取直接子项与 blocker，普通 Issue 为整片阻塞连通分量，均未实现新确认范围。Graph 调 blockingEdges 时未传平台，默认来源文字还存在静态核对发现的误标风险；本轮未做 UI 复现或修改代码。\n\n本地证据与代码链接：docs/research/2026-11-28-map-first-journey-gaps.md 第 9 节。交互候选：docs/product/2026-11-28-phase1-design-draft.md 第 8 节。文件尚未提交/推送。\n\n本票保持开放：来源冲突/未知、工作流状态与派生判断等细节尚未全部收敛。GitLab 实例未完成实时兼容验收；当前不宣称这些候选已实现或通过测试。\r\n",
+          "createdAt": "2026-11-28T15:01:40Z",
+          "includesCreatedEdit": false,
+          "isMinimized": false,
+          "minimizedReason": "",
+          "reactionGroups": [],
+          "url": "https://github.com/parkth1026/wayfinder-graph/issues/4#issuecomment-7241140874",
+          "viewerDidAuthor": true
+        }
+      ],
+      "createdAt": "2026-11-28T04:06:15Z",
+      "labels": [
+        {
+          "id": "LA_kwDOV-ThVs8AAAADFid9Vw",
+          "name": "wayfinder:grilling",
+          "description": "Wayfinder planning decision",
+          "color": "7057ff"
+        }
+      ],
+      "number": 4,
+      "parent": {
+        "id": "I_kwDOV-ThVs8AAAABjOgHZQ",
+        "number": 1,
+        "state": "OPEN",
+        "title": "Issue 关系理解工具：产品体验与代码设计",
+        "url": "https://github.com/parkth1026/wayfinder-graph/issues/1"
+      },
+      "state": "OPEN",
+      "subIssues": {
+        "nodes": [],
+        "totalCount": 0
+      },
+      "title": "Issue 的归属、依赖、范围与状态应如何一致表达？",
+      "updatedAt": "2026-11-28T15:01:43Z",
+      "url": "https://github.com/parkth1026/wayfinder-graph/issues/4",
+      "workflowStatus": {
+        "id": 3,
+        "name": "Todo",
+        "category": "planned"
+      }
+    },
+    {
+      "assignees": [],
+      "blockedBy": {
+        "nodes": [
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgT2Q",
+            "number": 4,
+            "state": "OPEN",
+            "title": "Issue 的归属、依赖、范围与状态应如何一致表达？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/4"
+          }
+        ],
+        "totalCount": 1
+      },
+      "blocking": {
+        "nodes": [],
+        "totalCount": 0
+      },
+      "body": "## Question\n\n在独立的“CLI 能力强化”地图中，选择 Agent 首批需要完成的端到端任务：哪些是地图查询，哪些是可以程序化的固定业务规则，哪些仍需 Agent 判断或人类决定？\n\n用真实业务明确输入、结构化输出、证据来源、错误和不完整数据表达，并决定只读、检查/预览及平台写入各自的边界。命令名称与技术栈待行为明确后再定。\n\n复用第一张地图确定的关系语义；本票对该语义决策的跨图依赖保留，第一张地图的交付路线不再反向等待本票。\n\n参考本地 Beads 固定提交源码研究及 Skills 生态中的程序化能力候选，均非既定实现方案。当前先迁移归档，待用户转向第二张地图后深入讨论。",
+      "closedAt": null,
+      "comments": [],
+      "createdAt": "2026-11-28T04:06:19Z",
+      "labels": [
+        {
+          "id": "LA_kwDOV-ThVs8AAAADFid9Vw",
+          "name": "wayfinder:grilling",
+          "description": "Wayfinder planning decision",
+          "color": "7057ff"
+        }
+      ],
+      "number": 5,
+      "parent": {
+        "id": "I_kwDOV-ThVs8AAAABjUddfQ",
+        "number": 8,
+        "state": "OPEN",
+        "title": "CLI 能力强化：地图查询与固定业务能力",
+        "url": "https://github.com/parkth1026/wayfinder-graph/issues/8"
+      },
+      "state": "OPEN",
+      "subIssues": {
+        "nodes": [],
+        "totalCount": 0
+      },
+      "title": "Agent CLI 首批应承接哪些查询和固定业务规则？",
+      "updatedAt": "2026-11-28T12:44:52Z",
+      "url": "https://github.com/parkth1026/wayfinder-graph/issues/5",
+      "workflowStatus": {
+        "id": 2,
+        "name": "Backlog",
+        "category": "backlog"
+      }
+    },
+    {
+      "assignees": [
+        {
+          "id": "MDQ6VXNlcjE4NzE2ODUy",
+          "login": "parkth1026",
+          "name": "",
+          "databaseId": 18716852
+        }
+      ],
+      "blockedBy": {
+        "nodes": [
+          {
+            "id": "I_kwDOV-ThVs8AAAABjVsYSg",
+            "number": 11,
+            "state": "OPEN",
+            "title": "Billboard 的层级筛选、视图保存与 Graph 联动应如何设计？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/11"
+          },
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgT2Q",
+            "number": 4,
+            "state": "OPEN",
+            "title": "Issue 的归属、依赖、范围与状态应如何一致表达？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/4"
+          },
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgRhA",
+            "number": 3,
+            "state": "OPEN",
+            "title": "用哪些真实地图和阅读任务证明关系网更好读？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/3"
+          }
+        ],
+        "totalCount": 3
+      },
+      "blocking": {
+        "nodes": [
+          {
+            "id": "I_kwDOV-ThVs8AAAABjUdfWg",
+            "number": 9,
+            "state": "OPEN",
+            "title": "既有代码应如何承接选定的关系阅读体验？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/9"
+          },
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgauQ",
+            "number": 7,
+            "state": "OPEN",
+            "title": "关系理解工具应按什么顺序改进，怎样验证并移交实施？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/7"
+          }
+        ],
+        "totalCount": 2
+      },
+      "body": "## Question\n\n在用户已确认保留现有 Graph 为主要关系表达、Billboard 补充快速状态/tag 筛选、并兼容 GitHub 与 git.51vr.local GitLab 的前提下，如何呈现 Billboard 根事项层级入口、进入 Graph 及关系证据的连续阅读？\n\n本票到达 frontier 后，以便宜、可丢弃的原型提高讨论精度，展示至少一条完整阅读旅程，并让用户比较、指出误解点。是否采用半屏布局、具体导航方式与优先展示的信息，都由原型反馈决定，不当作已确认方案。\n\n资产链接放在本票；此阶段不修改产品代码，也不将候选 UI 视为通过验收。参考本地 Jira 研究及现有前端代码位置。\n\n用户已否定把上一轮 B/C 作为替换 Graph 的已采纳方向。历史原型保留证据身份；新对照以 [Graph 与 Billboard 产品原则的决议](https://github.com/parkth1026/wayfinder-graph/issues/10) 为约束，待 Billboard 交互及关系语义进一步明确后继续。本票保持开放。\r\n",
+      "closedAt": null,
+      "comments": [
+        {
+          "id": "IC_kwDOV-ThVs8AAAABr4Zeww",
+          "author": {
+            "login": "parkth1026"
+          },
+          "authorAssociation": "OWNER",
+          "body": "## Prototype asset — 同数据对照，等待用户反馈\n\n2026-11-28，用户要求先判断参考产品是否真的强于当前实现，并用原型说明具体收益。本轮提前提供探索性对照，不将仍开放的阅读任务与领域语义视为已决定；本票继续开放。\n\n原型包含同一路由的三个版本：\n- A：直接使用当前 graphScope、关系图和阅读器的未改动源码快照，提供相同模拟数据。\n- B：局部范围 + 图/清单切换 + 并排阻塞原因与来源。样例 #103 的已知节点从整个连通网 12 项，收窄为直接关系 3 项，明确其余 9 项暂不显示。\n- C：决策地图概览，保留已关闭项的结论、当前可讨论事项，以及等待/未知前置。\n\n分析结论：没有依据证明三款参考产品整体强于本仓库。值得验证的是范围控制、原因前置和决策概览；原产品已有的来源阅读、跟读和返回位置应保留。该样例的节点数量变化不能换算成阅读效率提升比例。\n\n本地资产：`docs/research/prototypes/2026-11-28-relationship-reading/README.md`，含启动方式、对照分析、已检查截图、源码 SHA-256 和浏览器检查记录。\n\n运行：`node docs/research/prototypes/2026-11-28-relationship-reading/serve.mjs`，本机预览 `http://127.0.0.1:4317/?variant=B`。这些是本机地址与路径，其他机器不能直接在线访问。\n\n按 prototype 技能保存了独立的本地快照分支：`codex/prototype-6-relationship-reading-20261128`，提交 `a4977614c26609809aac331f0fe51ae2372f32e8`。分支未推送、未合并；当前产品分支与暂存区未切换或纳入此快照。\n\n检查：实际操作 A/B/C 切换、局部范围、来源阅读、未知前置、跨 Map、图模式与缩放；检查 1280×720 和 760×900 截图，并恢复 viewport。最终图模式与方案切换检查无新增控制台错误。未做竞品登录对照、阅读计时、完整无障碍验收或产品正式验收。\n\n没有修改产品代码，也没有替用户选择方案。下一步根据用户体验反馈继续本票，或修订仍需确定的阅读任务与语义。",
+          "createdAt": "2026-11-28T13:13:47Z",
+          "includesCreatedEdit": false,
+          "isMinimized": false,
+          "minimizedReason": "",
+          "reactionGroups": [],
+          "url": "https://github.com/parkth1026/wayfinder-graph/issues/6#issuecomment-7239786179",
+          "viewerDidAuthor": true
+        },
+        {
+          "id": "IC_kwDOV-ThVs8AAAABr6FSjg",
+          "author": {
+            "login": "parkth1026"
+          },
+          "authorAssociation": "OWNER",
+          "body": "## 交互原型资产 — Billboard → Graph → 返回\n\n2026-11-28（Asia/Shanghai）。用户已明确要求基于已确认的层级筛选规则制作原型；本轮按该范围推进，不等待其他未决语义全部锁定，也不将原型或未决票标为完成。\n\n本机预览：http://127.0.0.1:4318/ （需本地 serve.mjs 运行，非互联网地址）。\n离线单文件：docs/research/prototypes/2026-11-28-billboard-graph/index.html。\n说明、源快照/哈希及截图：同目录 README.md、source/manifest.json、evidence/。\n\n本地捕获分支：codex/prototype-6-billboard-graph-20261128\n提交：44c8392db137fc1dfbd628bacec622d2cf3c4595\n父提交：50f0f4e06ea8ead0cc29d1e552dc08a19b36c8e3\n仅本地，未推送、未合并，当前 dev-home 分支与正式索引未切换或纳入原型。\n\n可体验：根事项默认收起；所有层级状态/标签匹配及祖先路径；进入 Graph 保留目标全貌和直接外部关系；读取依据、展开更远关系；返回恢复目录筛选/展开/滚动与进入选择，再次进入恢复图相机。\n\n27 个合成事项，16 个根事项。模拟 GitHub 原生关系及 GitLab 正文 Part of/Blocked by + relation，未访问真实平台或凭据。Graph 使用现有源码快照转译，原型输出仅调整展示用词并补一处外部后续/关联节点布局 guard；源码快照与产品文件均未修改。阅读器是原型简化面板。\n\n人工浏览器观察：security 3 个命中+3 个祖先；支付 Graph 8 个已知节点（5 内部+3 外部）并提示 1 个不可读前置，继续展开后 9 个；返回保留 150px 目录滚动和 4 个展开项，再进入保留 118% 缩放；组合筛选与空结果已观察。不是产品验收或 GitLab 实例兼容结论。\n\n内置浏览器不支持 file 协议，双击路径未做浏览器手检；已检查内联资源结构与 JavaScript 语法，并通过本机 HTTP 预览验证。保留本票开放，等待用户体验反馈；不修改产品代码。\r\n",
+          "createdAt": "2026-11-28T15:33:06Z",
+          "includesCreatedEdit": false,
+          "isMinimized": false,
+          "minimizedReason": "",
+          "reactionGroups": [],
+          "url": "https://github.com/parkth1026/wayfinder-graph/issues/6#issuecomment-7241552526",
+          "viewerDidAuthor": true
+        }
+      ],
+      "createdAt": "2026-11-28T04:06:23Z",
+      "labels": [
+        {
+          "id": "LA_kwDOV-ThVs8AAAADFid93g",
+          "name": "wayfinder:prototype",
+          "description": "Wayfinder planning decision",
+          "color": "7057ff"
+        }
+      ],
+      "number": 6,
+      "parent": {
+        "id": "I_kwDOV-ThVs8AAAABjOgHZQ",
+        "number": 1,
+        "state": "OPEN",
+        "title": "Issue 关系理解工具：产品体验与代码设计",
+        "url": "https://github.com/parkth1026/wayfinder-graph/issues/1"
+      },
+      "state": "OPEN",
+      "subIssues": {
+        "nodes": [],
+        "totalCount": 0
+      },
+      "title": "Graph 与 Billboard 应怎样协同阅读？",
+      "updatedAt": "2026-11-28T15:33:06Z",
+      "url": "https://github.com/parkth1026/wayfinder-graph/issues/6",
+      "workflowStatus": {
+        "id": 3,
+        "name": "Todo",
+        "category": "planned"
+      }
+    },
+    {
+      "assignees": [],
+      "blockedBy": {
+        "nodes": [
+          {
+            "id": "I_kwDOV-ThVs8AAAABjVsbnQ",
+            "number": 12,
+            "state": "OPEN",
+            "title": "从首次启动到持续读图，应优先补齐哪些使用体验？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/12"
+          },
+          {
+            "id": "I_kwDOV-ThVs8AAAABjUdfWg",
+            "number": 9,
+            "state": "OPEN",
+            "title": "既有代码应如何承接选定的关系阅读体验？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/9"
+          },
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgYTg",
+            "number": 6,
+            "state": "OPEN",
+            "title": "Graph 与 Billboard 应怎样协同阅读？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/6"
+          }
+        ],
+        "totalCount": 3
+      },
+      "blocking": {
+        "nodes": [],
+        "totalCount": 0
+      },
+      "body": "## Question\n\n在真实阅读任务、交互对照和代码方向明确后，第一张地图应形成什么完整用户旅程与改进顺序，怎样证明人类阅读 GitHub Issue 关系的负担减少？\n\n明确各项承诺的验证方式、必需样本、影响范围与实施交接资料；区分首期验收、后续候选和未知事项。\n\n本票只收敛关系理解工具的产品与代码路线，不以 CLI 完成为前置，不承担 CLI 命令设计、业务自动化、产品实现或发布。",
+      "closedAt": null,
+      "comments": [],
+      "createdAt": "2026-11-28T04:06:27Z",
+      "labels": [
+        {
+          "id": "LA_kwDOV-ThVs8AAAADFid9Vw",
+          "name": "wayfinder:grilling",
+          "description": "Wayfinder planning decision",
+          "color": "7057ff"
+        }
+      ],
+      "number": 7,
+      "parent": {
+        "id": "I_kwDOV-ThVs8AAAABjOgHZQ",
+        "number": 1,
+        "state": "OPEN",
+        "title": "Issue 关系理解工具：产品体验与代码设计",
+        "url": "https://github.com/parkth1026/wayfinder-graph/issues/1"
+      },
+      "state": "OPEN",
+      "subIssues": {
+        "nodes": [],
+        "totalCount": 0
+      },
+      "title": "关系理解工具应按什么顺序改进，怎样验证并移交实施？",
+      "updatedAt": "2026-11-28T12:44:55Z",
+      "url": "https://github.com/parkth1026/wayfinder-graph/issues/7",
+      "workflowStatus": {
+        "id": 2,
+        "name": "Backlog",
+        "category": "backlog"
+      }
+    },
+    {
+      "assignees": [],
+      "blockedBy": {
+        "nodes": [],
+        "totalCount": 0
+      },
+      "blocking": {
+        "nodes": [],
+        "totalCount": 0
+      },
+      "body": "## Destination\n\n为 Agent 提供快捷理解地图、调用确定性业务能力的 CLI，明确查询任务、业务规则、机器契约与实施路线。本地图独立于“Issue 关系理解工具”的产品与代码设计地图，当前仅整理入口，不启动深入讨论。\n\n## Notes\n\n- 2026-11-28 用户明确要求拆成两张地图：第一张聚焦 Issue 关系理解工具的产品与代码设计；第二张专门推进 CLI 能力强化。范围决定保存在[产品边界拆分决议](https://github.com/parkth1026/wayfinder-graph/issues/2)。\n- 第一张地图：[Issue 关系理解工具：产品体验与代码设计](https://github.com/parkth1026/wayfinder-graph/issues/1)。复用其中确定的关系语义，但不把所有 CLI 细节塞回第一张地图。\n- 研究入口：本地 `docs/research/README.md`。主要实现参考保留 Beads 的固定提交源码研究；Skills 生态报告中的程序化状态、校验、计划机制为候选材料，尚未决定采用。\n- 按 wayfinder 规划；决策讨论使用 grilling 与 domain-modeling。GitHub 原生子事项与 blocked-by 为权威关系。跨图前置只连接真正需要的决策票，不让整个第一张地图默认成为硬阻塞。\n- 本地研究文件当前未提交或推送；路径不是 GitHub 在线文件链接。\n\n## Decisions so far\n\n<!-- 尚未解决 CLI 专项决策。用户的拆图决定参见 Notes 中的原决议。 -->\n\n## Not yet specified\n\n- 具体命令集合、输入寻址、连接生命周期、错误与 JSON 契约。\n- 哪些重复业务值得固化、怎样表达规则，以及模板是否必要。\n- 只读、预览和写入各自的范围；并发、重复调用、数据变化的处理。\n- 验证方法、实施切分及与既有后端的复用方式。\n\n## Out of scope\n\n- 第一张地图的交互原型、整体阅读体验及其代码设计，保留在第一张地图。\n- 本轮不实现 CLI、不进行平台业务写入、不派发 Agent 或建立 worktree。\n",
+      "closedAt": null,
+      "comments": [],
+      "createdAt": "2026-11-28T12:44:03Z",
+      "labels": [
+        {
+          "id": "LA_kwDOV-ThVs8AAAADFid82A",
+          "name": "wayfinder:map",
+          "description": "Wayfinder planning decision",
+          "color": "7057ff"
+        }
+      ],
+      "number": 8,
+      "parent": null,
+      "state": "OPEN",
+      "subIssues": {
+        "nodes": [
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgV_g",
+            "number": 5,
+            "state": "OPEN",
+            "title": "Agent CLI 首批应承接哪些查询和固定业务规则？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/5"
+          }
+        ],
+        "totalCount": 1
+      },
+      "title": "CLI 能力强化：地图查询与固定业务能力",
+      "updatedAt": "2026-11-28T12:44:03Z",
+      "url": "https://github.com/parkth1026/wayfinder-graph/issues/8",
+      "workflowStatus": {
+        "id": 2,
+        "name": "Backlog",
+        "category": "backlog"
+      }
+    },
+    {
+      "assignees": [],
+      "blockedBy": {
+        "nodes": [
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgT2Q",
+            "number": 4,
+            "state": "OPEN",
+            "title": "Issue 的归属、依赖、范围与状态应如何一致表达？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/4"
+          },
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgYTg",
+            "number": 6,
+            "state": "OPEN",
+            "title": "Graph 与 Billboard 应怎样协同阅读？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/6"
+          }
+        ],
+        "totalCount": 2
+      },
+      "blocking": {
+        "nodes": [
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgauQ",
+            "number": 7,
+            "state": "OPEN",
+            "title": "关系理解工具应按什么顺序改进，怎样验证并移交实施？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/7"
+          }
+        ],
+        "totalCount": 1
+      },
+      "body": "## Question\n\n围绕第一张地图选定的阅读任务、关系语义和交互原型，既有 Wayfinder Graph 应怎样组织平台适配、关系查询、图布局、阅读状态和诊断，让产品行为准确、一致且便于演进？\n\n讨论应对照当前代码及选读清单中的实现：优先看 RAbdelrhman/wayfinder-map 的原生 GitHub 关系、状态与布局模块，Scratchboard 的协议适配与渲染计算边界，以及 rengwu/wayfinder-maps 的结构诊断与更新布局。\n\n选读资料：本地 `docs/research/2026-11-28-map1-reference-shortlist.md`。榜单是待审阅的推荐，不代表采用技术栈、重写前端或替换同步架构。\n\n明确保留什么、改动哪些职责边界、怎样验证，以及为第二张 CLI 地图保留什么可复用领域能力；不在本票设计 CLI 命令、实现产品代码或承诺通用执行引擎。",
+      "closedAt": null,
+      "comments": [],
+      "createdAt": "2026-11-28T12:44:06Z",
+      "labels": [
+        {
+          "id": "LA_kwDOV-ThVs8AAAADFid9Vw",
+          "name": "wayfinder:grilling",
+          "description": "Wayfinder planning decision",
+          "color": "7057ff"
+        }
+      ],
+      "number": 9,
+      "parent": {
+        "id": "I_kwDOV-ThVs8AAAABjOgHZQ",
+        "number": 1,
+        "state": "OPEN",
+        "title": "Issue 关系理解工具：产品体验与代码设计",
+        "url": "https://github.com/parkth1026/wayfinder-graph/issues/1"
+      },
+      "state": "OPEN",
+      "subIssues": {
+        "nodes": [],
+        "totalCount": 0
+      },
+      "title": "既有代码应如何承接选定的关系阅读体验？",
+      "updatedAt": "2026-11-28T12:44:06Z",
+      "url": "https://github.com/parkth1026/wayfinder-graph/issues/9",
+      "workflowStatus": {
+        "id": 2,
+        "name": "Backlog",
+        "category": "backlog"
+      }
+    },
+    {
+      "assignees": [
+        {
+          "id": "MDQ6VXNlcjE4NzE2ODUy",
+          "login": "parkth1026",
+          "name": "",
+          "databaseId": 18716852
+        }
+      ],
+      "blockedBy": {
+        "nodes": [],
+        "totalCount": 0
+      },
+      "blocking": {
+        "nodes": [],
+        "totalCount": 0
+      },
+      "body": "## Question\n\n当前关系理解工具应保留什么主要表达，Billboard 承担什么补充职责，必须覆盖哪些平台？\n\n本票用于记录用户于 2026-11-28 在原型比较后的明确反馈。具体决定写入 resolution comment；筛选逻辑、视图保存、布局和交互细节仍由后续票讨论。",
+      "closedAt": "2026-11-28T14:37:33Z",
+      "comments": [
+        {
+          "id": "IC_kwDOV-ThVs8AAAABr5X63g",
+          "author": {
+            "login": "parkth1026"
+          },
+          "authorAssociation": "OWNER",
+          "body": "## Resolution — 用户确认的产品原则\n\n2026-11-28（Asia/Shanghai），用户在比较原型后明确：\n\n1. 保留现有 Map 形式作为主要关系表达；此前 B/C 原型不作为替代 Map 的已采纳方向。\n2. 补充 Billboard，参考用户给出的 GitHub repository Views，让用户自行用各种状态与 tag/标签快速筛选 Issue 列表。\n3. 必须兼容 GitHub 与 GitLab，GitLab 明确包括 git.51vr.local。\n4. 当前继续第一张地图的产品与代码方向设计，CLI 强化仍在第二张地图。\n\n具体布局、命名保存、私人/共享权限、平台工作流状态映射、默认首屏及拖拽写回尚未由此确定。本轮记录原则与调研差距，不实施产品代码。\n\n本地原则正文：docs/product/relationship-reading-principles.md。用户指定的 wayfinder/SKILL.md 已加入仅对 wayfinder-graph 生效的上下文入口；通用规划流程不变。",
+          "createdAt": "2026-11-28T14:37:32Z",
+          "includesCreatedEdit": false,
+          "isMinimized": false,
+          "minimizedReason": "",
+          "reactionGroups": [],
+          "url": "https://github.com/parkth1026/wayfinder-graph/issues/10#issuecomment-7240809182",
+          "viewerDidAuthor": true
+        },
+        {
+          "id": "IC_kwDOV-ThVs8AAAABr5leUA",
+          "author": {
+            "login": "parkth1026"
+          },
+          "authorAssociation": "OWNER",
+          "body": "## Resolution 补充 — 用户确认默认浏览入口\n\n2026-11-28（Asia/Shanghai），用户在后续旅程选择中明确：\n\n- 从 Billboard 开始。\n- Billboard 按 Issue 已有的父子/归属层级组织，类似可折叠的 mindmap 目录。\n- 初始优先列出所有根事项，子层级按需展开，不全部铺开。\n- 选定一张 Map 后，进入该 Map 查看关系图。\n\n这使“Billboard 为默认浏览入口，Map 为主要关系表达”成为当前设计约束，替代此前建议的 Issue 优先旅程。同步更新本地产品原则、术语表、首阶段草案及指定 wayfinder 技能的项目上下文。\n\n根事项的确切判定、深层命中保留祖先路径、展开与进入的点击规则、深链/恢复优先序及跨 Map 关系范围仍需设计，未由此一并确认。阅读任务票继续开放，真实 GitLab 样本及验证尚未补齐。不修改产品代码。\n\n本地文档：`docs/product/relationship-reading-principles.md`，`docs/product/2026-11-28-phase1-design-draft.md`；研究补充位于 `docs/research/2026-11-28-map-first-journey-gaps.md` 第 8 节。文件尚未提交/推送。\r\n",
+          "createdAt": "2026-11-28T14:54:39Z",
+          "includesCreatedEdit": false,
+          "isMinimized": false,
+          "minimizedReason": "",
+          "reactionGroups": [],
+          "url": "https://github.com/parkth1026/wayfinder-graph/issues/10#issuecomment-7241031248",
+          "viewerDidAuthor": true
+        },
+        {
+          "id": "IC_kwDOV-ThVs8AAAABr5qw6Q",
+          "author": {
+            "login": "parkth1026"
+          },
+          "authorAssociation": "OWNER",
+          "body": "## Resolution 补充 — Graph 产品命名\n\n2026-11-28（Asia/Shanghai），用户明确将产品关系图视图 Map 改称 Graph。Billboard 仍为默认层级浏览入口；从根事项/目标进入 Graph 阅读关系。\n\n已同步本地 GLOSSARY、产品原则、当前设计草案、研究入口及指定 Wayfinder 技能的本项目上下文。Wayfinder 规划方法的 map、上游 wayfinder:map 标签及现有代码字段保留既有约定；原始研究/HTML/旧原型保留历史证据身份。本轮没有修改产品代码。\n\n同轮用户还确认 GitHub 使用原生关系、GitLab 延续 relation+正文约定；Graph 默认目标全貌加直接外部关系。这两项细节记录在关系语义决策票的本轮进展中。\r\n",
+          "createdAt": "2026-11-28T15:00:18Z",
+          "includesCreatedEdit": false,
+          "isMinimized": false,
+          "minimizedReason": "",
+          "reactionGroups": [],
+          "url": "https://github.com/parkth1026/wayfinder-graph/issues/10#issuecomment-7241117929",
+          "viewerDidAuthor": true
+        }
+      ],
+      "createdAt": "2026-11-28T14:36:21Z",
+      "labels": [
+        {
+          "id": "LA_kwDOV-ThVs8AAAADFid9Vw",
+          "name": "wayfinder:grilling",
+          "description": "Wayfinder planning decision",
+          "color": "7057ff"
+        }
+      ],
+      "number": 10,
+      "parent": {
+        "id": "I_kwDOV-ThVs8AAAABjOgHZQ",
+        "number": 1,
+        "state": "OPEN",
+        "title": "Issue 关系理解工具：产品体验与代码设计",
+        "url": "https://github.com/parkth1026/wayfinder-graph/issues/1"
+      },
+      "state": "CLOSED",
+      "subIssues": {
+        "nodes": [],
+        "totalCount": 0
+      },
+      "title": "Graph 与 Billboard 应遵循什么产品原则？",
+      "updatedAt": "2026-11-28T15:00:18Z",
+      "url": "https://github.com/parkth1026/wayfinder-graph/issues/10",
+      "workflowStatus": {
+        "id": 5,
+        "name": "Done",
+        "category": "completed"
+      }
+    },
+    {
+      "assignees": [],
+      "blockedBy": {
+        "nodes": [
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgT2Q",
+            "number": 4,
+            "state": "OPEN",
+            "title": "Issue 的归属、依赖、范围与状态应如何一致表达？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/4"
+          }
+        ],
+        "totalCount": 1
+      },
+      "blocking": {
+        "nodes": [
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgYTg",
+            "number": 6,
+            "state": "OPEN",
+            "title": "Graph 与 Billboard 应怎样协同阅读？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/6"
+          }
+        ],
+        "totalCount": 1
+      },
+      "body": "## Question\n\n以用户已确认的默认旅程“Billboard 根事项优先、层级按需展开 → 选择目标 → Graph 阅读关系”为约束，如何设计快速筛选、命名视图和返回路径？\n\n筛选命中深层子事项时，应如何保留祖先路径、区分命中与上下文、显示计数？展开层级、阅读正文与进入 Graph 怎样分开，切换与返回保留哪些条件/焦点/位置？\n\n用户已确认 Graph 为产品视图名称，默认显示目标范围全貌及直接外部关系，更远关系按需展开。GitHub 使用原生关系，GitLab 延续 relation 与正文约定；具体一致性规则在关系语义票讨论。\n\n视图保存位置、私人/共享权限仍待决定。不默认支持拖拽写回或平台 Saved Views API 同步。候选交互位于本地 docs/product/2026-11-28-phase1-design-draft.md 第 8 节，尚未逐条确认。\r\n",
+      "closedAt": null,
+      "comments": [
+        {
+          "id": "IC_kwDOV-ThVs8AAAABr6FRGQ",
+          "author": {
+            "login": "parkth1026"
+          },
+          "authorAssociation": "OWNER",
+          "body": "## 用户确认：筛选所有层级，保留祖先路径\n\n2026-11-28（Asia/Shanghai），用户明确确认：“筛选所有层级，保留命中子项的祖先路径”，并要求继续制作 Billboard → Graph → 返回的交互原型，先不修改产品代码。\n\n本地产品原则与设计草案已同步。原型采用手动“展开命中路径”入口，祖先不计入命中，进入 Graph 后保留目标关系全貌并区分命中/上下文。手动还是自动展开、视图保存及全部交互细节尚未获用户评审，本票保持开放。\n\n资产入口记录于 [Graph 与 Billboard 应怎样协同阅读？](https://github.com/parkth1026/wayfinder-graph/issues/6)。\r\n",
+          "createdAt": "2026-11-28T15:33:04Z",
+          "includesCreatedEdit": false,
+          "isMinimized": false,
+          "minimizedReason": "",
+          "reactionGroups": [],
+          "url": "https://github.com/parkth1026/wayfinder-graph/issues/11#issuecomment-7241552153",
+          "viewerDidAuthor": true
+        }
+      ],
+      "createdAt": "2026-11-28T14:36:26Z",
+      "labels": [
+        {
+          "id": "LA_kwDOV-ThVs8AAAADFid9Vw",
+          "name": "wayfinder:grilling",
+          "description": "Wayfinder planning decision",
+          "color": "7057ff"
+        }
+      ],
+      "number": 11,
+      "parent": {
+        "id": "I_kwDOV-ThVs8AAAABjOgHZQ",
+        "number": 1,
+        "state": "OPEN",
+        "title": "Issue 关系理解工具：产品体验与代码设计",
+        "url": "https://github.com/parkth1026/wayfinder-graph/issues/1"
+      },
+      "state": "OPEN",
+      "subIssues": {
+        "nodes": [],
+        "totalCount": 0
+      },
+      "title": "Billboard 的层级筛选、视图保存与 Graph 联动应如何设计？",
+      "updatedAt": "2026-11-28T15:33:04Z",
+      "url": "https://github.com/parkth1026/wayfinder-graph/issues/11",
+      "workflowStatus": {
+        "id": 2,
+        "name": "Backlog",
+        "category": "backlog"
+      }
+    },
+    {
+      "assignees": [],
+      "blockedBy": {
+        "nodes": [],
+        "totalCount": 0
+      },
+      "blocking": {
+        "nodes": [
+          {
+            "id": "I_kwDOV-ThVs8AAAABjOgauQ",
+            "number": 7,
+            "state": "OPEN",
+            "title": "关系理解工具应按什么顺序改进，怎样验证并移交实施？",
+            "url": "https://github.com/parkth1026/wayfinder-graph/issues/7"
+          }
+        ],
+        "totalCount": 1
+      },
+      "body": "## Question\n\n在 Map 为主、Billboard 补充、GitHub/GitLab 双平台兼容的前提下，从获取/启动、连接身份、选择项目、首次得到有用地图，到筛选、连续阅读、恢复与错误处理，哪些旅程缺口影响核心价值，怎样分期验证？\n\n依据当前源码、真实参考页面及官方设计原则整理的事实与建议见本地 docs/research/2026-11-28-map-first-journey-gaps.md。区分已有能力、已证实差距、需要真实用户验证的假设及平台功能差异，不把旧 README 或能力测试声明当作本轮实测。\n\n输出用户认可的旅程优先级与验证方式，不实施产品代码，不把 CLI 强化移回第一张地图。",
+      "closedAt": null,
+      "comments": [
+        {
+          "id": "IC_kwDOV-ThVs8AAAABr5cd5w",
+          "author": {
+            "login": "parkth1026"
+          },
+          "authorAssociation": "OWNER",
+          "body": "## 研究材料已落盘，产品取舍仍开放\n\n在用户确认“Map 为主、Billboard 补充、GitHub/GitLab 兼容”之后，已完成从获取/启动、连接身份、项目定位、首次同步、筛选与视图保存、Map/列表往返、正文来源、更新恢复到窄窗口与键盘路径的源码和官方实践对照。\n\n本地报告：docs/research/2026-11-28-map-first-journey-gaps.md。附 GitHub 实际 Views 的 List/Board 草稿截图、只读 REST 工作流状态证据、代码位置、来源链接、日期和未实测范围。文件当前未推送，不能将路径当作 GitHub 在线正文。\n\n重点建议为：先统一归属/状态/未知的事实，再改善第一次成功使用与常用筛选视图的连续旅程，最后在保留原 Map 的前提下强化局部可读性。该优先级尚未由用户确认，不关闭本票、不形成实施授权。\n\n当前执行环境未取得 git.51vr.local 的原生 glab 凭据，未进行实例登录态兼容验收，不用最新在线 GitLab 文档替代实际套餐和版本能力。",
+          "createdAt": "2026-11-28T14:43:29Z",
+          "includesCreatedEdit": false,
+          "isMinimized": false,
+          "minimizedReason": "",
+          "reactionGroups": [],
+          "url": "https://github.com/parkth1026/wayfinder-graph/issues/12#issuecomment-7240883687",
+          "viewerDidAuthor": true
+        }
+      ],
+      "createdAt": "2026-11-28T14:36:29Z",
+      "labels": [
+        {
+          "id": "LA_kwDOV-ThVs8AAAADFid9Vw",
+          "name": "wayfinder:grilling",
+          "description": "Wayfinder planning decision",
+          "color": "7057ff"
+        }
+      ],
+      "number": 12,
+      "parent": {
+        "id": "I_kwDOV-ThVs8AAAABjOgHZQ",
+        "number": 1,
+        "state": "OPEN",
+        "title": "Issue 关系理解工具：产品体验与代码设计",
+        "url": "https://github.com/parkth1026/wayfinder-graph/issues/1"
+      },
+      "state": "OPEN",
+      "subIssues": {
+        "nodes": [],
+        "totalCount": 0
+      },
+      "title": "从首次启动到持续读图，应优先补齐哪些使用体验？",
+      "updatedAt": "2026-11-28T14:43:29Z",
+      "url": "https://github.com/parkth1026/wayfinder-graph/issues/12",
+      "workflowStatus": {
+        "id": 2,
+        "name": "Backlog",
+        "category": "backlog"
+      }
+    }
+  ]
+}

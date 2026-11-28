@@ -1,0 +1,18 @@
+{
+  "date": "2026-11-28",
+  "skillRepository": "https://github.com/parkth1026/parking-agents",
+  "skillCommit": "4101b063245398ce64cba8ea09cc861f53a9c20f",
+  "skillPath": "skills/matt-skills/engineering/wayfinder/SKILL.md",
+  "files": [
+    {
+      "path": "issues.json",
+      "bytes": 58357,
+      "sha256": "ec282387499dcb4072d56c19c104e66b847ed3a3df50e639e7855b21947afe0e"
+    },
+    {
+      "path": "wayfinder-skill.md",
+      "bytes": 13521,
+      "sha256": "28dee803d9436901d49a6da7ac2b3549123bd3afca340b2230acca7eca47e83b"
+    }
+  ]
+}

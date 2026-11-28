@@ -1,0 +1,2 @@
+# Preserve the user-supplied original exactly, including its line endings.
+*.html -text

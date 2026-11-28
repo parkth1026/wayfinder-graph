@@ -1,0 +1,5 @@
+# Preserve the exact source snapshot bytes recorded by manifest.json.
+source/graph.ts -text
+source/styles.css -text
+# TypeScript stripping intentionally preserves spaces where type declarations were.
+index.html whitespace=-blank-at-eol

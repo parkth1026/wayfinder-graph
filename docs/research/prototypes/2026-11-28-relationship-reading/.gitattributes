@@ -1,0 +1,2 @@
+# Preserve source snapshot bytes for manifest hashes across checkout platforms.
+baseline-source/** -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

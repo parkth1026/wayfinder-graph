@@ -1,0 +1,22 @@
+{
+  "date": "2026-11-28",
+  "browser": "Codex in-app browser",
+  "viewports": [
+    "1280x720",
+    "760x900"
+  ],
+  "observed": [
+    "A unmodified graph and reader modules render the same 12-issue fixture",
+    "B direct scope shows 3 known nodes and 9 hidden nodes",
+    "B upstream changes membership; direct and full scopes remain selectable",
+    "B relation selection shows source evidence while focus remains #103",
+    "Unknown #998 is shown as unknown, not ready",
+    "Cross-map blocker #106 is labelled Map #900",
+    "Graph zoom changes from 54% to 64% after plus",
+    "C shows 3 closed, 2 startable/unclaimed, 6 waiting/unknown within map #100",
+    "C excludes closed #107 and #109 from waiting text",
+    "Variant switching updates URL query",
+    "Narrow view screenshot inspected; viewport reset"
+  ],
+  "errorsDuringFinalGraphAndVariantCheck": []
+}

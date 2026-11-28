@@ -1,0 +1,30 @@
+# Wayfinder Graph 调研资料
+
+归档日期：2026-11-28（Asia/Shanghai）。[完整归档与下次讨论入口](../wayfinder/README.md)包含当前决议、两张规划地图、本地 Issue/评论/依赖快照、技能来源与原型捕获记录。历史材料中“未推送”等状态保留当时语境；当前资料随 `dev-home` 分支归档。
+
+## 代码与产品对照研究
+
+- [仓库目标、竞品与最佳实践调研](./2026-11-28-wayfinder-graph-research.md)：2026-11-28；包括现有实现、Jira 依赖阅读体验、固定提交的 Beads CLI 源码分析、CLI 草案及优化验证建议。
+
+## 用户提供的原始材料
+
+- [Wayfinder 方法与二次开发生态：HTML 原件](./sources/2026-11-28-wayfinder-skills-ecosystem/Wayfinder_Skills_Ecosystem_Research_ZH.html)。
+- [归档说明与 SHA-256](./sources/2026-11-28-wayfinder-skills-ecosystem/README.md)：保留原始来源、证据身份及使用边界；原下载文件未移动或修改。
+
+## 产品与代码设计选读
+
+- [Billboard → Graph → 返回：交互原型](./prototypes/2026-11-28-billboard-graph/README.md)：2026-11-28；可双击离线 HTML，演示根事项、深层筛选祖先路径、关系全貌、依据阅读和往返恢复；GitHub/GitLab 均为模拟来源。
+- [首阶段产品与代码方向草案](../product/2026-11-28-phase1-design-draft.md)：2026-11-28；将研究转成具体旅程、候选范围、代码落点与后置项，仍待讨论。
+- [阅读任务与真实样本对照草案](./2026-11-28-reading-task-baseline.md)：2026-11-28；当前推进的 Wayfinder 决策，含本仓库真实关系、GitLab 待补样本与验证方法。
+- [Graph 与 Billboard：完整使用旅程的体验差距](./2026-11-28-map-first-journey-gaps.md)：2026-11-28；包含后续命名与层级入口决策，早期章节保留研究时的名称；从首次使用到读图、更新恢复和无障碍。
+- [已确认产品原则](../product/relationship-reading-principles.md)：Billboard 为层级浏览入口，Graph 为主要关系表达，兼容 GitHub 与 `git.51vr.local` GitLab；其余方案继续讨论。
+- [第一张地图：产品设计与代码设计参考 Top 3](./2026-11-28-map1-reference-shortlist.md)：2026-11-28；按当前地图范围重新筛选，包含推荐理由、固定提交源码入口和适配边界，供深入阅读后继续讨论。
+- [关系阅读对照原型与分析](./prototypes/2026-11-28-relationship-reading/README.md)：2026-11-28；用相同样例比较现有真实模块、局部聚焦与决策概览，检验参考产品究竟能改善什么，包含启动方式与截图证据。
+
+## 两张独立的讨论地图
+
+- [Issue 关系理解工具：产品体验与代码设计](https://github.com/parkth1026/wayfinder-graph/issues/1)：当前集中推进；讨论人类阅读任务、关系语义、交互与既有代码方向。
+- [CLI 能力强化：地图查询与固定业务能力](https://github.com/parkth1026/wayfinder-graph/issues/8)：独立规划 Agent 命令与程序化业务；本轮仅整理入口，暂不深入。
+- [拆图决议](https://github.com/parkth1026/wayfinder-graph/issues/2)：依据 2026-11-28 用户明确纠正拆分，未借此确认具体功能或技术方案。
+
+归档材料是讨论依据；报告中的建议不自动成为产品决策。开放问题通过地图的原生子事项查询，具体决议保存在对应决策票中。本地路径用于仓库阅读，在线入口为 [dev-home 研究目录](https://github.com/parkth1026/wayfinder-graph/tree/dev-home/docs/research)；本机原型地址仅在本机预览服务运行时有效。
