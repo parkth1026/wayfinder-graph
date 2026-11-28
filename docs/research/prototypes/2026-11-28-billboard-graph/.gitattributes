@@ -1,0 +1,3 @@
+# Preserve the exact source snapshot bytes recorded by manifest.json.
+source/graph.ts -text
+source/styles.css -text

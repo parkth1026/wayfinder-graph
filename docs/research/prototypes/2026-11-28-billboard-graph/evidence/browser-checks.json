@@ -1,0 +1,53 @@
+{
+  "date": "2026-11-28",
+  "kind": "manual browser observations, not production acceptance",
+  "rootCount": 16,
+  "totalSyntheticIssues": 27,
+  "filterSecurity": {
+    "hits": 3,
+    "ancestorContext": 3,
+    "expanded": [
+      100,
+      101,
+      300
+    ]
+  },
+  "graph": {
+    "knownCards": 8,
+    "inside": 5,
+    "directExternal": 3,
+    "unreadable": 1,
+    "furtherExpansionKnownCards": 9
+  },
+  "restore": {
+    "before": {
+      "expanded": [
+        "100",
+        "101",
+        "200",
+        "300"
+      ],
+      "filters": "",
+      "scroll": 150
+    },
+    "after": {
+      "expanded": [
+        "100",
+        "101",
+        "200",
+        "300"
+      ],
+      "filters": "",
+      "scroll": 150
+    },
+    "cameraReentry": "画布 118%"
+  },
+  "gitlab": "simulated Part of/Blocked by/relates_to evidence inspected; no real instance requests",
+  "consoleErrorsObserved": [],
+  "combinedFilters": {
+    "nonexistentQueryHits": 0,
+    "openSecurityAndApiHits": 1,
+    "openSecurityOrApiHits": 4
+  },
+  "offlineFilePreview": "Not run: in-app browser disallows file protocol. HTTP preview checked; single-file resource inlining statically checked."
+}

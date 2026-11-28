@@ -1,0 +1,14 @@
+{
+  "date": "2026-11-28",
+  "head": "50f0f4e06ea8ead0cc29d1e552dc08a19b36c8e3",
+  "files": [
+    {
+      "path": "web-src/graph.ts",
+      "sha256": "56542e90fb8c21f4764341b8f323a29e3c7edade652b74dc2511826348e83091"
+    },
+    {
+      "path": "web-src/styles.css",
+      "sha256": "28082ab0630e97177d82e6530856bc63f4f33fc5502aea74303167419deb3d53"
+    }
+  ]
+}
