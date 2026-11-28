@@ -1,0 +1,25 @@
+<!doctype html>
+<!-- PROTOTYPE: one route, three variants. Existing renderer + two proposals. No product mutation. -->
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Wayfinder · 关系阅读对照原型</title><link rel="stylesheet" href="/current/styles.css"><link rel="stylesheet" href="/prototype.css"></head>
+<body>
+<div class="lab-app">
+ <header class="lab-source"><div><strong>Wayfinder</strong><span class="divider">/</span><span>example / reading-demo</span></div><div class="row"><span class="demo-label">体验原型 · 模拟数据</span><button id="explain" class="quiet small">参考真的更好吗？</button></div></header>
+ <section class="lab-toolbar"><div class="row between"><div><span class="small muted" id="breadcrumb">关系阅读</span><h1 id="focusTitle"></h1></div><button id="reset" class="quiet small">重置样例</button></div><nav class="scenarios" aria-label="阅读任务"><button data-scenario="103">谁阻塞了它</button><button data-scenario="104">跨 Map 的前置</button><button data-scenario="110">未知的外部前置</button><button data-scenario="100">整张地图</button></nav></section>
+ <div class="trial-line"><span id="trialQuestion"></span><span id="trialState" aria-live="polite"></span></div>
+ <main id="prototypeStage"></main>
+ <footer class="prototype-switcher" aria-label="原型方案切换"><button id="prev" aria-label="上一个方案">←</button><button data-variant="A">A · 现有实现</button><button data-variant="B">B · 局部聚焦</button><button data-variant="C">C · 决策概览</button><button id="next" aria-label="下一个方案">→</button><span class="small muted">同一份 12 项样例 · ← / → 切换</span></footer>
+</div>
+<dialog id="comparison" aria-labelledby="comparisonTitle"><header class="row between"><h2 id="comparisonTitle">它们真的比现有产品强吗？</h2><button id="closeComparison">关闭</button></header><div class="comparison-body">
+ <p class="comparison-lead">没有证据证明整体更强。这里比较的是三项具体阅读任务。</p>
+ <p>现有产品已经能做依赖分层、缩放平移、关系跟读、来源查看和返回位置。A 直接使用现有 graph / reader 模块；B 与 C 是供讨论的改动假设。</p>
+ <table><thead><tr><th>参考</th><th>值得借鉴的部分</th><th>本原型让你试什么</th></tr></thead><tbody>
+ <tr><td>Jira Plans</td><td>先确定关系范围，再按方向核实依赖。</td><td>B 中切换直接 / 上游 / 下游；不用先读旁支。</td></tr>
+ <tr><td>RAbdelrhman / wayfinder-map</td><td>当前可接手、受阻、已关闭的状态组织，以及地图 / 表格互补。</td><td>C 中按决策状态阅读，选票后看它等待谁。</td></tr>
+ <tr><td>Scratchboard</td><td>把已有结论、当前问题与其后续影响放在一起。</td><td>C 中直接读结论摘要；选中票能看其后续。</td></tr></tbody></table>
+ <p><b>预期收益：</b>少看无关节点、少在图和弹窗间来回、先知道该核实哪个前置。这些是设计假设；节点数量可算，阅读速度提升仍需你试过才能判断。</p>
+ <p><b>诚实对照：</b>A 的关系信息已经在“阅读焦点 → 关系与来源”里。B 提案的变化是将原因前置并与图并排，减少切换，不把已有能力说成新增。</p>
+ <p>样例故意包含旁支、跨 Map 前置、已关闭前置、未认领决策和缺失的 #998。只用来验证交互，不等于实际仓库数据或已批准领域规则。</p>
+ <div class="comparison-links"><a href="https://support.atlassian.com/jira-software-cloud/docs/view-all-of-an-issues-dependencies-on-your-timeline/" target="_blank" rel="noreferrer">Jira 依赖阅读说明</a><a href="https://github.com/RAbdelrhman/wayfinder-map" target="_blank" rel="noreferrer">wayfinder-map</a><a href="https://github.com/darecstowell/scratchboard#the-wayfinder-view" target="_blank" rel="noreferrer">Scratchboard</a></div>
+ <p class="small muted">研究与原型日期：2026-11-28。只读，无 GitHub 连接，无派发或 CLI。本轮没有做竞品登录实测或阅读效率计时。</p>
+</div></dialog>
+<script type="module" src="/prototype.mjs"></script></body></html>

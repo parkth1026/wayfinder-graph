@@ -1,0 +1,35 @@
+{
+  "description": "Unmodified source snapshots for the current-behavior prototype baseline",
+  "files": [
+    {
+      "sha256": "c7965bd112b0c1b06edaec361ccded43dbe3cbef5e3a35baae24625ac1aa1ef9",
+      "path": "server/graph.ts"
+    },
+    {
+      "sha256": "2f6c971a3cd4a27985bafc4624dd7d9d5667a4433a6bb8e706c1ccdd6a6118e0",
+      "path": "server/relations.ts"
+    },
+    {
+      "sha256": "d521a5d626333751d369aa483d67dbf8762cb0c9f1f4f3b02595b9807ffaa48e",
+      "path": "web/dom.ts"
+    },
+    {
+      "sha256": "56542e90fb8c21f4764341b8f323a29e3c7edade652b74dc2511826348e83091",
+      "path": "web/graph.ts"
+    },
+    {
+      "sha256": "d3b1e73dbde5010e7f345d23333993c731fd1f778eb235028593e79fe9033dff",
+      "path": "web/index.html"
+    },
+    {
+      "sha256": "ffdce617702dabfe21a8713d8ed953a3e25c27398a4c3aaa68211377e5299add",
+      "path": "web/reader.ts"
+    },
+    {
+      "sha256": "28082ab0630e97177d82e6530856bc63f4f33fc5502aea74303167419deb3d53",
+      "path": "web/styles.css"
+    }
+  ],
+  "commit": "50f0f4e06ea8ead0cc29d1e552dc08a19b36c8e3",
+  "date": "2026-11-28"
+}
