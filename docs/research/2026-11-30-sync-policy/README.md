@@ -1,5 +1,7 @@
 # Wayfinder Graph 后端与软件架构：完整方案 v2
 
+**后续版本：[完整后端方案v3](../2026-11-30-backend-proposal-v3/README.md)**已整合三仓研究并完成新一轮对抗审查。下文保留v2当时的内容及证据边界；当前讨论优先看v3。
+
 **当前阅读入口：[完整图解方案](./report.html) · [十五章完整文字方案](./proposal-v2.md) · [可编辑三页图](./sync-policy.drawio)。**
 
 [五角色对抗审查归档](./adversarial-review.md)说明机制来源、适用边界与未运行项；[政策与机制的证据研究](https://github.com/parkth1026/wayfinder-graph/issues/17)为后续架构讨论提供资料，关闭研究不等于采纳整套提案。
@@ -10,7 +12,7 @@
 
 这是完整架构提案，不是已实施或已验收的架构。明确区分用户已确认方向、建议默认与待测参数；内网目标为 `git.51vr.local`，实际政策仍待核验。[验证记录](./verification.md)。
 
-## 初轮研究记录（历史上下文，以 v2 为最新方案）
+## 初轮研究记录（历史上下文，以本节归档时的 v2 为准）
 
 2026-11-30 · 架构讨论稿 · [架构 Map #13](https://github.com/parkth1026/wayfinder-graph/issues/13) · [运行场景与质量目标 #14](https://github.com/parkth1026/wayfinder-graph/issues/14)
 
