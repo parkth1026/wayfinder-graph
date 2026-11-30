@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "slug": "2026-11-30-backend-architecture",
+  "created_at": "2026-11-30T11:39:49Z",
+  "updated_at": "2026-11-30T12:31:27Z",
+  "original_request": "好 所有需要讨论的grilling 单子 都用 [$parking-skills:aes-interview](G:\\GIT\\AI_WorkFlow\\parking-agents-manual\\skills\\workflow\\aes-interview\\SKILL.md) 方式 过一遍 。",
+  "goal_oneline": "明确Node多账号Issue管理服务的功能、后台同步通知、离线写回与私有缓存生命周期，作为后端技术方案比较输入。",
+  "target": null,
+  "stage": "2-prototype",
+  "next_action": "继续后端技术方案讨论：对比平台能力、固定版本CLI合同与提交/存储候选；不实施，跨图依赖保留。",
+  "stage_gates": {
+    "1-interview": {
+      "status": "done",
+      "closed_at": "2026-11-30T12:29:44Z",
+      "self_assessment": {
+        "意图": "已定",
+        "结果": "已定",
+        "边界": "已定",
+        "约束": "已定",
+        "现状": "已定"
+      }
+    },
+    "2-prototype": {
+      "status": "pending"
+    },
+    "3-contract": {
+      "status": "pending"
+    }
+  },
+  "validation": {
+    "status": "invalid",
+    "stale": true,
+    "stale_reason": "3-contract阶段已重开，需重新校验"
+  },
+  "blocked": [],
+  "residual_risk": "实际运行规模、容量/时延、内网配置、逐操作授权、CLI隐藏请求上界与故障恢复均未验；没有产品验收回执，不是实现Ready。",
+  "status": "in_progress",
+  "delivery": {
+    "schema_version": 1,
+    "files": [
+      {
+        "path": "1-interview/context.md",
+        "role": "requirement",
+        "sha256": "555edcbbbd7d67cda121c702d5b3f94589ee6389d3a67543825ec7bceaed9c09"
+      },
+      {
+        "path": "1-interview/facts/cli-transport-feasibility.md",
+        "role": "requirement",
+        "sha256": "8a0e0316d8b7a26ff5f08e19a64499226d37bd9558f8f28a00deb30141a953cd"
+      },
+      {
+        "path": "1-interview/facts/issue-capability-matrix.md",
+        "role": "requirement",
+        "sha256": "e0cfe690c9e3da438040be4b75a82656752ecf4a32e28f3cfc11fbd58595c00d"
+      },
+      {
+        "path": "1-interview/facts/platform-policy-followup.md",
+        "role": "requirement",
+        "sha256": "f2bb9cb1ef48a0e74e1774803b3776bb841c835028a5db93ebbbdabfee5cd653"
+      },
+      {
+        "path": "1-interview/facts/reference-background-mechanisms.md",
+        "role": "requirement",
+        "sha256": "9fd3d3ee19b873e0ab1a4173c63e1529e945b2a28552f40a7f0a737c4e047ce5"
+      },
+      {
+        "path": "1-interview/facts/runtime-auth-cache.md",
+        "role": "requirement",
+        "sha256": "abd5be885618412f475d2adc629b0e3db21734ef136451b03cad1353170a09d0"
+      },
+      {
+        "path": "1-interview/facts/sync-write-contracts.md",
+        "role": "requirement",
+        "sha256": "bc396a5957350ff2a4e2638388e2a85bfa64d32453187eace8893de7b44aef5d"
+      },
+      {
+        "path": "1-interview/facts/validation-infrastructure.md",
+        "role": "requirement",
+        "sha256": "2184df53b02c9985ab9e6a3a94a495c9b77dfccda025690e11dcb8c27720adb8"
+      },
+      {
+        "path": "1-interview/rounds.jsonl",
+        "role": "decision",
+        "sha256": "8d9a859140e411e82bcb2631dfc9e4b6ca1869334c4feea47ef09010cec1856d"
+      },
+      {
+        "path": "dossier.html",
+        "role": "derived"
+      },
+      {
+        "path": "manifest.json",
+        "role": "state"
+      }
+    ],
+    "excluded": []
+  }
+}

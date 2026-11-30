@@ -4,6 +4,8 @@
 
 ## 后端与软件架构调研
 
+- [后端需求访谈：当前用户确认入口](../../.aes-workflow/grilling/2026-11-30-backend-architecture/dossier.html)（[快照](../../.aes-workflow/grilling/2026-11-30-backend-architecture/1-interview/context.md)、[原始问答](../../.aes-workflow/grilling/2026-11-30-backend-architecture/1-interview/rounds.jsonl)）：2026-11-30；四轮aes-interview收敛全量Issue管理、后台/通知、离线写回与缓存生命周期，并补平台能力和CLI合同事实。v3中的未决建议以本次用户回答更新；技术方案/验收尚未冻结，未实施。
+
 - [最新完整后端方案 v3：图解报告](./2026-11-30-backend-proposal-v3/report.html)（[十八章文字](./2026-11-30-backend-proposal-v3/proposal.md)、[对抗审查及修订](./2026-11-30-backend-proposal-v3/review-summary.md)）：2026-11-30；整合三仓机制，补应用契约、授权分区、可恢复提交、CLI边界与未知写入；独立复审后作为讨论基线，未实施或运行验收。
 
 - [gh-dash / Kaneo / wayfinder-maps 后端能力取长补短](./2026-11-30-backend-capabilities/README.md)：2026-11-30；用户指定的三个本地固定版本深读，逐条追踪查询、身份、写入、导入、通知和恢复，附三篇单仓报告及本仓对照；研究建议，未运行或采纳整套架构。
