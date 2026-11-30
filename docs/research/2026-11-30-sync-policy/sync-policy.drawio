@@ -1,0 +1,147 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="app.diagrams.net" modified="2026-11-30T00:00:00Z" agent="Wayfinder research" version="24.0.0">
+  <diagram id="01 实例政策分档" name="01 实例政策分档">
+    <mxGraphModel dx="960" dy="600" grid="1" gridSize="4" page="1" pageScale="1" pageWidth="960" pageHeight="600" background="#f5f5f5">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="connection" value="连接身份已绑定&#10;平台 · 主机 · 身份" style="whiteSpace=wrap;html=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#2d3142;strokeColor=#2d3142;fillColor=#ffffff;rounded=1;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="360" y="40" width="240" height="64" />
+        </mxCell>
+        <mxCell id="decision" value="按平台与政策证据&#10;选择同步档位" style="whiteSpace=wrap;html=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#2d3142;strokeColor=#2d3142;fillColor=#ffffff;rounded=1;arcSize=8;rhombus;rounded=0;fillColor=#fcf0e9;strokeColor=#eb6c36;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="336" y="144" width="288" height="160" />
+        </mxCell>
+        <mxCell id="github" value="公网合规档&#10;串行起步 · 资源桶预算&#10;条件验证 · 等待下限" style="whiteSpace=wrap;html=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#2d3142;strokeColor=#2d3142;fillColor=#ffffff;rounded=1;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="40" y="344" width="240" height="96" />
+        </mxCell>
+        <mxCell id="internal" value="内网体验档（核验后）&#10;git.51vr.local&#10;按目标延迟与负载余量调优" style="whiteSpace=wrap;html=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#2d3142;strokeColor=#2d3142;fillColor=#ffffff;rounded=1;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="360" y="344" width="240" height="96" />
+        </mxCell>
+        <mxCell id="unknown" value="未知配置保守档&#10;有界串行 · 按需检查" style="whiteSpace=wrap;html=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#2d3142;strokeColor=#2d3142;fillColor=#ffffff;rounded=1;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="680" y="344" width="240" height="96" />
+        </mxCell>
+        <mxCell id="common" value="共同底座：缓存 · 去重 · 完整性 · 退避" style="whiteSpace=wrap;html=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#2d3142;strokeColor=#2d3142;fillColor=#ffffff;rounded=1;arcSize=8;fillColor=#ececec;strokeColor=#4f5d75;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="240" y="484" width="480" height="64" />
+        </mxCell>
+        <mxCell id="edge-0" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;endArrow=block;endFill=1;strokeColor=#4f5d75;fontColor=#4f5d75;fontSize=12;labelBackgroundColor=#f5f5f5;" edge="1" source="connection" target="decision" parent="1">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="edge-1" value="github.com" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;endArrow=block;endFill=1;strokeColor=#4f5d75;fontColor=#4f5d75;fontSize=12;labelBackgroundColor=#f5f5f5;exitX=0;exitY=0.5;entryX=0.5;entryY=0;" edge="1" source="decision" target="github" parent="1">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="edge-2" value="自建 · 已核验" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;endArrow=block;endFill=1;strokeColor=#4f5d75;fontColor=#4f5d75;fontSize=12;labelBackgroundColor=#f5f5f5;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" source="decision" target="internal" parent="1">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="edge-3" value="配置证据不足" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;endArrow=block;endFill=1;strokeColor=#4f5d75;fontColor=#4f5d75;fontSize=12;labelBackgroundColor=#f5f5f5;exitX=1;exitY=0.5;entryX=0.5;entryY=0;" edge="1" source="decision" target="unknown" parent="1">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="edge-4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;endArrow=block;endFill=1;strokeColor=#4f5d75;fontColor=#4f5d75;fontSize=12;labelBackgroundColor=#f5f5f5;exitX=0.5;exitY=1;entryX=0;entryY=0.5;" edge="1" source="github" target="common" parent="1">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="edge-5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;endArrow=block;endFill=1;strokeColor=#4f5d75;fontColor=#4f5d75;fontSize=12;labelBackgroundColor=#f5f5f5;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" source="internal" target="common" parent="1">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="edge-6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;endArrow=block;endFill=1;strokeColor=#4f5d75;fontColor=#4f5d75;fontSize=12;labelBackgroundColor=#f5f5f5;exitX=0.5;exitY=1;entryX=1;entryY=0.5;" edge="1" source="unknown" target="common" parent="1">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="02 缓存与请求调度" name="02 缓存与请求调度">
+    <mxGraphModel dx="960" dy="600" grid="1" gridSize="4" page="1" pageScale="1" pageWidth="960" pageHeight="600" background="#f5f5f5">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="ui" value="自有界面&#10;正文 · 评论 · 关系" style="whiteSpace=wrap;html=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#2d3142;strokeColor=#2d3142;fillColor=#ffffff;rounded=1;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="40" y="64" width="200" height="88" />
+        </mxCell>
+        <mxCell id="cache" value="身份隔离的持久缓存&#10;内容 · 游标 · 验证器" style="whiteSpace=wrap;html=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#2d3142;strokeColor=#2d3142;fillColor=#ffffff;rounded=1;arcSize=8;fillColor=#fcf0e9;strokeColor=#eb6c36;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="360" y="64" width="240" height="88" />
+        </mxCell>
+        <mxCell id="scheduler" value="Node 策略调度器&#10;热度 · 去重 · 优先级 · 预算&#10;限流时暂停对应队列" style="whiteSpace=wrap;html=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#2d3142;strokeColor=#2d3142;fillColor=#ffffff;rounded=1;arcSize=8;fillColor=#fcf0e9;strokeColor=#eb6c36;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="40" y="288" width="240" height="96" />
+        </mxCell>
+        <mxCell id="cli" value="身份绑定的 CLI 适配器&#10;gh api / glab api&#10;保留状态、分页与限流头" style="whiteSpace=wrap;html=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#2d3142;strokeColor=#2d3142;fillColor=#ffffff;rounded=1;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="360" y="288" width="240" height="96" />
+        </mxCell>
+        <mxCell id="upstream" value="GitHub / GitLab API&#10;逐页计账 · 限流冷却" style="whiteSpace=wrap;html=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#2d3142;strokeColor=#2d3142;fillColor=#ffffff;rounded=1;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="680" y="288" width="240" height="96" />
+        </mxCell>
+        <mxCell id="policy" value="实例政策 + 用户 / 主机预算&#10;多账号共享主机协调，缓存按身份隔离" style="whiteSpace=wrap;html=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#2d3142;strokeColor=#2d3142;fillColor=#ffffff;rounded=1;arcSize=8;fillColor=#ececec;strokeColor=#4f5d75;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="40" y="448" width="400" height="64" />
+        </mxCell>
+        <mxCell id="edge-0" value="缓存读取" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;endArrow=block;endFill=1;strokeColor=#4f5d75;fontColor=#4f5d75;fontSize=12;labelBackgroundColor=#f5f5f5;exitX=1;exitY=0.28;entryX=0;entryY=0.28;" edge="1" source="ui" target="cache" parent="1">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="edge-1" value="立即呈现" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;endArrow=block;endFill=1;strokeColor=#4f5d75;fontColor=#4f5d75;fontSize=12;labelBackgroundColor=#f5f5f5;strokeColor=#eb6c36;exitX=0;exitY=0.72;entryX=1;entryY=0.72;" edge="1" source="cache" target="ui" parent="1">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="edge-2" value="到期检查 / 变更信号" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;endArrow=block;endFill=1;strokeColor=#4f5d75;fontColor=#4f5d75;fontSize=12;labelBackgroundColor=#f5f5f5;dashed=1;exitX=0.5;exitY=1;entryX=0.42;entryY=0;" edge="1" source="ui" target="scheduler" parent="1">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="edge-3" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;endArrow=block;endFill=1;strokeColor=#4f5d75;fontColor=#4f5d75;fontSize=12;labelBackgroundColor=#f5f5f5;" edge="1" source="scheduler" target="cli" parent="1">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="edge-4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;endArrow=block;endFill=1;strokeColor=#4f5d75;fontColor=#4f5d75;fontSize=12;labelBackgroundColor=#f5f5f5;strokeColor=#2e5aa8;" edge="1" source="cli" target="upstream" parent="1">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="edge-5" value="经 Node 核验提交" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;endArrow=block;endFill=1;strokeColor=#4f5d75;fontColor=#4f5d75;fontSize=12;labelBackgroundColor=#f5f5f5;dashed=1;exitX=0.5;exitY=0;entryX=0.5;entryY=1;" edge="1" source="upstream" target="cache" parent="1">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="edge-6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;endArrow=block;endFill=1;strokeColor=#4f5d75;fontColor=#4f5d75;fontSize=12;labelBackgroundColor=#f5f5f5;exitX=0.5;exitY=0;entryX=0.83;entryY=1;" edge="1" source="policy" target="scheduler" parent="1">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="03 资源一致提交与恢复" name="03 资源一致提交与恢复">
+    <mxGraphModel dx="960" dy="600" grid="1" gridSize="4" page="1" pageScale="1" pageWidth="960" pageHeight="600" background="#f5f5f5">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="stored" value="已提交的一致版本&#10;缓存读取与请求的基准" style="whiteSpace=wrap;html=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#2d3142;strokeColor=#2d3142;fillColor=#ffffff;rounded=1;arcSize=8;fillColor=#ececec;strokeColor=#4f5d75;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="40" y="64" width="240" height="80" />
+        </mxCell>
+        <mxCell id="request" value="执行请求&#10;使用匹配的已提交验证器" style="whiteSpace=wrap;html=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#2d3142;strokeColor=#2d3142;fillColor=#ffffff;rounded=1;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="360" y="64" width="240" height="80" />
+        </mxCell>
+        <mxCell id="staging" value="暂存 / 核验响应&#10;不提前确认新ETag已处理" style="whiteSpace=wrap;html=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#2d3142;strokeColor=#2d3142;fillColor=#ffffff;rounded=1;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="680" y="64" width="240" height="80" />
+        </mxCell>
+        <mxCell id="ready" value="本提交单位齐备？&#10;内容 · 校验 · 完整状态" style="whiteSpace=wrap;html=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#2d3142;strokeColor=#2d3142;fillColor=#ffffff;rounded=1;arcSize=8;rhombus;rounded=0;fillColor=#fcf0e9;strokeColor=#eb6c36;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="680" y="240" width="240" height="128" />
+        </mxCell>
+        <mxCell id="retain" value="保留已提交版本&#10;未完成集合标为部分" style="whiteSpace=wrap;html=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#2d3142;strokeColor=#2d3142;fillColor=#ffffff;rounded=1;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="360" y="264" width="240" height="80" />
+        </mxCell>
+        <mxCell id="retry" value="继续加载或重试&#10;受预算与冷却约束" style="whiteSpace=wrap;html=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#2d3142;strokeColor=#2d3142;fillColor=#ffffff;rounded=1;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="40" y="264" width="240" height="80" />
+        </mxCell>
+        <mxCell id="commit" value="一致提交，再通知界面&#10;内容 · 游标 · 验证器 · 状态" style="whiteSpace=wrap;html=0;fontFamily=Microsoft YaHei;fontSize=16;fontColor=#2d3142;strokeColor=#2d3142;fillColor=#ffffff;rounded=1;arcSize=8;fillColor=#fcf0e9;strokeColor=#eb6c36;" vertex="1" parent="1">
+          <mxGeometry as="geometry" x="680" y="448" width="240" height="80" />
+        </mxCell>
+        <mxCell id="edge-0" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;endArrow=block;endFill=1;strokeColor=#4f5d75;fontColor=#4f5d75;fontSize=12;labelBackgroundColor=#f5f5f5;" edge="1" source="stored" target="request" parent="1">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="edge-1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;endArrow=block;endFill=1;strokeColor=#4f5d75;fontColor=#4f5d75;fontSize=12;labelBackgroundColor=#f5f5f5;" edge="1" source="request" target="staging" parent="1">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="edge-2" value="匹配表示与状态" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;endArrow=block;endFill=1;strokeColor=#4f5d75;fontColor=#4f5d75;fontSize=12;labelBackgroundColor=#f5f5f5;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" source="staging" target="ready" parent="1">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="edge-3" value="否" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;endArrow=block;endFill=1;strokeColor=#4f5d75;fontColor=#4f5d75;fontSize=12;labelBackgroundColor=#f5f5f5;exitX=0;exitY=0.5;entryX=1;entryY=0.5;" edge="1" source="ready" target="retain" parent="1">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="edge-4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;endArrow=block;endFill=1;strokeColor=#4f5d75;fontColor=#4f5d75;fontSize=12;labelBackgroundColor=#f5f5f5;" edge="1" source="retain" target="retry" parent="1">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="edge-5" value="后续调度" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;endArrow=block;endFill=1;strokeColor=#4f5d75;fontColor=#4f5d75;fontSize=12;labelBackgroundColor=#f5f5f5;dashed=1;exitX=0.5;exitY=0;entryX=0.5;entryY=1;" edge="1" source="retry" target="request" parent="1">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="edge-6" value="是" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;endArrow=block;endFill=1;strokeColor=#4f5d75;fontColor=#4f5d75;fontSize=12;labelBackgroundColor=#f5f5f5;strokeColor=#eb6c36;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" source="ready" target="commit" parent="1">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

@@ -1,0 +1,226 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>Wayfinder Graph · 后端与软件架构完整方案 v2</title><style>
+:root{--paper:#f5f5f5;--paper-2:#ececec;--ink:#2d3142;--muted:#4f5d75;--soft:#7a8399;--rule:rgba(45,49,66,.12);--rule-solid:#bfc0c0;--accent:#eb6c36;--accent-tint:rgba(235,108,54,.08);--link:#2e5aa8;--sans:Geist,"Microsoft YaHei","PingFang SC",sans-serif;--mono:"Geist Mono",Consolas,monospace;--serif:"Instrument Serif","Noto Serif SC","Songti SC",serif}
+*{box-sizing:border-box}html{scroll-behavior:auto}body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:16px;line-height:1.8}main{max-width:1184px;margin:auto;padding:56px 40px 48px}a{color:var(--link);text-decoration-thickness:1px;text-underline-offset:4px}a:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--link);outline-offset:4px}h1,h2,h3,p{margin:0}h1{font-family:var(--serif);font-size:40px;font-weight:400;line-height:1.4;letter-spacing:-.02em;margin:20px 0}h2{font-size:28px;line-height:1.5;font-weight:600;margin-bottom:16px}h3{font-size:20px;margin-bottom:12px}p+p{margin-top:12px}.eyebrow,.meta,.num{font-family:var(--mono)}.eyebrow{font-size:12px;letter-spacing:.12em;color:var(--muted)}.meta{font-size:12px;color:var(--muted)}.hero{border-top:4px solid var(--ink);padding-top:20px;padding-bottom:36px}.hero .lead{font-size:24px;line-height:1.65;max-width:960px}.accent{color:#ad4214}.intro{display:grid;grid-template-columns:1.6fr 1fr;gap:40px;margin-top:28px}.status{border-left:3px solid var(--accent);padding:4px 0 4px 20px;font-size:16px}.status strong{display:block}.nav{display:flex;flex-wrap:wrap;gap:12px 24px;padding:16px 0;border-block:1px solid var(--rule);margin-bottom:40px;font-size:16px}section{margin-top:48px;scroll-margin-top:24px}.section-head{display:flex;gap:20px;align-items:baseline}.num{color:var(--accent);font-size:16px}.deck{color:var(--muted);max-width:960px;margin-bottom:20px}.note{border-left:3px solid var(--rule-solid);padding:12px 20px;background:white;margin:20px 0}.note.focal{border-left-color:var(--accent);background:var(--accent-tint)}.tag{display:inline-block;font-size:12px;padding:0 8px;border:1px solid var(--rule-solid);margin-right:8px;border-radius:4px;color:var(--muted)}.tag.proposal{border-color:var(--accent);color:#ad4214}.figure-wrap{overflow:auto;max-width:100%;border-block:1px solid var(--rule);padding:12px 0;background:var(--paper)}figure{margin:20px 0}svg{display:block;width:100%;min-width:768px;height:auto}svg text{font-family:var(--sans);font-size:16px;fill:var(--ink)}svg .sub{font-size:12px;fill:var(--muted)}svg .tech{font-family:var(--mono);font-size:12px;fill:var(--muted)}svg .legend{font-size:12px;fill:var(--muted)}svg .edge{fill:none;stroke:var(--muted);stroke-width:1.2;marker-end:url(#policy-arrow)}svg .node{fill:#fff;stroke:var(--ink);stroke-width:1}svg .focal-node{fill:var(--accent-tint);stroke:var(--accent);stroke-width:1.2}svg .store{fill:var(--paper-2);stroke:var(--muted)}figcaption{font-size:12px;color:var(--muted);margin-top:8px}.table-wrap{overflow:auto;max-width:100%;max-height:680px;border:1px solid var(--rule);border-radius:4px;margin:24px 0;container-type:inline-size}table{border-collapse:separate;border-spacing:0;width:100%;min-width:880px;font-size:16px;line-height:1.7}caption{text-align:left;padding:16px 20px;font-size:16px;font-weight:600;background:white}th,td{padding:16px 20px;text-align:left;vertical-align:top;border-top:1px solid var(--rule)}thead{position:sticky;inset-block-start:0;z-index:2}thead th{background:var(--paper-2);font-size:16px}tbody th{position:sticky;inset-inline-start:0;min-width:144px;background:var(--paper);z-index:1}td{min-width:224px;background:#fff}.twocol{display:grid;grid-template-columns:1.12fr .88fr;gap:28px}.panel{background:#fff;border:1px solid var(--rule);padding:24px;border-radius:4px}.panel p,.panel li{font-size:16px}ul,ol{padding-left:24px;margin:12px 0}li+li{margin-top:8px}code{font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}strong{font-weight:600}.formula{font-size:24px;line-height:1.6;padding:20px 24px;border-block:1px solid var(--rule-solid);margin:20px 0}.sources{columns:2;column-gap:40px;font-size:12px;line-height:1.9}.sources li{break-inside:avoid;margin-bottom:12px}.sources a{overflow-wrap:anywhere}.foot{margin-top:48px;border-top:1px solid var(--rule-solid);padding-top:20px;color:var(--muted);font-size:12px}.screen-example{font-size:16px;line-height:2;background:white;border:1px solid var(--rule);border-radius:4px;padding:20px 24px}.screen-example span{display:block}.back{font-size:12px;text-align:right;margin-top:24px}@media(max-width:760px){main{padding:28px 20px}h1{font-size:32px}.hero .lead{font-size:20px}h2{font-size:24px}.intro,.twocol{grid-template-columns:1fr;gap:20px}.sources{columns:1}.section-head{gap:12px}section{margin-top:36px}.nav{gap:8px 16px}}@media print{body{background:white;font-size:12px}main{max-width:none;padding:0}h1{font-size:28px}h2{font-size:24px}.hero .lead{font-size:20px}.nav,.back{display:none}.figure-wrap,.table-wrap{overflow:visible;max-height:none}table{min-width:0;font-size:12px}td{min-width:0}th,td{padding:8px}svg{min-width:0}thead,tbody th{position:static}figure,.panel{break-inside:avoid}.sources{columns:2}a{color:inherit}section{margin-top:28px}}
+h2{overflow-wrap:anywhere}section>p{margin-top:16px}section>ol,section>ul{margin-block:20px}td{overflow-wrap:anywhere}.version-note{margin-top:24px;border-left:3px solid var(--accent);padding:12px 20px;background:white}.table-wrap caption{font-weight:400;color:var(--muted)}@media print{.table-wrap{max-height:none}tbody th{min-width:0}} h2{overflow-wrap:anywhere}section>p{margin-top:16px}section>ol,section>ul{margin-block:20px}td{overflow-wrap:anywhere}.version-note{margin-top:24px;border-left:3px solid var(--accent);padding:12px 20px;background:white}.table-wrap caption{font-weight:400;color:var(--muted)}@media print{.table-wrap{max-height:none}tbody th{min-width:0}} </style></head><body><main id="top">
+<header class="hero"><p class="eyebrow">WAYFINDER GRAPH / COMPLETE PROPOSAL V2 / 2026-11-30</p><h1>一个常驻入口，<br><span style="display:inline-block">自己的 Issue 管理</span><span style="display:inline-block">与同步服务。</span></h1><p class="lead">Node 统一协调，多账号隔离；缓存先呈现；<br><span class="accent">按平台政策刷新，按一致提交恢复。</span></p><div class="intro"><p>正文、评论和关系由自己的界面完整呈现与管理；API 传输优先使用 gh / glab。一个服务入口支持多窗口，关闭窗口后仍可维护约定的后台工作集。</p><aside class="status"><strong>v2 · 对抗审查后整合提案</strong>已补充配额作用域、轮询下限、后台维护范围、验证器提交、写入与权限语义。产品代码未实施，参数和内网实际限额尚未验收。</aside></div><div class="version-note">三张图 + 十五个方案章节。<strong>下文既包括已确认方向，也包括明确标注的建议默认与待测参数。</strong>“完整方案”描述职责、流程与失败行为，不表示已经证明最优。</div></header>
+<nav class="nav" aria-label="完整方案目录"><a href="#section-1">01 总体方案</a><a href="#runtime">02 服务架构</a><a href="#section-3">03 账号权限</a><a href="#section-4">04 读取状态</a><a href="#section-5">05 常驻范围</a><a href="#profiles">06 平台政策</a><a href="#section-7">07 增量校准</a><a href="#commit">08 一致提交</a><a href="#section-9">09 调度与CLI</a><a href="#section-10">10 写入管理</a><a href="#section-11">11 恢复与存储</a><a href="#section-12">12 质量目标</a><a href="#section-13">13 演进顺序</a><a href="#evidence">14 最佳实践来源</a><a href="#section-15">15 审查修订</a></nav><p>2026-11-30 · 对抗审查后整合 · <strong>架构提案，未实施、未完成运行验收</strong></p>
+<p>归属：<a href="https://github.com/parkth1026/wayfinder-graph/issues/13">后端与软件架构</a>。本方案继续服务于<a href="https://github.com/parkth1026/wayfinder-graph/issues/14">运行场景与质量目标</a>的讨论，不代表该决策票已经解决。<a href="./report.html">图解阅读版</a>包含策略、运行和一致提交三张图。</p>
+<section id="section-1"><div class="section-head"><span class="num">01</span><h2>总体方案</h2></div>
+<p><strong>沿现有 Node 演进：一个本机常驻服务入口，按账号隔离数据与任务，共用请求协调；自己的界面管理 Issue，缓存先返回，上游按需验证；GitHub 与自建 GitLab 使用不同政策配置。</strong></p>
+<ul>
+<li>正文、评论、关系在自己的界面查看与操作，经 API 获取，不嵌入 GitHub/GitLab 网页。</li>
+<li>用户启动一次服务，窗口关闭后服务继续运行；多账号同时可用，窗口切换不改变其他窗口的身份。</li>
+<li>保留现有 Hub 与身份后端的演进路径。统一入口不要求合并成一个 OS 进程。</li>
+<li>数据传输优先采用 <code>gh api</code> / <code>glab api</code>；Node 继续拥有缓存、调度、重试、持久化和状态解释。</li>
+<li>同步目标为<strong>有条件的最终收敛</strong>：权限稳定、服务恢复、约定范围校准能够完成时，修正遗漏与删除。不承诺普通列表 API 提供一致快照、零遗漏或始终实时。</li>
+<li>本轮确定职责与失败行为；具体刷新周期、并发、容量和后台维护期限仍是待确认参数。完整提案不等于已定标配置。</li>
+</ul>
+</section>
+<section id="runtime"><div class="section-head"><span class="num">02</span><h2>服务边界与组件</h2></div>
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="v2-table-1"><table><caption id="v2-table-1">方案对照 1</caption><thead><tr><th scope="col">组件</th><th scope="col">职责</th><th scope="col">边界</th></tr></thead><tbody>
+<tr><th scope="row">托盘与启动器</th><td>单次启动、复用服务、显示状态、打开窗口、显式退出</td><td>关窗不等于退出；不在窗口内承担唯一同步循环</td></tr>
+<tr><th scope="row">本机 Hub</th><td>连接目录、窗口路由、身份后端生命周期、服务总体状态</td><td>默认仅本机访问；UI/本地写入接口检查会话与来源</td></tr>
+<tr><th scope="row">身份上下文</th><td>绑定 provider、规范化 host、已验证远端 user ID、凭据槽、缓存命名空间</td><td>账号隔离不等于配额隔离；同用户不同 token 仍可能共享额度</td></tr>
+<tr><th scope="row">Issue 应用服务</th><td>正文/评论/关系查询、管理操作、远端能力映射、结果归一化</td><td>返回加载与权限状态；不能把错误变成空评论或空关系</td></tr>
+<tr><th scope="row">同步协调器</th><td>资源到期、热度、去重、优先级、页级调度、校准与恢复</td><td>不绕过统一出口；写操作和手动刷新同样受政策约束</td></tr>
+<tr><th scope="row">请求预算协调器</th><td>认证主体与资源桶配额、主机保护、冷却、账号公平性</td><td>全局协调的是规则，不是把所有账号额度合成一个桶</td></tr>
+<tr><th scope="row">Provider / CLI 适配器</th><td>GitHub、GitLab 差异；绑定身份执行 API；保留状态头与分页</td><td>不自行持有第二套不透明 TTL 缓存或无限翻页重试</td></tr>
+<tr><th scope="row">持久化层</th><td>实体、响应表示、游标、验证器、完整度、操作状态的可恢复提交</td><td>先修提交边界；数据库选择后置，暂不强制迁移 SQLite</td></tr>
+</tbody></table></div>
+<p>Node 的外部接口使用明确运行时校验，不能仅依赖 TypeScript 类型。前端订阅本地状态变化可继续使用现有 SSE；多个窗口共享数据与刷新任务，保留各自浏览状态。</p>
+<figure><div class="figure-wrap" tabindex="0" role="region" aria-label="缓存与请求调度架构，可横向滚动"><svg viewBox="0 0 960 600" role="img" aria-labelledby="runtime-title runtime-desc"><title id="runtime-title">缓存优先的统一请求路径</title><desc id="runtime-desc">自有界面先读取隔离缓存；过期检查交给 Node 策略调度器，经已绑定身份的 gh 或 glab 访问平台。200 更新内容，304 更新检查时间，限流暂停对应队列。调度器统一受实例政策和预算约束。</desc>
+<defs><marker id="runtime-arrow" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0 0 L8 3 L0 6Z" fill="#4f5d75"/></marker><marker id="runtime-arrow-accent" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0 0 L8 3 L0 6Z" fill="#eb6c36"/></marker><marker id="runtime-arrow-link" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0 0 L8 3 L0 6Z" fill="#2e5aa8"/></marker></defs>
+<path d="M240 88 H360" fill="none" stroke="#4f5d75" marker-end="url(#runtime-arrow)"/><path d="M360 128 H240" fill="none" stroke="#eb6c36" marker-end="url(#runtime-arrow-accent)"/>
+<path d="M140 152 V288" fill="none" stroke="#4f5d75" stroke-dasharray="4,4" marker-end="url(#runtime-arrow)"/>
+<path d="M280 328 H360" fill="none" stroke="#4f5d75" marker-end="url(#runtime-arrow)"/><path d="M600 328 H680" fill="none" stroke="#2e5aa8" marker-end="url(#runtime-arrow-link)"/>
+<path d="M800 288 V216 Q800 208 792 208 H488 Q480 208 480 200 V152" fill="none" stroke="#4f5d75" stroke-dasharray="4,4" marker-end="url(#runtime-arrow)"/>
+<path d="M240 448 V384" fill="none" stroke="#4f5d75" marker-end="url(#runtime-arrow)"/>
+<rect x="264" y="64" width="72" height="16" fill="#f5f5f5"/><text class="sub" x="300" y="76" text-anchor="middle">缓存读取</text>
+<rect x="264" y="136" width="72" height="16" fill="#f5f5f5"/><text class="sub" x="300" y="148" text-anchor="middle">立即呈现</text>
+<rect x="148" y="200" width="144" height="24" fill="#f5f5f5"/><text class="sub" x="156" y="216">到期检查 / 变更信号</text>
+<rect x="568" y="184" width="144" height="16" fill="#f5f5f5"/><text class="tech" x="640" y="196" text-anchor="middle">经 Node 核验提交</text>
+<rect class="node" x="40" y="64" width="200" height="88" rx="8"/><text x="140" y="100" text-anchor="middle">自有界面</text><text class="sub" x="140" y="128" text-anchor="middle">正文 · 评论 · 关系</text>
+<rect class="focal-node" x="360" y="64" width="240" height="88" rx="8"/><text x="480" y="100" text-anchor="middle">身份隔离的持久缓存</text><text class="sub" x="480" y="128" text-anchor="middle">内容 · 游标 · 验证器</text>
+<rect class="focal-node" x="40" y="288" width="240" height="96" rx="8"/><text x="160" y="320" text-anchor="middle">Node 策略调度器</text><text class="sub" x="160" y="344" text-anchor="middle">热度 · 去重 · 优先级 · 预算</text><text class="sub" x="160" y="364" text-anchor="middle">限流时暂停对应范围的队列</text>
+<rect class="node" x="360" y="288" width="240" height="96" rx="8"/><text x="480" y="320" text-anchor="middle">身份绑定的 CLI 适配器</text><text class="tech" x="480" y="344" text-anchor="middle">gh api / glab api</text><text class="sub" x="480" y="364" text-anchor="middle">保留状态、分页与限流头</text>
+<rect class="node" x="680" y="288" width="240" height="96" rx="8"/><text x="800" y="320" text-anchor="middle">GitHub / GitLab API</text><text class="sub" x="800" y="344" text-anchor="middle">每页请求都占用调度机会</text><text class="sub" x="800" y="364" text-anchor="middle">429 / 限流 403 → 冷却</text>
+<rect class="store" x="40" y="448" width="400" height="64" rx="8"/><text x="240" y="476" text-anchor="middle">实例政策 + 用户 / 主机预算</text><text class="sub" x="240" y="496" text-anchor="middle">多账号共享主机协调，缓存仍按身份隔离</text>
+<text class="sub" x="520" y="460">200：暂存并完成一致提交</text><text class="sub" x="520" y="484">304：须匹配已提交的内容表示</text><text class="sub" x="520" y="508">未完成分页：保留“部分加载”状态</text>
+<line x1="40" y1="540" x2="920" y2="540" stroke="#bfc0c0"/><text class="legend" x="40" y="568">图例：实线＝读取或请求　虚线＝后台检查 / 结果回写　蓝色＝上游 API　橙色＝关键职责</text><text class="legend" x="40" y="588">省略：写操作、凭据获取、分页重试和 webhook 的细节；详见下文。</text>
+</svg></div><figcaption>缓存与请求调度架构 · 文档图 960 × 600 · 架构提案，未实施。</figcaption></figure>
+</section>
+<section id="section-3"><div class="section-head"><span class="num">03</span><h2>账号与权限</h2></div>
+<p><strong>缓存身份键：平台 + 主机 + 已验证远端用户 ID + 资源；请求表示再加入方法、路径、查询参数、Accept 等影响结果的维度。</strong>凭据槽用于选择具体授权，权限变化时重新核验；换凭据不假定权限完全相同。</p>
+<p>CLI 子进程使用显式环境：清理继承的冲突 token 变量，再注入所选身份；不依赖全局 active account 切换，也不把 <code>--hostname</code> 当同主机账号选择器。凭据由安全凭据设施管理，不写入一般缓存、命令参数或诊断日志。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="v2-table-2"><table><caption id="v2-table-2">方案对照 2</caption><thead><tr><th scope="col">情况</th><th scope="col">建议行为</th></tr></thead><tbody>
+<tr><th scope="row">身份已知、远端可用</th><td>正常读取缓存、后台核验授权和内容</td></tr>
+<tr><th scope="row">断网，当前授权未知</th><td>可展示该身份上次可见的历史副本，标明时间与离线状态；不称为刚刚验证</td></tr>
+<tr><th scope="row">token 失效</th><td>暂停该身份任务，提示重新认证；不自动切到其他账号</td></tr>
+<tr><th scope="row">确认资源不可访问</th><td>当前会话隐藏相应私有内容，保留不可访问占位；留存与清除策略单列设置，尚待产品确认</td></tr>
+<tr><th scope="row">404 / 403 原因未明</th><td>区分资源权限、端点能力、身份失效和限流；不直接当删除</td></tr>
+<tr><th scope="row">注销 / 移除连接</th><td>停止任务、释放身份状态；磁盘副本是否保留由明确的留存规则决定</td></tr>
+</tbody></table></div>
+<p>以上是建议默认行为；离线展示和明确撤权后的留存属于产品政策，不能从 HTTP 缓存规范自动推导。</p>
+</section>
+<section id="section-4"><div class="section-head"><span class="num">04</span><h2>读取流程与状态契约</h2></div>
+<ol>
+<li>界面打开 Issue，Node 按身份查询持久缓存，立即返回已有正文、评论和关系；没有缓存时返回加载状态并发起读取。</li>
+<li>正文、评论、关系分别返回 <code>lastCheckedAt</code>、<code>lastChangedAt</code>、<code>completeness</code> 和 <code>refreshState</code>。评论分页位置与完整校准时间另记。</li>
+<li>只有到期、明确失效、用户刷新或 webhook 提示才入队；同一身份、同一请求表示合并在途任务。</li>
+<li>正文或评论首页先完成即可展示；其他子资源继续加载。一个子资源失败不阻塞已有正文，也不把整条 Issue 标成最新。</li>
+<li>新结果提交后，通知所有订阅窗口。关闭窗口取消其不再需要的未开始预取；共享任务仍有消费者则继续。</li>
+</ol>
+<p>建议状态为：未缓存、已缓存/待验证、检查中、部分加载、完整、离线、受限/冷却、不可访问、失败。完整度与新鲜度是两个维度；“全部评论已加载”不等于“评论刚检查过”。缓存读命中不会更新远端检查时间。</p>
+</section>
+<section id="section-5"><div class="section-head"><span class="num">05</span><h2>常驻时维护哪些数据</h2></div>
+<p>将<strong>资源热度</strong>与<strong>项目后台维护范围</strong>分开，避免冷数据暂停后校准永远不发生。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="v2-table-3"><table><caption id="v2-table-3">方案对照 3</caption><thead><tr><th scope="col">范围</th><th scope="col">建议默认行为</th><th scope="col">能承诺什么</th></tr></thead><tbody>
+<tr><th scope="row">当前阅读资源</th><td>最高读取优先级；到期检查；视图附近有限预取</td><td>在预算和网络允许时优先缩短可见数据滞后</td></tr>
+<tr><th scope="row">最近访问项目</th><td>有限时间内保留低频后台维护；无变化逐步拉长检查周期</td><td>提升回访体验；活跃保留窗口是待调参数</td></tr>
+<tr><th scope="row">用户固定关注的项目</th><td>关窗后仍保留增量检查与补漏校准；显示最近完成时间及逾期状态</td><td>承担明确的后台维护义务；校准期限待约定</td></tr>
+<tr><th scope="row">其他冷项目</th><td>停止常规轮询；再次访问时刷新并按需要恢复校准</td><td>仅访问时收敛，不承诺未访问期间持续最新</td></tr>
+</tbody></table></div>
+<p>这是建议产品默认，不是用户已确认的新决策。若常驻还需承担通知功能，再明确通知覆盖范围和延迟；本方案不默认为所有连接项目提供实时通知。</p>
+<p>为关注项目的校准保留可配置预算份额，使用任务老化避免无限饥饿；交互持续占满预算时，后台可以逾期但必须可见，不能继续声称满足更新期限。断网与上游冷却期间，期限处于延期状态。</p>
+</section>
+<section id="profiles"><div class="section-head"><span class="num">06</span><h2>平台与实例政策</h2></div>
+<p>使用小型配置与能力记录实现分档，不先建设复杂的动态政策引擎。记录证据来源、核验时间、版本、目标端点、规模、并发与刷新候选、失效/降档条件。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="v2-table-4"><table><caption id="v2-table-4">方案对照 4</caption><thead><tr><th scope="col">维度</th><th scope="col">github.com</th><th scope="col">git.51vr.local 核验后</th><th scope="col">未知配置，包括内网核验前</th></tr></thead><tbody>
+<tr><th scope="row">基线</th><td>官方串行建议、条件请求、响应头、限流恢复</td><td>配置与承载证据允许时缩短周期、试用少量有界并发</td><td>保守有界串行、按需检查</td></tr>
+<tr><th scope="row">队列范围</th><td>初始可保守串行；按身份公平选任务、逐页让出；不能将整主机串行称为官方强制或最优</td><td>按实际用户/IP/端点/代理约束协调；并发数需测</td><td>不因无响应头就视为无限</td></tr>
+<tr><th scope="row">primary 配额</th><td>按认证主体 + <code>core/search/code_search/graphql</code> 等实际资源桶；同一用户凭据共享其用户配额，安装身份等另算</td><td>使用实际限流维度，不能照搬 GitHub 桶</td><td>本地保护预算 + 响应观察</td></tr>
+<tr><th scope="row">主机保护</th><td>防突发与 secondary；作用域不明时保守扩大冷却，并保留原因</td><td>防应用/代理过载；429 或配置变化触发降档与重新核验</td><td>保留相同保护</td></tr>
+<tr><th scope="row">轮询下限</th><td><code>x-poll-interval</code> 出现时必须纳入同端点等待下限</td><td>使用端点实际声明的有效间隔与管理员政策</td><td>缺信息不等于零间隔</td></tr>
+<tr><th scope="row">304</th><td>正确授权的条件 GET 实际返回304时免 primary；没有免 secondary 的保证</td><td>逐端点核验支持，不假定免配额</td><td>保守按请求计本地账</td></tr>
+</tbody></table></div>
+<p>GitHub primary 资源桶用尽只阻塞受影响主体与桶；不能因此停止别的账号全部任务。secondary 或代理限流无法可靠判断范围时，先采取较大范围冷却，之后用证据收窄，不能假定一定只针对单 token。</p>
+<p>GitHub 恢复遵循 <code>Retry-After</code>，或余额清零时的 reset；其他限流按官方至少一分钟及持续失败的指数退避处理。GitLab 使用有效服务器等待指令；缺失时采用有上限指数退避、抖动与重试次数限制。<code>Retry-After</code> 解析兼容秒数与 HTTP 日期。普通权限403不应无条件重试。</p>
+<p>下一次请求时间取：<strong>本地到期时间、服务端轮询下限、对应冷却结束、预算可用时间中的最晚值</strong>。到时也仅获得排队资格，仍需按公平性调度。</p>
+<figure><div class="figure-wrap" tabindex="0" role="region" aria-label="实例政策分档流程，可横向滚动"><svg viewBox="0 0 960 600" role="img" aria-labelledby="policy-title policy-desc">
+<title id="policy-title">实例政策如何选择同步策略</title><desc id="policy-desc">连接先绑定平台主机和身份，再按政策证据分为 github.com 公网合规档、自建 GitLab 已核验体验档和未知配置保守档。所有档位共同保留缓存、去重与限流退避。</desc>
+<defs><marker id="policy-arrow" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0 0 L8 3 L0 6Z" fill="#4f5d75"/></marker><marker id="policy-arrow-accent" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0 0 L8 3 L0 6Z" fill="#eb6c36"/></marker><marker id="policy-arrow-link" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0 0 L8 3 L0 6Z" fill="#2e5aa8"/></marker></defs>
+<path class="edge" d="M480 104 V144"/><path class="edge" d="M336 224 H168 Q160 224 160 232 V344"/><path class="edge" d="M480 304 V344"/><path class="edge" d="M624 224 H792 Q800 224 800 232 V344"/>
+<path class="edge" d="M160 440 V508 Q160 516 168 516 H240"/><path class="edge" d="M480 440 V484"/><path class="edge" d="M800 440 V508 Q800 516 792 516 H720"/>
+<rect x="184" y="200" width="136" height="16" fill="#f5f5f5"/><text class="tech" x="252" y="212" text-anchor="middle">github.com</text>
+<rect x="488" y="312" width="128" height="24" fill="#f5f5f5"/><text class="sub" x="496" y="328">自建 · 已核验</text>
+<rect x="648" y="200" width="136" height="16" fill="#f5f5f5"/><text class="sub" x="716" y="212" text-anchor="middle">配置证据不足</text>
+<rect class="node" x="360" y="40" width="240" height="64" rx="8"/><text x="480" y="68" text-anchor="middle">连接身份已绑定</text><text class="tech" x="480" y="88" text-anchor="middle">provider · host · principal</text>
+<path class="focal-node" d="M480 144 L624 224 L480 304 L336 224Z"/><text x="480" y="220" text-anchor="middle">按平台与政策证据</text><text class="sub" x="480" y="244" text-anchor="middle">选择同步档位</text>
+<rect class="node" x="40" y="344" width="240" height="96" rx="8"/><text x="160" y="376" text-anchor="middle">公网合规档</text><text class="sub" x="160" y="400" text-anchor="middle">串行起步 · 资源桶预算</text><text class="sub" x="160" y="420" text-anchor="middle">条件验证 · 服务端等待下限</text>
+<rect class="node" x="360" y="344" width="240" height="96" rx="8"/><text x="480" y="376" text-anchor="middle">内网体验档</text><text class="sub" x="480" y="400" text-anchor="middle">按目标延迟与可用余量调优</text><text class="sub" x="480" y="420" text-anchor="middle">git.51vr.local 逐端点核验</text>
+<rect class="node" x="680" y="344" width="240" height="96" rx="8"/><text x="800" y="376" text-anchor="middle">未知配置保守档</text><text class="sub" x="800" y="400" text-anchor="middle">有界串行 · 按需检查</text><text class="sub" x="800" y="420" text-anchor="middle">收集证据后再调优</text>
+<rect class="store" x="240" y="484" width="480" height="64" rx="8"/><text x="480" y="512" text-anchor="middle">共同底座：缓存、去重、完整性、退避</text><text class="sub" x="480" y="532" text-anchor="middle">手动刷新与后台任务都受同一政策约束</text>
+<line x1="40" y1="564" x2="920" y2="564" stroke="#bfc0c0"/><text class="legend" x="40" y="588">图例：菱形＝策略选择　矩形＝策略档　橙色＝关键决策　箭头＝决策顺序</text>
+</svg></div><figcaption>实例政策分档流程 · 文档图 960 × 600 · 架构提案，未实施。</figcaption></figure>
+</section>
+<section id="section-7"><div class="section-head"><span class="num">07</span><h2>增量、分页与补漏</h2></div>
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="v2-table-5"><table><caption id="v2-table-5">方案对照 5</caption><thead><tr><th scope="col">资源</th><th scope="col">主路径</th><th scope="col">补漏与限制</th></tr></thead><tbody>
+<tr><th scope="row">GitHub Issue 主体</th><td><code>since</code> 增量，包含关闭事项；识别并过滤 PR</td><td>时间重叠与稳定ID合并；普通分页不是一致快照</td></tr>
+<tr><th scope="row">GitLab Issue 主体</th><td><code>updated_after</code>，支持时配合 <code>updated_before</code></td><td>实例版本支持的分页能力需核验；上界过滤不冻结集合</td></tr>
+<tr><th scope="row">GitHub 评论</th><td>按规模选择 Issue 评论分页，或后台维护项目的仓库评论 <code>since</code> 增量</td><td>仓库级接口可能带来无关数据，不能固定认为更省；删除另做ID校准</td></tr>
+<tr><th scope="row">GitLab 评论</th><td>Issue notes 按更新时间排序分页</td><td>没有通用 <code>updated_after</code>；仅扫描近期页无法保证发现所有编辑与删除</td></tr>
+<tr><th scope="row">关系 / 层级</th><td>独立获取相应关系、子事项或工作项端点</td><td>能力受平台、版本、许可和权限影响；不依赖父Issue时间戳保证变更覆盖</td></tr>
+<tr><th scope="row">删除 / 转移 / 失权</th><td>访问时核验 + 完整集合校准 + 端点重定向</td><td>缺失ID仅在完整且可信的遍历后对账；仍须区分权限变化</td></tr>
+</tbody></table></div>
+<p>分页大小在端点允许且负载适合时采用100；保持请求参数稳定，跟随返回的 next 链接。时间重叠是降低边界遗漏风险的手段，不是无遗漏证明；持续变动中的 offset 集合仍可能跳条。</p>
+<p>校准定义范围、最后完整完成时间、下一到期时间和完整/失败状态。关注项目定期完成覆盖；访问型冷项目恢复时安排校准。对于不能获得快照的列表，检测到异常重排、数量变化或权限变化时增加重复核验，不把一次成功遍历宣称为严格一致快照。</p>
+</section>
+<section id="commit"><div class="section-head"><span class="num">08</span><h2>一致提交：内容、游标与验证器一起处理</h2></div>
+<p>提交单位为<strong>可恢复的资源或响应表示</strong>，不是整条 Issue 的所有子资源；避免一条超长评论集合拖住已有正文。</p>
+<ol>
+<li>请求前读取已提交的身份、请求表示、内容版本及匹配 ETag。验证器与完整请求参数、表示和身份绑定；不能只因参数含时间戳就抹去其区别。</li>
+<li>收到200后先暂存/解析/校验，不立即把新验证器标为已经处理。分页中间结果可提交为明确的部分状态，并保留恢复所需内容。</li>
+<li>在同一个可恢复提交边界内写入实体或可重放响应、对应验证器、完整度与版本。集合增量游标仅在该轮要求的分页处理与落盘完成后推进。</li>
+<li>收到304时必须能找到该验证器对应的已存表示或已处理版本；否则清除失配验证器并无条件重取，不能把缺少内容的304解释成“已有最新”。</li>
+<li>失败/崩溃后恢复最后已提交版本或重放已持久响应；未完成集合保持部分状态和旧集合检查点。重启不得把暂存验证器当已提交版本使用。</li>
+<li>过期任务返回时检查身份与请求代次，避免旧响应覆盖更新的写入结果。</li>
+</ol>
+<p>现有 JSON 快照可以继续作为起点，但单文件原子 rename 不自动使多个文件共同原子。实现时需将相关状态放进同一提交单元，或使用最小提交日志与恢复协议；选择由实际改动和故障验证决定，不以本方案直接批准数据库迁移。</p>
+<p>现有静态风险：<code>outlet.ts</code> 成功响应先推进验证器，<code>sync.ts</code> 后续失败会回滚实体而未同步回滚验证器。此问题尚未运行复现；必须用故障注入验证修正，不能靠重新调短刷新周期掩盖。</p>
+<figure><div class="figure-wrap" tabindex="0" role="region" aria-label="资源一致提交与失败恢复，可横向滚动"><svg viewBox="0 0 960 600" role="img" aria-labelledby="commit-title commit-desc">
+<title id="commit-title">一个资源提交单位的同步与恢复</title><desc id="commit-desc">从已提交版本发起请求，核验暂存响应。当前提交单位的内容与状态齐备时，一致提交内容、游标和验证器；否则保留已提交版本和明确的部分状态，再继续或重试。304必须有匹配内容。集合游标等完整翻页后推进，不要求正文等待全部评论。</desc>
+<defs><marker id="commit-arrow" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0 0 L8 3 L0 6Z" fill="#4f5d75"/></marker><marker id="commit-arrow-accent" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0 0 L8 3 L0 6Z" fill="#eb6c36"/></marker><marker id="commit-arrow-link" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><path d="M0 0 L8 3 L0 6Z" fill="#2e5aa8"/></marker></defs>
+<path d="M280 104 H360" fill="none" stroke="#4f5d75" marker-end="url(#commit-arrow)"/><path d="M600 104 H680" fill="none" stroke="#4f5d75" marker-end="url(#commit-arrow)"/><path d="M800 144 V240" fill="none" stroke="#4f5d75" marker-end="url(#commit-arrow)"/><path d="M680 304 H600" fill="none" stroke="#4f5d75" marker-end="url(#commit-arrow)"/><path d="M360 304 H280" fill="none" stroke="#4f5d75" marker-end="url(#commit-arrow)"/>
+<path d="M800 368 V448" fill="none" stroke="#eb6c36" marker-end="url(#commit-arrow-accent)"/>
+<path d="M160 264 V216 Q160 208 168 208 H472 Q480 208 480 200 V144" fill="none" stroke="#4f5d75" stroke-dasharray="4,4" marker-end="url(#commit-arrow)"/>
+<rect x="808" y="176" width="112" height="24" fill="#f5f5f5"/><text class="sub" x="816" y="192">匹配表示与状态</text>
+<rect x="616" y="280" width="48" height="16" fill="#f5f5f5"/><text class="sub" x="640" y="292" text-anchor="middle">否</text>
+<rect x="808" y="392" width="64" height="24" fill="#f5f5f5"/><text class="sub" x="816" y="408">是</text>
+<rect class="store" x="40" y="64" width="240" height="80" rx="8"/><text x="160" y="100" text-anchor="middle">已提交的一致版本</text><text class="sub" x="160" y="124" text-anchor="middle">缓存读取与请求的基准</text>
+<rect class="node" x="360" y="64" width="240" height="80" rx="8"/><text x="480" y="100" text-anchor="middle">执行请求</text><text class="sub" x="480" y="124" text-anchor="middle">使用匹配的已提交验证器</text>
+<rect class="node" x="680" y="64" width="240" height="80" rx="8"/><text x="800" y="100" text-anchor="middle">暂存 / 核验响应</text><text class="sub" x="800" y="124" text-anchor="middle">不提前确认新 ETag 已处理</text>
+<path class="focal-node" d="M800 240 L920 304 L800 368 L680 304Z"/><text x="800" y="300" text-anchor="middle">本提交单位齐备？</text><text class="sub" x="800" y="324" text-anchor="middle">内容 · 校验 · 完整状态</text>
+<rect class="node" x="360" y="264" width="240" height="80" rx="8"/><text x="480" y="300" text-anchor="middle">保留已提交版本</text><text class="sub" x="480" y="324" text-anchor="middle">未完成集合明确标为部分</text>
+<rect class="node" x="40" y="264" width="240" height="80" rx="8"/><text x="160" y="300" text-anchor="middle">继续加载或重试</text><text class="sub" x="160" y="324" text-anchor="middle">受预算、冷却与重试上限约束</text>
+<rect class="focal-node" x="680" y="448" width="240" height="80" rx="8"/><text x="800" y="480" text-anchor="middle">一致提交，再通知界面</text><text class="sub" x="800" y="504" text-anchor="middle">内容 · 游标 · 验证器 · 状态</text>
+<text class="sub" x="40" y="428">提交单位按资源 / 响应表示划分，正文不等待全部评论。</text><text class="sub" x="40" y="456">集合游标待本轮必要分页处理并落盘后推进。</text><text class="sub" x="40" y="484">304 找不到对应内容：无条件重取，不能标为最新。</text>
+<line x1="40" y1="552" x2="920" y2="552" stroke="#bfc0c0"/><text class="legend" x="40" y="580">图例：橙色＝提交关口　虚线＝后续调度　失败不提前确认验证器；图中不承诺跨资源快照。</text>
+</svg></div><figcaption>资源一致提交与失败恢复 · 文档图 960 × 600 · 架构提案，未实施。</figcaption></figure>
+</section>
+<section id="section-9"><div class="section-head"><span class="num">09</span><h2>批量、优先级和 CLI</h2></div>
+<p>优先级建议：用户提交/结果核验与当前可见读取 → 当前项目增量 → 近期项目检查 → 有期限的校准 → 预取。非幂等写入按资源顺序执行；后台保留份额并老化，不能永久被交互饿死。所有等级仍经过政策准入。</p>
+<p>“批量”首先意味着合并重复任务、一次列表取得多条和只取需要的数据；不意味着突发并行请求。GraphQL 是否采用取决于能力、分页与成本收益，不因其请求数少就假定廉价。</p>
+<p>默认采用可逐请求准入的 CLI 调用；逐页 spawn 是基线候选。若测量发现开销显著，可比较有页数/时长上限、能观测与取消的受控小批分页；不能把无限 <code>--paginate</code> 交给 CLI 后只计一次预算。任何批量方式都要解释每个实际请求的计账和停止机制。</p>
+<p>适配器保留 status、headers、body、exitCode 与可脱敏 stderr；304非零退出、429纯文本、GraphQL HTTP200但含errors分别解释。采用异步执行、明确超时、取消和输出上限；支持换行、二进制等能力需逐项验证。CLI自带缓存命中不能冒充刚刚远端核验。</p>
+<p>保留 transport 接口与现有 fetch 作为测量对照。优先级仍是 CLI；若出现真实能力缺口或成本不达标，再提出具体偏离理由供讨论，不静默绕过账号与统一预算。</p>
+</section>
+<section id="section-10"><div class="section-head"><span class="num">10</span><h2>Issue 管理、写入与搜索</h2></div>
+<p>以能力矩阵逐项覆盖：Issue创建/编辑/关闭重开、评论读写编辑删除、标签与人员等元数据、关系与层级、搜索和附件呈现。矩阵记录端点、版本/许可、权限、分页、写后失效及已验证程度；不将GitHub与GitLab的不同能力假装完全相同。正文/评论Markdown由自己的界面安全渲染，附件按授权获取与缓存，不把token暴露在地址或页面中。</p>
+<ul>
+<li>用户修改记录基准版本与操作ID；同一资源相关写入有序，防重复点击产生多次提交。</li>
+<li>返回成功：用服务端返回的权威内容更新缓存，使受影响的评论、关系、列表失效，再安排核验。提交成功与关联资源仍在检查分别展示。</li>
+<li>返回明确错误：保留草稿，展示原因；发生冲突时保留用户修改，提供最新远端内容，不自动盲目覆盖。</li>
+<li>网络超时但结果未知：持久化“待确认”操作，读取远端核验；无法可靠确认时不自动重发非幂等操作。没有通用幂等保证就不承诺恰好一次。</li>
+<li>断网时默认允许编辑草稿，不自动承诺离线提交；如果后续需要离线操作队列，另行确认重放、冲突与撤销语义。</li>
+<li>本地搜索声明缓存覆盖范围；远端搜索按专用预算运行并增量补充，不把本地未命中解释为远端不存在。</li>
+</ul>
+<p>客户端不以跳往GitHub/GitLab网页作为上述核心能力的替代实现。尚未支持的能力需要在自有界面明确状态；这不是宣布当前代码已实现完整管理。</p>
+</section>
+<section id="section-11"><div class="section-head"><span class="num">11</span><h2>Webhook、恢复与存储管理</h2></div>
+<p>有项目权限且接收端可靠可达时，webhook可优先触发相关资源失效；没有条件时继续按需轮询。不为个人托盘默认新增公网中继。事件去重、验证来源、快速接收与异步处理；仍保留漏交付校准，不能将事件当完整镜像日志。</p>
+<p>重启恢复已提交缓存、身份目录、待确认写入、校准进度与有效冷却；先让缓存可读，再逐步恢复检查。窗口关闭、系统睡眠、网络恢复分别处理；重连不同时刷新全部项目。</p>
+<p>内存只保留热工作集，持久缓存可按容量和访问历史回收；新鲜度到期与删除缓存分开。不得回收未确认写入、唯一草稿或恢复所需暂存内容。全文JSON快照、长评论与附件的占用需要测量，磁盘组织优化后置。</p>
+</section>
+<section id="section-12"><div class="section-head"><span class="num">12</span><h2>观测、质量与验证门槛</h2></div>
+<p>诊断至少回答：当前为何没有刷新、下次何时可检查、哪个主体/资源桶被限制、缓存覆盖多全、哪次校准逾期。记录每个上游请求的类别、耗时、200/304/限流、CLI调用成本和队列等待；脱敏且不记录私有正文或凭据。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="v2-table-6"><table><caption id="v2-table-6">方案对照 6</caption><thead><tr><th scope="col">质量目标</th><th scope="col">验证方式</th></tr></thead><tbody>
+<tr><th scope="row">缓存首屏不依赖上游</th><td>断网或人为延迟上游，已有正文仍先返回；耗时目标待确认</td></tr>
+<tr><th scope="row">多账号互不串用</th><td>同主机两账号同时读取/提交，环境变量污染、换凭据与撤权分别验证</td></tr>
+<tr><th scope="row">尊重政策</th><td>模拟轮询下限、primary分桶、secondary、429/403、Retry-After两种格式及重启冷却</td></tr>
+<tr><th scope="row">无假完整</th><td>长评论、多页关系、分页中断、一删一增数量不变、旧评论编辑后状态正确</td></tr>
+<tr><th scope="row">提交可恢复</th><td>200后各提交点故障、关系失败、进程退出再恢复，304不能跳过未提交内容</td></tr>
+<tr><th scope="row">有条件收敛</th><td>页间删除/重排，后台项目无窗口时发生变更，最终在约定维护条件下完成校准</td></tr>
+<tr><th scope="row">写入不盲目重试</th><td>成功丢响应、重复点击、并发外部编辑、重启后待确认操作仍可解释</td></tr>
+<tr><th scope="row">常驻可承受</th><td>对照逐页CLI、受控批量与现有fetch，测请求量、耗时、CPU/内存与长时间恢复</td></tr>
+</tbody></table></div>
+<p>所有正式开发、回归和故障注入输入仍遵守仓库 <code>fixtures/index.mjs</code> 标准；本报告没有新增或执行产品测试样例。</p>
+</section>
+<section id="section-13"><div class="section-head"><span class="num">13</span><h2>演进顺序与未决参数</h2></div>
+<p>建议先后顺序是：<strong>锁定资源状态与提交契约 → 缓存读取/验证解耦并验证恢复 → CLI身份适配与统一预算 → 独立子资源增量/校准与后台范围 → 写操作语义和完整能力矩阵 → 实测调优与可选webhook。</strong>这是讨论中的路线，不是已获批准的实施工单。</p>
+<p>尚未定案但不会改变总体职责的参数：可见资源最大滞后、近期活跃保留窗口、关注项目校准期限、内存/磁盘容量、后台预算份额、实际CLI批量方式、主机并发及刷新周期。</p>
+<p>决定参数的依据：用户允许的滞后 + 账号/项目/评论规模 + 每轮成本 + 其他客户端共享配额 + 内网配置与可用余量。下一次可发起时间按第6节规则计算；不把固定刷新秒数说成平台官方最佳实践。</p>
+</section>
+<section id="evidence"><div class="section-head"><span class="num">14</span><h2>最佳实践来源与证据层级</h2></div>
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="v2-table-7"><table><caption id="v2-table-7">方案对照 7</caption><thead><tr><th scope="col">来源</th><th scope="col">学习内容</th><th scope="col">没有因此得到的保证</th></tr></thead><tbody>
+<tr><th scope="row"><a href="https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api">GitHub官方最佳实践</a>、<a href="https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api">配额规则</a></th><td>请求礼仪、条件验证、轮询下限、退避、认证主体与资源预算</td><td>整主机跨账号串行最优、统一刷新周期</td></tr>
+<tr><th scope="row"><a href="https://docs.gitlab.com/administration/settings/user_and_ip_rate_limits/">GitLab实例限流</a>、<a href="https://docs.gitlab.com/development/polling/">ETag开发机制</a></th><td>按实例配置、区分应用与一般限流、逐端点验证能力</td><td>git.51vr.local当前不限流、所有REST端点304免额度</td></tr>
+<tr><th scope="row"><a href="https://github.com/JitHubApp/JitHubV2/blob/27a4e57cc4f879605a80449509b12f5138c7c0f9/JitHub.Core/Services/GitHub/GitHubQueryService.cs#L147-L221">JitHub缓存刷新实现</a></th><td>先读旧值、后台刷新、身份与表示参与去重</td><td>其TTL与容量适合本产品、Node常驻性能已验收</td></tr>
+<tr><th scope="row"><a href="https://github.com/gitify-app/gitify/blob/26781de84641e7ac741b9fd6bd0e254e83c3a68c/src/renderer/utils/auth/identity.ts#L44-L55">Gitify身份键</a>、<a href="https://github.com/gitify-app/gitify/blob/26781de84641e7ac741b9fd6bd0e254e83c3a68c/src/main/index.ts#L43-L51">托盘窗口</a></th><td>多账号、单入口与窗口生命周期的局部机制</td><td>独立后台服务容错、CLI作为数据transport</td></tr>
+<tr><th scope="row"><a href="https://github.com/octokit/plugin-throttling.js/blob/eb4215edcd97f20ade800b18d964bf798e0d70b7/src/index.ts#L25-L50">Octokit分类队列</a>、<a href="https://github.com/octokit/plugin-throttling.js/blob/eb4215edcd97f20ade800b18d964bf798e0d70b7/src/wrap-request.ts#L35-L84">实际路由</a></th><td>分类约束、分组协调；并发不是只有0/1两种选择</td><td>可照搬并发10；auth组等同全部账号请求；必须引Redis</td></tr>
+<tr><th scope="row"><a href="https://www.rfc-editor.org/rfc/rfc5861.html#section-3">RFC5861</a>、<a href="https://tanstack.com/query/latest/docs/framework/react/guides/important-defaults">TanStack生命周期</a></th><td>有界陈旧与后台验证；访问/重连触发刷新</td><td>RFC5861是Informational，不是强一致同步协议；不要求引入TanStack依赖</td></tr>
+<tr><th scope="row"><a href="https://www.rfc-editor.org/rfc/rfc9111.html#section-4.3.4">RFC9111验证</a>、<a href="https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2">RFC9110非幂等重试</a></th><td>304须对应已存表示；非幂等写入不能盲目自动重试</td><td>自动得到应用多文件事务或恰好一次提交</td></tr>
+<tr><th scope="row"><a href="https://cli.github.com/manual/gh_api">gh api</a>、<a href="https://docs.gitlab.com/cli/api/">glab api</a>、<a href="https://github.com/cli/cli/blob/v2.97.0/pkg/cmd/api/api.go#L505-L517">gh v2.97.0</a>、<a href="https://gitlab.com/gitlab-org/cli/-/blob/v1.123.0/internal/commands/api/api.go#L545-550">glab v1.123.0</a></th><td>API传输能力与304退出处理边界</td><td>Node逐页spawn是性能最优方案</td></tr>
+</tbody></table></div>
+<p>API参数依据：<a href="https://docs.github.com/en/rest/issues/issues#list-repository-issues">GitHub Issues</a>、<a href="https://docs.github.com/en/rest/issues/comments#list-issue-comments-for-a-repository">Comments</a>、<a href="https://docs.gitlab.com/api/issues/#list-all-project-issues">GitLab Issues</a>、<a href="https://docs.gitlab.com/api/notes/#list-all-issue-notes">Notes</a>、<a href="https://docs.gitlab.com/api/issue_links/#list-all-issue-links">Links</a>、<a href="https://docs.gitlab.com/api/rest/#pagination">分页机制</a>。Webhook依据：<a href="https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks">GitHub</a>、<a href="https://docs.gitlab.com/user/project/integrations/webhooks/">GitLab</a>。</p>
+<p>三档配置、后台关注范围、任务老化、一致提交和校准策略是本项目整合后的工程提案。Ship的自有版本/删除日志仅作协议差异参照，不能移植为GitHub/GitLab列表的保证。证据不能代替本产品实测。</p>
+</section>
+<section id="section-15"><div class="section-head"><span class="num">15</span><h2>相对上一版的实质修订</h2></div>
+<ul>
+<li>补入 <code>x-poll-interval</code>；区分primary主体/资源桶与主机/secondary保护，不将整主机串行写成官方强制。</li>
+<li>定义访问型与后台关注项目，校准有覆盖与逾期状态，避免冷数据暂停造成隐含无限延期。</li>
+<li>提交边界纳入内容、游标和ETag；无匹配内容的304必须重取；明确分页不是快照。</li>
+<li>CLI优先保留，逐页与受控小批执行需比较；不以命令次数替代请求计账。</li>
+<li>补齐写入未知结果、权限变化、常驻恢复、缓存容量和能力覆盖；给出明确但尚待确认的产品默认。</li>
+<li>来源逐项归因，保留待测参数；不再把整套提案称为已经验证的最优架构。</li>
+</ul>
+</section><footer class="foot"><p>架构讨论交付物 · 默认浅色风格 · SVG与样式内嵌，无远程资源依赖，字体使用本机回退。</p><p>完整文字源：<a href="proposal-v2.md">proposal-v2.md</a> · 可编辑三页图：<a href="sync-policy.drawio">sync-policy.drawio</a> · <a href="verification.md">验证记录</a></p><p>未实施产品代码；未知配置先保守，实测后再调整。资料截止 2026-11-30。</p></footer><p class="back"><a href="#top">返回开头 ↑</a></p></main></body></html>
