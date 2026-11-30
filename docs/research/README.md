@@ -2,6 +2,10 @@
 
 归档日期：2026-11-28（Asia/Shanghai）。[完整归档与下次讨论入口](../wayfinder/README.md)包含当前决议、两张规划地图、本地 Issue/评论/依赖快照、技能来源与原型捕获记录。历史材料中“未推送”等状态保留当时语境；当前资料随 `dev-home` 分支归档。
 
+## 后端与软件架构调研
+
+- [GitHub Issue 完整客户端：多账号、托盘常驻与缓存架构](./2026-11-30-github-issue-clients/README.md)：2026-11-30；七个重点项目的固定提交源码调查、候选筛选及官方 API 约束，服务于完整应用内阅读、多账号统一服务和持续缓存；未安装运行，尚未采纳技术方案。
+
 ## 代码与产品对照研究
 
 - [仓库目标、竞品与最佳实践调研](./2026-11-28-wayfinder-graph-research.md)：2026-11-28；包括现有实现、Jira 依赖阅读体验、固定提交的 Beads CLI 源码分析、CLI 草案及优化验证建议。
@@ -21,9 +25,10 @@
 - [第一张地图：产品设计与代码设计参考 Top 3](./2026-11-28-map1-reference-shortlist.md)：2026-11-28；按当前地图范围重新筛选，包含推荐理由、固定提交源码入口和适配边界，供深入阅读后继续讨论。
 - [关系阅读对照原型与分析](./prototypes/2026-11-28-relationship-reading/README.md)：2026-11-28；用相同样例比较现有真实模块、局部聚焦与决策概览，检验参考产品究竟能改善什么，包含启动方式与截图证据。
 
-## 两张独立的讨论地图
+## 独立的讨论地图
 
-- [Issue 关系理解工具：产品体验与代码设计](https://github.com/parkth1026/wayfinder-graph/issues/1)：当前集中推进；讨论人类阅读任务、关系语义、交互与既有代码方向。
+- [Issue 关系理解工具：产品体验](https://github.com/parkth1026/wayfinder-graph/issues/1)：2026-11-30 已收窄为用户旅程、关系的产品语义、交互与体验验证。
+- [Wayfinder Graph：后端与软件架构](https://github.com/parkth1026/wayfinder-graph/issues/13)：2026-11-30 独立建立，讨论后端职责、数据与同步、账号、接口、质量与演进。
 - [CLI 能力强化：地图查询与固定业务能力](https://github.com/parkth1026/wayfinder-graph/issues/8)：独立规划 Agent 命令与程序化业务；本轮仅整理入口，暂不深入。
 - [拆图决议](https://github.com/parkth1026/wayfinder-graph/issues/2)：依据 2026-11-28 用户明确纠正拆分，未借此确认具体功能或技术方案。
 
