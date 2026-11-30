@@ -4,6 +4,8 @@
 
 ## 后端与软件架构调研
 
+当前推进流程（2026-11-30用户明确纠正）：**Matt主线**。此前aes-interview只用于收集答案，保留其档案作为输入，不继续推进aes-prototype/aes-goal-contract。当前按Wayfinder收敛技术决策，按需research/prototype；地图清晰后再to-spec、to-tickets及后续实施。后续阶段以GitHub架构Map为准，历史AES manifest不驱动当前流程；现在仍只讨论、不实现。
+
 - [后端需求访谈：当前用户确认入口](../../.aes-workflow/grilling/2026-11-30-backend-architecture/dossier.html)（[快照](../../.aes-workflow/grilling/2026-11-30-backend-architecture/1-interview/context.md)、[原始问答](../../.aes-workflow/grilling/2026-11-30-backend-architecture/1-interview/rounds.jsonl)）：2026-11-30；四轮aes-interview收敛全量Issue管理、后台/通知、离线写回与缓存生命周期，并补平台能力和CLI合同事实。v3中的未决建议以本次用户回答更新；技术方案/验收尚未冻结，未实施。
 
 - [最新完整后端方案 v3：图解报告](./2026-11-30-backend-proposal-v3/report.html)（[十八章文字](./2026-11-30-backend-proposal-v3/proposal.md)、[对抗审查及修订](./2026-11-30-backend-proposal-v3/review-summary.md)）：2026-11-30；整合三仓机制，补应用契约、授权分区、可恢复提交、CLI边界与未知写入；独立复审后作为讨论基线，未实施或运行验收。
