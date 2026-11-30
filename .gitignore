@@ -1,8 +1,15 @@
 node_modules/
 data/
+# Private/candidate inputs share the fixture tree; publication is controlled here.
+fixtures/issues/v1/recorded/gitlab-aes-agent-2026-11-29/
+fixtures/issues/v1/representative/gitlab.json
+fixtures/issues/captures/
 dist-release/
 .aes-agents/
 *.log
 !release/
 !release/**
 !docs/uiux/design/graph-prototype/server/data/
+# Rebuilt from project fixtures; keep Issue data out of committed consumer bundles.
+docs/research/prototypes/2026-11-28-billboard-graph/prototype.bundle.js
+docs/research/prototypes/2026-11-28-billboard-graph/prototype.bundle.css

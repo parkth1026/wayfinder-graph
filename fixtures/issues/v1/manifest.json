@@ -1,0 +1,1399 @@
+{
+  "schemaVersion": 1,
+  "version": "v1",
+  "createdOn": "2026-11-29",
+  "timezone": "Asia/Hong_Kong",
+  "subject": "Normalized Issue datasets for project-wide reuse",
+  "lineage": {
+    "source": "Billboard/Graph golden v1 inputs",
+    "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9",
+    "inputsSha256": "2908d24ac5d8cacb4bcf3fae8c92ff14686fe12015b23555e71ce042d2619307",
+    "note": "Data bytes and values preserved; UI scope/filter expectations remain with their consumer."
+  },
+  "counts": {
+    "synthetic": 81,
+    "recorded": 2,
+    "representative": 2,
+    "invalid": 20,
+    "adapters": 15
+  },
+  "datasets": [
+    {
+      "id": "github-empty",
+      "kind": "synthetic",
+      "family": "empty",
+      "visibility": "public",
+      "path": "v1/synthetic/github-empty.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-empty",
+      "issues": 0,
+      "edges": 0
+    },
+    {
+      "id": "github-singleton",
+      "kind": "synthetic",
+      "family": "singleton",
+      "visibility": "public",
+      "path": "v1/synthetic/github-singleton.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-singleton",
+      "issues": 1,
+      "edges": 0
+    },
+    {
+      "id": "github-parent-open-open",
+      "kind": "synthetic",
+      "family": "parent-state-pair",
+      "visibility": "public",
+      "path": "v1/synthetic/github-parent-open-open.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-parent-open-open",
+      "issues": 2,
+      "edges": 0
+    },
+    {
+      "id": "github-parent-open-closed",
+      "kind": "synthetic",
+      "family": "parent-state-pair",
+      "visibility": "public",
+      "path": "v1/synthetic/github-parent-open-closed.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-parent-open-closed",
+      "issues": 2,
+      "edges": 0
+    },
+    {
+      "id": "github-parent-closed-open",
+      "kind": "synthetic",
+      "family": "parent-state-pair",
+      "visibility": "public",
+      "path": "v1/synthetic/github-parent-closed-open.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-parent-closed-open",
+      "issues": 2,
+      "edges": 0
+    },
+    {
+      "id": "github-parent-closed-closed",
+      "kind": "synthetic",
+      "family": "parent-state-pair",
+      "visibility": "public",
+      "path": "v1/synthetic/github-parent-closed-closed.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-parent-closed-closed",
+      "issues": 2,
+      "edges": 0
+    },
+    {
+      "id": "github-blocks-open-open-internal",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/github-blocks-open-open-internal.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-blocks-open-open-internal",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "github-blocks-open-open-incoming",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/github-blocks-open-open-incoming.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-blocks-open-open-incoming",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "github-blocks-open-open-outgoing",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/github-blocks-open-open-outgoing.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-blocks-open-open-outgoing",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "github-blocks-open-closed-internal",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/github-blocks-open-closed-internal.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-blocks-open-closed-internal",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "github-blocks-open-closed-incoming",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/github-blocks-open-closed-incoming.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-blocks-open-closed-incoming",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "github-blocks-open-closed-outgoing",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/github-blocks-open-closed-outgoing.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-blocks-open-closed-outgoing",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "github-blocks-closed-open-internal",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/github-blocks-closed-open-internal.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-blocks-closed-open-internal",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "github-blocks-closed-open-incoming",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/github-blocks-closed-open-incoming.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-blocks-closed-open-incoming",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "github-blocks-closed-open-outgoing",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/github-blocks-closed-open-outgoing.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-blocks-closed-open-outgoing",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "github-blocks-closed-closed-internal",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/github-blocks-closed-closed-internal.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-blocks-closed-closed-internal",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "github-blocks-closed-closed-incoming",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/github-blocks-closed-closed-incoming.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-blocks-closed-closed-incoming",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "github-blocks-closed-closed-outgoing",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/github-blocks-closed-closed-outgoing.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-blocks-closed-closed-outgoing",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "github-deep-tree",
+      "kind": "synthetic",
+      "family": "deep-tree",
+      "visibility": "public",
+      "path": "v1/synthetic/github-deep-tree.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-deep-tree",
+      "issues": 7,
+      "edges": 0
+    },
+    {
+      "id": "github-forest",
+      "kind": "synthetic",
+      "family": "forest",
+      "visibility": "public",
+      "path": "v1/synthetic/github-forest.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-forest",
+      "issues": 4,
+      "edges": 0
+    },
+    {
+      "id": "github-diamond",
+      "kind": "synthetic",
+      "family": "diamond",
+      "visibility": "public",
+      "path": "v1/synthetic/github-diamond.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-diamond",
+      "issues": 5,
+      "edges": 4
+    },
+    {
+      "id": "github-dependency-cycle",
+      "kind": "synthetic",
+      "family": "dependency-cycle",
+      "visibility": "public",
+      "path": "v1/synthetic/github-dependency-cycle.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-dependency-cycle",
+      "issues": 3,
+      "edges": 3
+    },
+    {
+      "id": "github-unknown-blocks-incoming-open",
+      "kind": "synthetic",
+      "family": "unknown-endpoint",
+      "visibility": "public",
+      "path": "v1/synthetic/github-unknown-blocks-incoming-open.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-unknown-blocks-incoming-open",
+      "issues": 2,
+      "edges": 1
+    },
+    {
+      "id": "github-unknown-blocks-incoming-closed",
+      "kind": "synthetic",
+      "family": "unknown-endpoint",
+      "visibility": "public",
+      "path": "v1/synthetic/github-unknown-blocks-incoming-closed.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-unknown-blocks-incoming-closed",
+      "issues": 2,
+      "edges": 1
+    },
+    {
+      "id": "github-unknown-blocks-outgoing-open",
+      "kind": "synthetic",
+      "family": "unknown-endpoint",
+      "visibility": "public",
+      "path": "v1/synthetic/github-unknown-blocks-outgoing-open.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-unknown-blocks-outgoing-open",
+      "issues": 2,
+      "edges": 1
+    },
+    {
+      "id": "github-unknown-blocks-outgoing-closed",
+      "kind": "synthetic",
+      "family": "unknown-endpoint",
+      "visibility": "public",
+      "path": "v1/synthetic/github-unknown-blocks-outgoing-closed.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-unknown-blocks-outgoing-closed",
+      "issues": 2,
+      "edges": 1
+    },
+    {
+      "id": "github-two-hop",
+      "kind": "synthetic",
+      "family": "two-hop",
+      "visibility": "public",
+      "path": "v1/synthetic/github-two-hop.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-two-hop",
+      "issues": 5,
+      "edges": 3
+    },
+    {
+      "id": "github-filtered-journey",
+      "kind": "synthetic",
+      "family": "filtered-journey",
+      "visibility": "public",
+      "path": "v1/synthetic/github-filtered-journey.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-filtered-journey",
+      "issues": 7,
+      "edges": 4
+    },
+    {
+      "id": "github-display-literals",
+      "kind": "synthetic",
+      "family": "display-literals",
+      "visibility": "public",
+      "path": "v1/synthetic/github-display-literals.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-display-literals",
+      "issues": 2,
+      "edges": 0
+    },
+    {
+      "id": "github-wide-120",
+      "kind": "synthetic",
+      "family": "wide-120",
+      "visibility": "public",
+      "path": "v1/synthetic/github-wide-120.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-wide-120",
+      "issues": 120,
+      "edges": 0
+    },
+    {
+      "id": "github-dense-dag",
+      "kind": "synthetic",
+      "family": "dense-dag",
+      "visibility": "public",
+      "path": "v1/synthetic/github-dense-dag.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-dense-dag",
+      "issues": 12,
+      "edges": 66
+    },
+    {
+      "id": "github-filter-matrix",
+      "kind": "synthetic",
+      "family": "filter-matrix",
+      "visibility": "public",
+      "path": "v1/synthetic/github-filter-matrix.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "fixtures/github-filter-matrix",
+      "issues": 6,
+      "edges": 0
+    },
+    {
+      "id": "gitlab-empty",
+      "kind": "synthetic",
+      "family": "empty",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-empty.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-empty",
+      "issues": 0,
+      "edges": 0
+    },
+    {
+      "id": "gitlab-singleton",
+      "kind": "synthetic",
+      "family": "singleton",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-singleton.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-singleton",
+      "issues": 1,
+      "edges": 0
+    },
+    {
+      "id": "gitlab-parent-open-open",
+      "kind": "synthetic",
+      "family": "parent-state-pair",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-parent-open-open.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-parent-open-open",
+      "issues": 2,
+      "edges": 0
+    },
+    {
+      "id": "gitlab-parent-open-closed",
+      "kind": "synthetic",
+      "family": "parent-state-pair",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-parent-open-closed.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-parent-open-closed",
+      "issues": 2,
+      "edges": 0
+    },
+    {
+      "id": "gitlab-parent-closed-open",
+      "kind": "synthetic",
+      "family": "parent-state-pair",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-parent-closed-open.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-parent-closed-open",
+      "issues": 2,
+      "edges": 0
+    },
+    {
+      "id": "gitlab-parent-closed-closed",
+      "kind": "synthetic",
+      "family": "parent-state-pair",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-parent-closed-closed.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-parent-closed-closed",
+      "issues": 2,
+      "edges": 0
+    },
+    {
+      "id": "gitlab-blocks-open-open-internal",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-blocks-open-open-internal.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-blocks-open-open-internal",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-blocks-open-open-incoming",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-blocks-open-open-incoming.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-blocks-open-open-incoming",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-blocks-open-open-outgoing",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-blocks-open-open-outgoing.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-blocks-open-open-outgoing",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-blocks-open-closed-internal",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-blocks-open-closed-internal.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-blocks-open-closed-internal",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-blocks-open-closed-incoming",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-blocks-open-closed-incoming.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-blocks-open-closed-incoming",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-blocks-open-closed-outgoing",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-blocks-open-closed-outgoing.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-blocks-open-closed-outgoing",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-blocks-closed-open-internal",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-blocks-closed-open-internal.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-blocks-closed-open-internal",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-blocks-closed-open-incoming",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-blocks-closed-open-incoming.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-blocks-closed-open-incoming",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-blocks-closed-open-outgoing",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-blocks-closed-open-outgoing.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-blocks-closed-open-outgoing",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-blocks-closed-closed-internal",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-blocks-closed-closed-internal.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-blocks-closed-closed-internal",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-blocks-closed-closed-incoming",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-blocks-closed-closed-incoming.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-blocks-closed-closed-incoming",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-blocks-closed-closed-outgoing",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-blocks-closed-closed-outgoing.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-blocks-closed-closed-outgoing",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-relates-open-open-internal",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-relates-open-open-internal.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-relates-open-open-internal",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-relates-open-open-incoming",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-relates-open-open-incoming.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-relates-open-open-incoming",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-relates-open-open-outgoing",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-relates-open-open-outgoing.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-relates-open-open-outgoing",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-relates-open-closed-internal",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-relates-open-closed-internal.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-relates-open-closed-internal",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-relates-open-closed-incoming",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-relates-open-closed-incoming.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-relates-open-closed-incoming",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-relates-open-closed-outgoing",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-relates-open-closed-outgoing.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-relates-open-closed-outgoing",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-relates-closed-open-internal",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-relates-closed-open-internal.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-relates-closed-open-internal",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-relates-closed-open-incoming",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-relates-closed-open-incoming.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-relates-closed-open-incoming",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-relates-closed-open-outgoing",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-relates-closed-open-outgoing.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-relates-closed-open-outgoing",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-relates-closed-closed-internal",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-relates-closed-closed-internal.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-relates-closed-closed-internal",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-relates-closed-closed-incoming",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-relates-closed-closed-incoming.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-relates-closed-closed-incoming",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-relates-closed-closed-outgoing",
+      "kind": "synthetic",
+      "family": "relation-state-scope",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-relates-closed-closed-outgoing.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-relates-closed-closed-outgoing",
+      "issues": 3,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-deep-tree",
+      "kind": "synthetic",
+      "family": "deep-tree",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-deep-tree.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-deep-tree",
+      "issues": 7,
+      "edges": 0
+    },
+    {
+      "id": "gitlab-forest",
+      "kind": "synthetic",
+      "family": "forest",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-forest.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-forest",
+      "issues": 4,
+      "edges": 0
+    },
+    {
+      "id": "gitlab-diamond",
+      "kind": "synthetic",
+      "family": "diamond",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-diamond.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-diamond",
+      "issues": 5,
+      "edges": 4
+    },
+    {
+      "id": "gitlab-dependency-cycle",
+      "kind": "synthetic",
+      "family": "dependency-cycle",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-dependency-cycle.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-dependency-cycle",
+      "issues": 3,
+      "edges": 3
+    },
+    {
+      "id": "gitlab-unknown-blocks-incoming-open",
+      "kind": "synthetic",
+      "family": "unknown-endpoint",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-unknown-blocks-incoming-open.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-unknown-blocks-incoming-open",
+      "issues": 2,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-unknown-blocks-incoming-closed",
+      "kind": "synthetic",
+      "family": "unknown-endpoint",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-unknown-blocks-incoming-closed.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-unknown-blocks-incoming-closed",
+      "issues": 2,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-unknown-blocks-outgoing-open",
+      "kind": "synthetic",
+      "family": "unknown-endpoint",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-unknown-blocks-outgoing-open.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-unknown-blocks-outgoing-open",
+      "issues": 2,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-unknown-blocks-outgoing-closed",
+      "kind": "synthetic",
+      "family": "unknown-endpoint",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-unknown-blocks-outgoing-closed.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-unknown-blocks-outgoing-closed",
+      "issues": 2,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-unknown-relates-incoming-open",
+      "kind": "synthetic",
+      "family": "unknown-endpoint",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-unknown-relates-incoming-open.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-unknown-relates-incoming-open",
+      "issues": 2,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-unknown-relates-incoming-closed",
+      "kind": "synthetic",
+      "family": "unknown-endpoint",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-unknown-relates-incoming-closed.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-unknown-relates-incoming-closed",
+      "issues": 2,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-unknown-relates-outgoing-open",
+      "kind": "synthetic",
+      "family": "unknown-endpoint",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-unknown-relates-outgoing-open.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-unknown-relates-outgoing-open",
+      "issues": 2,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-unknown-relates-outgoing-closed",
+      "kind": "synthetic",
+      "family": "unknown-endpoint",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-unknown-relates-outgoing-closed.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-unknown-relates-outgoing-closed",
+      "issues": 2,
+      "edges": 1
+    },
+    {
+      "id": "gitlab-two-hop",
+      "kind": "synthetic",
+      "family": "two-hop",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-two-hop.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-two-hop",
+      "issues": 5,
+      "edges": 3
+    },
+    {
+      "id": "gitlab-filtered-journey",
+      "kind": "synthetic",
+      "family": "filtered-journey",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-filtered-journey.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-filtered-journey",
+      "issues": 7,
+      "edges": 4
+    },
+    {
+      "id": "gitlab-display-literals",
+      "kind": "synthetic",
+      "family": "display-literals",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-display-literals.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-display-literals",
+      "issues": 2,
+      "edges": 0
+    },
+    {
+      "id": "gitlab-wide-120",
+      "kind": "synthetic",
+      "family": "wide-120",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-wide-120.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-wide-120",
+      "issues": 120,
+      "edges": 0
+    },
+    {
+      "id": "gitlab-dense-dag",
+      "kind": "synthetic",
+      "family": "dense-dag",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-dense-dag.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-dense-dag",
+      "issues": 12,
+      "edges": 66
+    },
+    {
+      "id": "gitlab-mixed-edge-kinds",
+      "kind": "synthetic",
+      "family": "mixed-edge-kinds",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-mixed-edge-kinds.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-mixed-edge-kinds",
+      "issues": 2,
+      "edges": 2
+    },
+    {
+      "id": "gitlab-filter-matrix",
+      "kind": "synthetic",
+      "family": "filter-matrix",
+      "visibility": "public",
+      "path": "v1/synthetic/gitlab-filter-matrix.json",
+      "lineage": {
+        "kind": "synthetic",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "fixtures/gitlab-filter-matrix",
+      "issues": 6,
+      "edges": 0
+    },
+    {
+      "id": "recorded-github-parking-agents-20261129",
+      "kind": "recorded",
+      "visibility": "public",
+      "path": "v1/recorded/github-parking-agents-2026-11-29/dataset.json",
+      "evidence": {
+        "raw": "v1/recorded/github-parking-agents-2026-11-29/raw.json",
+        "manifest": "v1/recorded/github-parking-agents-2026-11-29/manifest.json"
+      },
+      "lineage": {
+        "kind": "recorded",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "parkth1026/parking-agents",
+      "issues": 101,
+      "edges": 52
+    },
+    {
+      "id": "recorded-gitlab-aes-agent-20261129",
+      "kind": "recorded",
+      "visibility": "local-private",
+      "path": "data/fixtures/issues/v1/recorded/gitlab-aes-agent-2026-11-29/dataset.json",
+      "evidence": {
+        "raw": "data/fixtures/issues/v1/recorded/gitlab-aes-agent-2026-11-29/raw.json",
+        "manifest": "data/fixtures/issues/v1/recorded/gitlab-aes-agent-2026-11-29/manifest.json"
+      },
+      "lineage": {
+        "kind": "recorded",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "neon/TWE/aes-agent",
+      "issues": 202,
+      "edges": 238
+    },
+    {
+      "id": "representative-github-20261129",
+      "kind": "representative",
+      "visibility": "public",
+      "path": "v1/representative/github.json",
+      "lineage": {
+        "kind": "recorded-subset",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "github",
+      "repo": "parkth1026/parking-agents / representatives",
+      "issues": 69,
+      "edges": 49
+    },
+    {
+      "id": "representative-gitlab-20261129",
+      "kind": "representative",
+      "visibility": "local-private",
+      "path": "data/fixtures/issues/v1/representative/gitlab.json",
+      "lineage": {
+        "kind": "recorded-subset",
+        "sourceManifestSha256": "4416d5883b50ee66a73e83eb35447aefd3dcb346bdba22fb6f8be9520e0522d9"
+      },
+      "platform": "gitlab",
+      "repo": "neon/TWE/aes-agent / representatives",
+      "issues": 150,
+      "edges": 224
+    }
+  ],
+  "files": {
+    "v1/synthetic/github-empty.json": "2d91fde8f9f1c1836314ee7f441c4672cb1ecbfde5ea233f9b19a60b27a71e6a",
+    "v1/synthetic/github-singleton.json": "a6897fdacb126ca6c8868b0f6240a4f8034f67ebdc70be52af5fb59a55edbc07",
+    "v1/synthetic/github-parent-open-open.json": "ca2c26dc65739d7b0c779d04e7ee13c2cc5aea4a7fedfc6a7acfa415e942173d",
+    "v1/synthetic/github-parent-open-closed.json": "0cc58b477e1d4db8cd6aae712ea9457b4f1a2ea5b2ce29f157fa7418d71c013a",
+    "v1/synthetic/github-parent-closed-open.json": "4e19f00426e8426781a233c0b29a05107a8139ebbdd4e5d67c27f9368e4c240f",
+    "v1/synthetic/github-parent-closed-closed.json": "ef76ff8cfb5ee58666d0fcf3fa378b3d7946a2362748a1e4860f212ab5418a45",
+    "v1/synthetic/github-blocks-open-open-internal.json": "f6eb67a91461ee52fa6d63ffd78049cf089d7b8581d8fd719121c092b74679eb",
+    "v1/synthetic/github-blocks-open-open-incoming.json": "b5f44f852bfa89c6a9adc78eeac6ab6556a4fb284f8311b9ec49706677b92ae9",
+    "v1/synthetic/github-blocks-open-open-outgoing.json": "5579d16730764c19f991da162dcc7d009f31cd493161a76476aa724bfc5f0e1e",
+    "v1/synthetic/github-blocks-open-closed-internal.json": "d0ecb3855ca8227d4b46e09fc9ee0a2f19bf95588c80e98840ff1c5ee1a3b791",
+    "v1/synthetic/github-blocks-open-closed-incoming.json": "73406ed6f524ce3abcb82edaa320e8d948aca8ce41377c80c1a63064a56449eb",
+    "v1/synthetic/github-blocks-open-closed-outgoing.json": "8bdd07ac4acdf940cfebd580501db4a98b4598ca2a50a7684d73e34f72ee141f",
+    "v1/synthetic/github-blocks-closed-open-internal.json": "ff522ac7c3523f30cb5332443956fddc514464401ef376d9e85840a3a7c27e61",
+    "v1/synthetic/github-blocks-closed-open-incoming.json": "64874149a7890d57e30c67ee0a76e45a2cb543d258994e257a83d78182f07d51",
+    "v1/synthetic/github-blocks-closed-open-outgoing.json": "f55ac251c3fcc88e55180cac8f3c921cd7a3bea0a5f2827e16614f64f80b76dc",
+    "v1/synthetic/github-blocks-closed-closed-internal.json": "4e37f997db7caaeeb8abecff3ef55680c3d1625a68e194d477c58cb2375790f5",
+    "v1/synthetic/github-blocks-closed-closed-incoming.json": "3ef3706bef8752557c9921e544eb65d31a823fb87e0c3ed6c741dbc76ca20ef5",
+    "v1/synthetic/github-blocks-closed-closed-outgoing.json": "b73c37b5901136df7d1108571a83d0b41121cab8116856d7722876b9d1a543c9",
+    "v1/synthetic/github-deep-tree.json": "918e5346baaccddbd2594af2a933a106516edfc15318ed3354cc146db86f7d51",
+    "v1/synthetic/github-forest.json": "5fc2bb8171ae16331b1f51209fd5a8390194b63197efa78450d82946ed635754",
+    "v1/synthetic/github-diamond.json": "e835ae837e5daed810c4bf83d2d98e9734b8440c34a96aa5d8b73845d5129791",
+    "v1/synthetic/github-dependency-cycle.json": "4877db38afb3352c11cd15dc5d2be8e3a03d0d060b5beb5d7b791fb8e51a2d30",
+    "v1/synthetic/github-unknown-blocks-incoming-open.json": "58b5d0c6eaa990de5bfab8f0bb66f328908a9655339e82463e73e1e3d469befe",
+    "v1/synthetic/github-unknown-blocks-incoming-closed.json": "6f825ff569158c240767f833a58aa8a36076679f80bdbab3192051497214dee0",
+    "v1/synthetic/github-unknown-blocks-outgoing-open.json": "39cb2c07fffbe7c7c32271e7af4dd975c9a6aff77aa4ec83aa7c786cc01d7c8d",
+    "v1/synthetic/github-unknown-blocks-outgoing-closed.json": "575f8b55482b8d9cff55e8e589dd37de5773c8820a0d70f1949c1ae659da5ec4",
+    "v1/synthetic/github-two-hop.json": "8c6885b9495eb62361d8aa48bbdaaf57769c91ecfa8c77fe4b4a8854391c0c4b",
+    "v1/synthetic/github-filtered-journey.json": "ee35da9db4453586cf5da79626a7d028625c58bfa7b6144fa72532545f9bc4f3",
+    "v1/synthetic/github-display-literals.json": "6ae0817e9fefc7d81129896bbc942bd8c497b50d969b41c85ea2a526b2f40d93",
+    "v1/synthetic/github-wide-120.json": "956208be010ba7cf4110085c51900ae05bebdc73473ac916f84b3ff8d0ac0f2b",
+    "v1/synthetic/github-dense-dag.json": "133de316cf25f7069ace3100ce7e4e0aebd042620501acaf8982a3a8fa174147",
+    "v1/synthetic/github-filter-matrix.json": "1cea8954c94d3bca4dc638619c575ba8f25534266426a79dc042f89c497ece2f",
+    "v1/synthetic/gitlab-empty.json": "45c5a8121b70686aff40b5ce091cede0f07a8069c001b959015ce891855546b0",
+    "v1/synthetic/gitlab-singleton.json": "9a94c73257c72dd23a51911f083dfe87dad3a84e7a77db33d3c63df1aaa109c6",
+    "v1/synthetic/gitlab-parent-open-open.json": "611157923244fe016539f0e8e7e55c18d17c6bae1a5c526a54e21cfccab59885",
+    "v1/synthetic/gitlab-parent-open-closed.json": "c190742e92b0a4c07ead2cd2fea064f7dea736ea4e134a1765cbb7b747c8cb40",
+    "v1/synthetic/gitlab-parent-closed-open.json": "055409ad589fc3a51594b67f6797044bd718e0e2cb7e1b6dfb355e50ce55379f",
+    "v1/synthetic/gitlab-parent-closed-closed.json": "07a840e7418966f65e9b4dc94c3ccc89106700e06703c7da52e9b88450c2a96a",
+    "v1/synthetic/gitlab-blocks-open-open-internal.json": "26ba72920fb6d816d7f8b2a478427691cfbbd6cb385a08e9dcfa55daad893db9",
+    "v1/synthetic/gitlab-blocks-open-open-incoming.json": "91b96233626dc6b28de4898250ef477bda6062c1207947f66454fbf62b441809",
+    "v1/synthetic/gitlab-blocks-open-open-outgoing.json": "83974a39a1d4b1032848e3ed4738425139f97beb942acf77476031de8dd7899a",
+    "v1/synthetic/gitlab-blocks-open-closed-internal.json": "26ec092a1ac52caf980193a0a7241604d30733bfc0f14e4d988628704de8976c",
+    "v1/synthetic/gitlab-blocks-open-closed-incoming.json": "006e22ca124c460ea1d28370bd879ae4f90b6c867935e083e9d83b2ddde56284",
+    "v1/synthetic/gitlab-blocks-open-closed-outgoing.json": "b2e493df529e62d4d4ca1224b4684a9dc07b33f7d649d20396d1befba4a12798",
+    "v1/synthetic/gitlab-blocks-closed-open-internal.json": "4ddc636ef8c61bffda7fa6743b71ec900120adedc0067705f110b5bfda734b51",
+    "v1/synthetic/gitlab-blocks-closed-open-incoming.json": "7e51c3e95013ffc6aad3954fe0c51ce6f504f8210061012afb28de34c4509f05",
+    "v1/synthetic/gitlab-blocks-closed-open-outgoing.json": "5f5d5eafd3245ecce46845be44c9b5de89c1b94635c3b1bb9128520ed769c397",
+    "v1/synthetic/gitlab-blocks-closed-closed-internal.json": "17b020b6e29f20f26b20d212acf4164f44e4ce19f1a9c518405f7b48c3cf68a1",
+    "v1/synthetic/gitlab-blocks-closed-closed-incoming.json": "173c67807e267ae3b1a994478c99ccabb789fa03c737574d74509f6296704da3",
+    "v1/synthetic/gitlab-blocks-closed-closed-outgoing.json": "96c6bf440197a96586d168ef909f88eb9bad8b647f4f23149ac04f49e3571d4d",
+    "v1/synthetic/gitlab-relates-open-open-internal.json": "2efa3003381cf40c04f1c49a123b3cfdd7d7a7c38b45037c6c35deaa3ace48de",
+    "v1/synthetic/gitlab-relates-open-open-incoming.json": "e64168c0d5fdab6097a6f1b898fc883509b115e2a7c55b1482812a738f03c022",
+    "v1/synthetic/gitlab-relates-open-open-outgoing.json": "510cfb1ce0b2593b9ec6a7f3b429b6ef860017cf4563b94a48cb2264c58b3f15",
+    "v1/synthetic/gitlab-relates-open-closed-internal.json": "24f25ee0245686a1b00fce0773c257434c57f7bd622d8fd9ff4f9101f23e3742",
+    "v1/synthetic/gitlab-relates-open-closed-incoming.json": "c7dc3f01ed95e5fe4e1c393c207616db49124f481c2a899d94dca81702099393",
+    "v1/synthetic/gitlab-relates-open-closed-outgoing.json": "47897d0648660ffb1992cae546ffd0150924b041f28ad3f953b2532867ce6017",
+    "v1/synthetic/gitlab-relates-closed-open-internal.json": "51a4e94bf60d7ecd5de4533bbc0d5be0f869d867762d09f5af762cad5c081d26",
+    "v1/synthetic/gitlab-relates-closed-open-incoming.json": "a8fc10cffda12a1e29ac9b8560a33e8f44f4a14231fe602aef45401872f0d064",
+    "v1/synthetic/gitlab-relates-closed-open-outgoing.json": "d37914a70ed176bce415392efa7bde6b01917cf7fef0d010457dc0b33aff17f1",
+    "v1/synthetic/gitlab-relates-closed-closed-internal.json": "2f5e99572a83196a80ce1deec6535ba6293c7b4f31dd06147897d4e082ea30b6",
+    "v1/synthetic/gitlab-relates-closed-closed-incoming.json": "794601a0fbe8e8922587463e2c551ed68ab6c5763382dc5acd1ef88561a79952",
+    "v1/synthetic/gitlab-relates-closed-closed-outgoing.json": "441d9ce482829bfd6109ea94047fc9884c0ebedd3b3f62ec469eecbcd3ccf912",
+    "v1/synthetic/gitlab-deep-tree.json": "83bde00aa54b1523df2840274ff8f04aa33a421955d355b935c9a1ce45c409f0",
+    "v1/synthetic/gitlab-forest.json": "ac8058e914b55047e3ff9a56b95f3f1f9c49444077eaf9a3ba16aa9818352bcf",
+    "v1/synthetic/gitlab-diamond.json": "932a521b03c5f3d2ae7c32c0ad9f11e60cf3592bc04eec04fad39812a6e264d9",
+    "v1/synthetic/gitlab-dependency-cycle.json": "8d0cc64b143321e42847c84361e2cbf390048397d23dedd7f6df48bfc09e6251",
+    "v1/synthetic/gitlab-unknown-blocks-incoming-open.json": "7e6d61774ed4692366c8b96bcbff250a6c5fc75b55698295534948841be2638e",
+    "v1/synthetic/gitlab-unknown-blocks-incoming-closed.json": "6d645a0f44f54e32f63b93ad12202ba4ae9ba96640de8ba418d35a07fc7d9678",
+    "v1/synthetic/gitlab-unknown-blocks-outgoing-open.json": "0d9f8430086fde6505a53bbbbaca3b9a60621547dcf49968a83875a51dc884b8",
+    "v1/synthetic/gitlab-unknown-blocks-outgoing-closed.json": "1e4d065923e0a215550051f8b89fe80ea19d22529db930a999d1ea4b1bdde851",
+    "v1/synthetic/gitlab-unknown-relates-incoming-open.json": "78135acb497f5f262b2bbfc4470868a1407d549490879ca06bd71d7e2a8d1d80",
+    "v1/synthetic/gitlab-unknown-relates-incoming-closed.json": "9e835b5bcf4878465aa99b61cef6f1cefa3236ffce3c23bf6db6f442c1a13aed",
+    "v1/synthetic/gitlab-unknown-relates-outgoing-open.json": "6aa43d7b306005e5bd16374b14942dfc34d647cf5f4f47a9c6484e52adf4fad3",
+    "v1/synthetic/gitlab-unknown-relates-outgoing-closed.json": "dd9406818572a1261a57da15e16fa5bc689fc20f0d95be3ba6f652ff3a415830",
+    "v1/synthetic/gitlab-two-hop.json": "8ccb1e9180ec57158bb65dea8aa181bc7b027c110d5acaa0b31132b5780a336e",
+    "v1/synthetic/gitlab-filtered-journey.json": "d1d1a64282f037f72e27dffafe7bb24557d8bbada0759b47e5b322e028bc812d",
+    "v1/synthetic/gitlab-display-literals.json": "c725e35f6fe29199012f0be08a2406d5dc2397101835d0a32934feb1bf1c21e1",
+    "v1/synthetic/gitlab-wide-120.json": "a08d0d1bc28a2466b34541ab33725a15ce534f32fdc182d7805276c235041844",
+    "v1/synthetic/gitlab-dense-dag.json": "3e74e408647fe0521c8b87e40ed1e22b3f8e98cebcbc986b951cfaa24a5164a4",
+    "v1/synthetic/gitlab-mixed-edge-kinds.json": "178c1af53cc58b82f378bfe6e33c18c061cbce75838fa8c0949bf8012cb171f8",
+    "v1/synthetic/gitlab-filter-matrix.json": "7a31840f06e9583993cd4f99a9cb7b5ddc7c3115c2e4de786969e04c80540dbf",
+    "v1/recorded/github-parking-agents-2026-11-29/dataset.json": "2cddf11cf36dc91029b53bd94578c3f96156a4ae80507b3009b564d859034d54",
+    "v1/recorded/github-parking-agents-2026-11-29/raw.json": "bd9d6b207843850f66acf4e6fda5de4aac5bbb9fcbb9c3b8277f5c28b3c9c335",
+    "v1/recorded/github-parking-agents-2026-11-29/manifest.json": "1d1878f63c75bd2ad3ba7777259f024daf6652ca5b6b3ed675222c489048a2a0",
+    "v1/representative/github.json": "5726882e5a1f19e21897ca41b6818b4b965348250870e27061950fda7e6c68b0",
+    "v1/invalid.json": "81e2a0c00a991481b8e58d4ac9966b2fc57521b0e8aacc47ad5b35e2fc7fdb36",
+    "v1/adapter-cases.json": "437a91f2221c83508932113310975464776d43535a650d792b7b2b26d80eae46",
+    "v1/coverage.json": "49513dc6deb3a51b1d8d5575425191ae245158623ea92a5dc3e4a2487fff480e",
+    "schema-v1.json": "c71f487c48f14ad70cea82c214ace9dfb0fee737616bbef9c3713f861f54c387",
+    "validate.mjs": "b30fe0d5be8f47a18c132ec6e0fe81c31e459a960ac5e31e57122164a7fa2d01"
+  },
+  "privateFiles": {
+    "data/fixtures/issues/v1/recorded/gitlab-aes-agent-2026-11-29/dataset.json": "a1dd6c73775b69109caa205af3aaa0920adb991a695f5e8b0dace42a70bfd11c",
+    "data/fixtures/issues/v1/recorded/gitlab-aes-agent-2026-11-29/raw.json": "7ead013eb33e6900cf867448fd5246b3054edd6853314ecd4b6c3fc6b4706095",
+    "data/fixtures/issues/v1/recorded/gitlab-aes-agent-2026-11-29/manifest.json": "8fa7541b06f0dab88327c885b8746ca858eb756da6854be25d9a29bfca90b400",
+    "data/fixtures/issues/v1/representative/gitlab.json": "aa1bd5f782e19f824fed1ec2baabeede01c2d9ebb4f97e07e923dff64c9a1aef"
+  }
+}

@@ -1,0 +1,3 @@
+factory.mjs -text whitespace=-blank-at-eof
+manifest.json -text
+manifest.sha256 -text

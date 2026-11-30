@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Wayfinder normalized Issue fixture dataset v1",
+  "type": "object",
+  "required": ["platform", "repo", "mode", "issues", "edges", "warnings", "coverage"],
+  "properties": {
+    "platform": {"enum": ["github", "gitlab"]},
+    "repo": {"type": "string"},
+    "mode": {"enum": ["fixture", "snapshot", "online", "synthetic"]},
+    "capturedAt": {"type": ["string", "null"]},
+    "fixtureId": {"type": "string"},
+    "coverage": {"type": "string"},
+    "warnings": {"type": "array", "items": {"type": "string"}},
+    "provenance": {"type": "object"},
+    "issues": {"type": "array", "items": {"$ref": "#/$defs/issue"}},
+    "edges": {"type": "array", "items": {"$ref": "#/$defs/edge"}}
+  },
+  "$defs": {
+    "id": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+    "issue": {
+      "type": "object",
+      "required": ["id", "parent", "title", "body", "owner", "tags", "status", "workflow"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "parent": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/id"}]},
+        "parentEvidence": {"type": ["string", "null"]},
+        "title": {"type": "string"},
+        "body": {"type": "string"},
+        "owner": {"type": "string"},
+        "tags": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+        "status": {"enum": ["open", "closed"]},
+        "workflow": {"type": ["string", "null"]},
+        "url": {"type": ["string", "null"], "description": "HTTP(S) URL validated by validate.mjs"},
+        "updatedAt": {"type": ["string", "null"]}
+      }
+    },
+    "edge": {
+      "type": "object",
+      "required": ["from", "to", "kind"],
+      "properties": {
+        "from": {"$ref": "#/$defs/id"},
+        "to": {"$ref": "#/$defs/id"},
+        "kind": {"enum": ["blocks", "relates"]},
+        "evidence": {"type": "string"}
+      }
+    }
+  },
+  "$comment": "validate.mjs additionally enforces unique IDs, existing acyclic parents, no self/duplicate edges, at least one readable edge endpoint, synthetic provenance, and HTTP(S) source URLs."
+}

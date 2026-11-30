@@ -1,0 +1,16 @@
+{
+  "scope": "Billboard/Graph prototype regression only",
+  "truth": "Parent-child membership, blocks and relates are distinct; open/closed never implies dependency resolution; unknown endpoints stay unknown.",
+  "oracle": "Named scope sets and adapter expectations are explicit. Filters use an independent ID truth table. Tiny graph oracle uses Warshall ownership closure and adjacency matrices.",
+  "ordering": "Input order and byte format are frozen. Expected ID sets are order-insensitive; graph pixel positions are not golden outputs.",
+  "regeneration": "Verification must not call the generator or rewrite expected. Baseline updates require an explicit new version, a diff and successful gates.",
+  "provenance": "Recorded source bytes stay original. Synthetic rows are explicitly marked. Internal GitLab content stays outside tracked files.",
+  "humanAcceptance": "NOT_RUN: this baseline is mechanically verified and is not a user-approved final product semantics or visual acceptance.",
+  "unsupported": [
+    "任意规模、任意深度或任意图同构穷举",
+    "跨仓库同号节点与跨平台聚合（当前 ID 模型不支持，需后续决策）",
+    "评论/Projects 工作流的真实采集与存储保存（原型未实现）",
+    "权限身份矩阵、分页网络重试与多请求一致性（数据 fixture 不等于在线适配器验收）",
+    "性能阈值与人工可读性结论（规模样本仅验证可渲染）"
+  ]
+}

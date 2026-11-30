@@ -1,0 +1,4 @@
+# Versioned fixture manifests bind bytes, including captured source archives.
+v1/** -text
+schema-v1.json -text
+validate.mjs -text

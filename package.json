@@ -7,6 +7,10 @@
   "scripts": {
     "start": "node server/index.ts",
     "acceptance": "node acceptance/run.mjs",
+    "test:fixtures": "node fixtures/check.mjs",
+    "test:fixtures:full": "node fixtures/check.mjs --full",
+    "test:golden": "node docs/research/prototypes/2026-11-28-billboard-graph/check-golden.mjs --public-only",
+    "test:golden:full": "node docs/research/prototypes/2026-11-28-billboard-graph/check-golden.mjs",
     "release": "node release/build.mjs",
     "build:web": "node scripts/build-web.mjs",
     "typecheck": "tsc -p tsconfig.typecheck.json"

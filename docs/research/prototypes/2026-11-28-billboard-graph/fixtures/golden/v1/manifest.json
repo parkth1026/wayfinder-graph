@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "version": "v1",
+  "createdAt": "2026-11-29T02:30:51.089Z",
+  "status": "PROTOTYPE_REGRESSION_BASELINE",
+  "userRequest": "2026-11-29：把数据先做到 golden fixture 标准",
+  "counts": {
+    "cases": 81,
+    "filterVectors": 1080,
+    "invalid": 20,
+    "adapters": 15
+  },
+  "frozenFiles": {
+    "inputs.json": "2908d24ac5d8cacb4bcf3fae8c92ff14686fe12015b23555e71ce042d2619307",
+    "expected.json": "f1682f8ea093971fd9e97a9cc6bb04f95e06c90e7308682cd730bdb9ae1d4a0c",
+    "semantics.json": "c9e1a4377bb42378a3cb66efeb3966f3662672bc4551a38f8abb8287731cd8de"
+  },
+  "workingArtifacts": {
+    "fixtures/catalog.json": "620ff4e3cc4cff336f5f32fe8744ad0f3ac624963d93c3dba1cf3adc1a6f715c",
+    "fixtures/filter-vectors.json": "671c4ad4e578d97e54aa5000af8d9bd571a5563c435a05d8d116af9c0961883b",
+    "fixtures/invalid.json": "81e2a0c00a991481b8e58d4ac9966b2fc57521b0e8aacc47ad5b35e2fc7fdb36",
+    "fixtures/coverage.json": "c75fafdbd8c7b9b5770e913a51b10050498682e336b50d41f1f2a2b8902806cd",
+    "fixtures/real-github.json": "5726882e5a1f19e21897ca41b6818b4b965348250870e27061950fda7e6c68b0"
+  },
+  "oracleSources": {
+    "fixtures/cases.mjs": "7a8bd0fb9251b9303f74ee3d3675777bef13dd9d51170f6ca0c4868a224c8d2b",
+    "fixtures/adapter-cases.mjs": "98cc4666721fe1c6fdf6404725368b86868a8fabeda8eca7bacc8f1515838f25",
+    "fixtures/tiny-graphs.mjs": "c6dd04b76791a925ec9657f123ed8e1f8abcb089a2331e044fe0d46d6607be62",
+    "fixtures/verify.mjs": "c6c295a9c4668897610ae8fe47d2b117accd4f2a002b24f9e05a90009a90be25",
+    "fixtures/generate.mjs": "a0dad3e50b8bb8b84f5ba150454eb1420ecee387243a50fba28a5c1fe63b25e0",
+    "fixtures/golden/inventory.mjs": "5ab79b758ef95ea271292255f917ebd7fc582eb022117821acc48b6947fd0756",
+    "fixtures/golden/verify.mjs": "82b3038166ba16b8677d2d6c514c922479951bdcc3b43c1d2d2f641f589358c5",
+    "fixtures/golden/freeze.mjs": "f9e086aae8a4b9a9cc2632a7a0f362311b3e75cf4afaaa8385834cbdf778e789"
+  },
+  "recordedSources": [
+    {
+      "id": "github-parking-agents-20261129",
+      "visibility": "public",
+      "url": "https://github.com/parkth1026/parking-agents/issues",
+      "files": {
+        "datasets/github-2026-11-29/raw.json": "bd9d6b207843850f66acf4e6fda5de4aac5bbb9fcbb9c3b8277f5c28b3c9c335",
+        "datasets/github-2026-11-29/dataset.json": "2cddf11cf36dc91029b53bd94578c3f96156a4ae80507b3009b564d859034d54",
+        "datasets/github-2026-11-29/manifest.json": "1d1878f63c75bd2ad3ba7777259f024daf6652ca5b6b3ed675222c489048a2a0"
+      }
+    },
+    {
+      "id": "gitlab-aes-agent-20261129",
+      "visibility": "local-private",
+      "url": "http://git.51vr.local/neon/TWE/aes-agent/-/issues",
+      "files": {
+        "../../../../data/billboard-graph/gitlab/2026-11-29/raw.json": "7ead013eb33e6900cf867448fd5246b3054edd6853314ecd4b6c3fc6b4706095",
+        "../../../../data/billboard-graph/gitlab/2026-11-29/dataset.json": "a1dd6c73775b69109caa205af3aaa0920adb991a695f5e8b0dace42a70bfd11c",
+        "../../../../data/billboard-graph/gitlab/2026-11-29/manifest.json": "8fa7541b06f0dab88327c885b8746ca858eb756da6854be25d9a29bfca90b400",
+        "../../../../data/billboard-graph/fixtures/real-gitlab.json": "aa1bd5f782e19f824fed1ec2baabeede01c2d9ebb4f97e07e923dff64c9a1aef"
+      }
+    }
+  ]
+}

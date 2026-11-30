@@ -1,0 +1,63 @@
+{
+  "fixtureId": "gitlab-relates-closed-closed-internal",
+  "platform": "gitlab",
+  "repo": "fixtures/gitlab-relates-closed-closed-internal",
+  "mode": "fixture",
+  "capturedAt": null,
+  "provenance": {
+    "kind": "synthetic",
+    "inspiredBy": [
+      "parking-agents",
+      "aes-agent"
+    ],
+    "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+  },
+  "warnings": [],
+  "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+  "issues": [
+    {
+      "id": 1,
+      "parent": null,
+      "parentEvidence": null,
+      "title": "样本事项 1",
+      "tags": [],
+      "status": "open",
+      "workflow": null,
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    },
+    {
+      "id": 2,
+      "parent": 1,
+      "parentEvidence": "合成 fixture：Part of #1",
+      "title": "样本事项 2",
+      "tags": [],
+      "status": "closed",
+      "workflow": null,
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    },
+    {
+      "id": 3,
+      "parent": 1,
+      "parentEvidence": "合成 fixture：Part of #1",
+      "title": "样本事项 3",
+      "tags": [],
+      "status": "closed",
+      "workflow": null,
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    }
+  ],
+  "edges": [
+    {
+      "from": 2,
+      "to": 3,
+      "kind": "relates",
+      "evidence": "合成 fixture：#2 relates #3"
+    }
+  ]
+}

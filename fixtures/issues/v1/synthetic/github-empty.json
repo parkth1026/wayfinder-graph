@@ -1,0 +1,19 @@
+{
+  "fixtureId": "github-empty",
+  "platform": "github",
+  "repo": "fixtures/github-empty",
+  "mode": "fixture",
+  "capturedAt": null,
+  "provenance": {
+    "kind": "synthetic",
+    "inspiredBy": [
+      "parking-agents",
+      "aes-agent"
+    ],
+    "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+  },
+  "warnings": [],
+  "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+  "issues": [],
+  "edges": []
+}

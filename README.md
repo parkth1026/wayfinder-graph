@@ -33,6 +33,7 @@
 - `launcher/` — 启动器：默认复用上次身份（G3），`--pick` 选择器，`--import-from` 旧包配置导入，`--diagnose` 诊断包
 - `acceptance/` — 验收（确定性双平台 mock + Playwright 真实浏览器）；`lib/fs-audit.mjs` 是独立写盘审计预加载，
   只在验收里经 `node --import` 挂上，不进产品
+- `fixtures/` — [统一测试数据入口与规范](fixtures/README.md)：规范化 Issue 数据及受控平台 API/容量工厂；开发、回归、功能和界面测试共用
 - `release/` — Windows 发行包构建（内置 node.exe v24）
 - `.aes-workflow/grilling/` — 设计记录（访谈、原型、契约）。2026-11-27 产品自 aes-agent 的 `products/graph`
   拆出为独立仓库时一并带入；其中两份冻结尺子在「验收」一节调用
@@ -42,6 +43,8 @@
 ## 运行（开发）
 
 ```bash
+npm run test:fixtures      # 规范化 Issue fixtures 的公开数据门禁（离线）
+npm run test:fixtures:full # 加本机 GitLab 归档；缺失则失败
 npm run typecheck          # 前后端全部 TS 类型检查
 npm run build:web          # 前端预构建
 node server/index.ts --data-dir <dir> [--port N] [--init-glab-native <url>|--init-github]

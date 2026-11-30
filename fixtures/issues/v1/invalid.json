@@ -1,0 +1,770 @@
+[
+  {
+    "id": "duplicate-node",
+    "data": {
+      "fixtureId": "github-singleton",
+      "platform": "github",
+      "repo": "fixtures/github-singleton",
+      "mode": "fixture",
+      "capturedAt": null,
+      "provenance": {
+        "kind": "synthetic",
+        "inspiredBy": [
+          "parking-agents",
+          "aes-agent"
+        ],
+        "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+      },
+      "warnings": [],
+      "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+      "issues": [
+        {
+          "id": 1,
+          "parent": null,
+          "parentEvidence": null,
+          "title": "样本事项 1",
+          "tags": [],
+          "status": "open",
+          "workflow": null,
+          "owner": "未分配",
+          "body": "",
+          "url": null
+        },
+        {
+          "id": 1,
+          "parent": null,
+          "parentEvidence": null,
+          "title": "样本事项 1",
+          "tags": [],
+          "status": "open",
+          "workflow": null,
+          "owner": "未分配",
+          "body": "",
+          "url": null
+        }
+      ],
+      "edges": []
+    }
+  },
+  {
+    "id": "zero-id",
+    "data": {
+      "fixtureId": "github-singleton",
+      "platform": "github",
+      "repo": "fixtures/github-singleton",
+      "mode": "fixture",
+      "capturedAt": null,
+      "provenance": {
+        "kind": "synthetic",
+        "inspiredBy": [
+          "parking-agents",
+          "aes-agent"
+        ],
+        "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+      },
+      "warnings": [],
+      "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+      "issues": [
+        {
+          "id": 0,
+          "parent": null,
+          "parentEvidence": null,
+          "title": "样本事项 1",
+          "tags": [],
+          "status": "open",
+          "workflow": null,
+          "owner": "未分配",
+          "body": "",
+          "url": null
+        }
+      ],
+      "edges": []
+    }
+  },
+  {
+    "id": "string-id",
+    "data": {
+      "fixtureId": "github-singleton",
+      "platform": "github",
+      "repo": "fixtures/github-singleton",
+      "mode": "fixture",
+      "capturedAt": null,
+      "provenance": {
+        "kind": "synthetic",
+        "inspiredBy": [
+          "parking-agents",
+          "aes-agent"
+        ],
+        "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+      },
+      "warnings": [],
+      "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+      "issues": [
+        {
+          "id": "1",
+          "parent": null,
+          "parentEvidence": null,
+          "title": "样本事项 1",
+          "tags": [],
+          "status": "open",
+          "workflow": null,
+          "owner": "未分配",
+          "body": "",
+          "url": null
+        }
+      ],
+      "edges": []
+    }
+  },
+  {
+    "id": "missing-parent",
+    "data": {
+      "fixtureId": "github-singleton",
+      "platform": "github",
+      "repo": "fixtures/github-singleton",
+      "mode": "fixture",
+      "capturedAt": null,
+      "provenance": {
+        "kind": "synthetic",
+        "inspiredBy": [
+          "parking-agents",
+          "aes-agent"
+        ],
+        "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+      },
+      "warnings": [],
+      "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+      "issues": [
+        {
+          "id": 1,
+          "parent": 99,
+          "parentEvidence": null,
+          "title": "样本事项 1",
+          "tags": [],
+          "status": "open",
+          "workflow": null,
+          "owner": "未分配",
+          "body": "",
+          "url": null
+        }
+      ],
+      "edges": []
+    }
+  },
+  {
+    "id": "parent-cycle",
+    "data": {
+      "fixtureId": "github-singleton",
+      "platform": "github",
+      "repo": "fixtures/github-singleton",
+      "mode": "fixture",
+      "capturedAt": null,
+      "provenance": {
+        "kind": "synthetic",
+        "inspiredBy": [
+          "parking-agents",
+          "aes-agent"
+        ],
+        "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+      },
+      "warnings": [],
+      "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+      "issues": [
+        {
+          "id": 1,
+          "parent": 1,
+          "parentEvidence": null,
+          "title": "样本事项 1",
+          "tags": [],
+          "status": "open",
+          "workflow": null,
+          "owner": "未分配",
+          "body": "",
+          "url": null
+        }
+      ],
+      "edges": []
+    }
+  },
+  {
+    "id": "two-parent-cycle",
+    "data": {
+      "fixtureId": "github-singleton",
+      "platform": "github",
+      "repo": "fixtures/github-singleton",
+      "mode": "fixture",
+      "capturedAt": null,
+      "provenance": {
+        "kind": "synthetic",
+        "inspiredBy": [
+          "parking-agents",
+          "aes-agent"
+        ],
+        "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+      },
+      "warnings": [],
+      "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+      "issues": [
+        {
+          "id": 1,
+          "parent": 2,
+          "parentEvidence": null,
+          "title": "样本事项 1",
+          "tags": [],
+          "status": "open",
+          "workflow": null,
+          "owner": "未分配",
+          "body": "",
+          "url": null
+        },
+        {
+          "id": 2,
+          "parent": 1,
+          "parentEvidence": "合成 fixture：Part of #1",
+          "title": "样本事项 2",
+          "tags": [],
+          "status": "open",
+          "workflow": null,
+          "owner": "未分配",
+          "body": "",
+          "url": null
+        }
+      ],
+      "edges": []
+    }
+  },
+  {
+    "id": "wrong-status",
+    "data": {
+      "fixtureId": "github-singleton",
+      "platform": "github",
+      "repo": "fixtures/github-singleton",
+      "mode": "fixture",
+      "capturedAt": null,
+      "provenance": {
+        "kind": "synthetic",
+        "inspiredBy": [
+          "parking-agents",
+          "aes-agent"
+        ],
+        "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+      },
+      "warnings": [],
+      "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+      "issues": [
+        {
+          "id": 1,
+          "parent": null,
+          "parentEvidence": null,
+          "title": "样本事项 1",
+          "tags": [],
+          "status": "maybe",
+          "workflow": null,
+          "owner": "未分配",
+          "body": "",
+          "url": null
+        }
+      ],
+      "edges": []
+    }
+  },
+  {
+    "id": "wrong-title",
+    "data": {
+      "fixtureId": "github-singleton",
+      "platform": "github",
+      "repo": "fixtures/github-singleton",
+      "mode": "fixture",
+      "capturedAt": null,
+      "provenance": {
+        "kind": "synthetic",
+        "inspiredBy": [
+          "parking-agents",
+          "aes-agent"
+        ],
+        "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+      },
+      "warnings": [],
+      "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+      "issues": [
+        {
+          "id": 1,
+          "parent": null,
+          "parentEvidence": null,
+          "title": {},
+          "tags": [],
+          "status": "open",
+          "workflow": null,
+          "owner": "未分配",
+          "body": "",
+          "url": null
+        }
+      ],
+      "edges": []
+    }
+  },
+  {
+    "id": "wrong-tags",
+    "data": {
+      "fixtureId": "github-singleton",
+      "platform": "github",
+      "repo": "fixtures/github-singleton",
+      "mode": "fixture",
+      "capturedAt": null,
+      "provenance": {
+        "kind": "synthetic",
+        "inspiredBy": [
+          "parking-agents",
+          "aes-agent"
+        ],
+        "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+      },
+      "warnings": [],
+      "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+      "issues": [
+        {
+          "id": 1,
+          "parent": null,
+          "parentEvidence": null,
+          "title": "样本事项 1",
+          "tags": [
+            {}
+          ],
+          "status": "open",
+          "workflow": null,
+          "owner": "未分配",
+          "body": "",
+          "url": null
+        }
+      ],
+      "edges": []
+    }
+  },
+  {
+    "id": "duplicate-tag",
+    "data": {
+      "fixtureId": "github-singleton",
+      "platform": "github",
+      "repo": "fixtures/github-singleton",
+      "mode": "fixture",
+      "capturedAt": null,
+      "provenance": {
+        "kind": "synthetic",
+        "inspiredBy": [
+          "parking-agents",
+          "aes-agent"
+        ],
+        "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+      },
+      "warnings": [],
+      "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+      "issues": [
+        {
+          "id": 1,
+          "parent": null,
+          "parentEvidence": null,
+          "title": "样本事项 1",
+          "tags": [
+            "x",
+            "x"
+          ],
+          "status": "open",
+          "workflow": null,
+          "owner": "未分配",
+          "body": "",
+          "url": null
+        }
+      ],
+      "edges": []
+    }
+  },
+  {
+    "id": "unsafe-url",
+    "data": {
+      "fixtureId": "github-singleton",
+      "platform": "github",
+      "repo": "fixtures/github-singleton",
+      "mode": "fixture",
+      "capturedAt": null,
+      "provenance": {
+        "kind": "synthetic",
+        "inspiredBy": [
+          "parking-agents",
+          "aes-agent"
+        ],
+        "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+      },
+      "warnings": [],
+      "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+      "issues": [
+        {
+          "id": 1,
+          "parent": null,
+          "parentEvidence": null,
+          "title": "样本事项 1",
+          "tags": [],
+          "status": "open",
+          "workflow": null,
+          "owner": "未分配",
+          "body": "",
+          "url": "javascript:alert(1)"
+        }
+      ],
+      "edges": []
+    }
+  },
+  {
+    "id": "wrong-body",
+    "data": {
+      "fixtureId": "github-singleton",
+      "platform": "github",
+      "repo": "fixtures/github-singleton",
+      "mode": "fixture",
+      "capturedAt": null,
+      "provenance": {
+        "kind": "synthetic",
+        "inspiredBy": [
+          "parking-agents",
+          "aes-agent"
+        ],
+        "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+      },
+      "warnings": [],
+      "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+      "issues": [
+        {
+          "id": 1,
+          "parent": null,
+          "parentEvidence": null,
+          "title": "样本事项 1",
+          "tags": [],
+          "status": "open",
+          "workflow": null,
+          "owner": "未分配",
+          "body": 3,
+          "url": null
+        }
+      ],
+      "edges": []
+    }
+  },
+  {
+    "id": "wrong-edge-kind",
+    "data": {
+      "fixtureId": "github-singleton",
+      "platform": "github",
+      "repo": "fixtures/github-singleton",
+      "mode": "fixture",
+      "capturedAt": null,
+      "provenance": {
+        "kind": "synthetic",
+        "inspiredBy": [
+          "parking-agents",
+          "aes-agent"
+        ],
+        "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+      },
+      "warnings": [],
+      "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+      "issues": [
+        {
+          "id": 1,
+          "parent": null,
+          "parentEvidence": null,
+          "title": "样本事项 1",
+          "tags": [],
+          "status": "open",
+          "workflow": null,
+          "owner": "未分配",
+          "body": "",
+          "url": null
+        }
+      ],
+      "edges": [
+        {
+          "from": 1,
+          "to": 99,
+          "kind": "parent",
+          "evidence": "合成 fixture：#1 parent #99"
+        }
+      ]
+    }
+  },
+  {
+    "id": "self-edge",
+    "data": {
+      "fixtureId": "github-singleton",
+      "platform": "github",
+      "repo": "fixtures/github-singleton",
+      "mode": "fixture",
+      "capturedAt": null,
+      "provenance": {
+        "kind": "synthetic",
+        "inspiredBy": [
+          "parking-agents",
+          "aes-agent"
+        ],
+        "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+      },
+      "warnings": [],
+      "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+      "issues": [
+        {
+          "id": 1,
+          "parent": null,
+          "parentEvidence": null,
+          "title": "样本事项 1",
+          "tags": [],
+          "status": "open",
+          "workflow": null,
+          "owner": "未分配",
+          "body": "",
+          "url": null
+        }
+      ],
+      "edges": [
+        {
+          "from": 1,
+          "to": 1,
+          "kind": "blocks",
+          "evidence": "合成 fixture：#1 blocks #1"
+        }
+      ]
+    }
+  },
+  {
+    "id": "duplicate-edge",
+    "data": {
+      "fixtureId": "github-singleton",
+      "platform": "github",
+      "repo": "fixtures/github-singleton",
+      "mode": "fixture",
+      "capturedAt": null,
+      "provenance": {
+        "kind": "synthetic",
+        "inspiredBy": [
+          "parking-agents",
+          "aes-agent"
+        ],
+        "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+      },
+      "warnings": [],
+      "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+      "issues": [
+        {
+          "id": 1,
+          "parent": null,
+          "parentEvidence": null,
+          "title": "样本事项 1",
+          "tags": [],
+          "status": "open",
+          "workflow": null,
+          "owner": "未分配",
+          "body": "",
+          "url": null
+        }
+      ],
+      "edges": [
+        {
+          "from": 1,
+          "to": 99,
+          "kind": "blocks",
+          "evidence": "合成 fixture：#1 blocks #99"
+        },
+        {
+          "from": 1,
+          "to": 99,
+          "kind": "blocks",
+          "evidence": "合成 fixture：#1 blocks #99"
+        }
+      ]
+    }
+  },
+  {
+    "id": "duplicate-reverse-relates",
+    "data": {
+      "fixtureId": "github-singleton",
+      "platform": "github",
+      "repo": "fixtures/github-singleton",
+      "mode": "fixture",
+      "capturedAt": null,
+      "provenance": {
+        "kind": "synthetic",
+        "inspiredBy": [
+          "parking-agents",
+          "aes-agent"
+        ],
+        "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+      },
+      "warnings": [],
+      "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+      "issues": [
+        {
+          "id": 1,
+          "parent": null,
+          "parentEvidence": null,
+          "title": "样本事项 1",
+          "tags": [],
+          "status": "open",
+          "workflow": null,
+          "owner": "未分配",
+          "body": "",
+          "url": null
+        }
+      ],
+      "edges": [
+        {
+          "from": 1,
+          "to": 99,
+          "kind": "relates",
+          "evidence": "合成 fixture：#1 relates #99"
+        },
+        {
+          "from": 99,
+          "to": 1,
+          "kind": "relates",
+          "evidence": "合成 fixture：#99 relates #1"
+        }
+      ]
+    }
+  },
+  {
+    "id": "both-endpoints-absent",
+    "data": {
+      "fixtureId": "github-singleton",
+      "platform": "github",
+      "repo": "fixtures/github-singleton",
+      "mode": "fixture",
+      "capturedAt": null,
+      "provenance": {
+        "kind": "synthetic",
+        "inspiredBy": [
+          "parking-agents",
+          "aes-agent"
+        ],
+        "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+      },
+      "warnings": [],
+      "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+      "issues": [
+        {
+          "id": 1,
+          "parent": null,
+          "parentEvidence": null,
+          "title": "样本事项 1",
+          "tags": [],
+          "status": "open",
+          "workflow": null,
+          "owner": "未分配",
+          "body": "",
+          "url": null
+        }
+      ],
+      "edges": [
+        {
+          "from": 98,
+          "to": 99,
+          "kind": "blocks",
+          "evidence": "合成 fixture：#98 blocks #99"
+        }
+      ]
+    }
+  },
+  {
+    "id": "missing-provenance",
+    "data": {
+      "fixtureId": "github-singleton",
+      "platform": "github",
+      "repo": "fixtures/github-singleton",
+      "mode": "fixture",
+      "capturedAt": null,
+      "warnings": [],
+      "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+      "issues": [
+        {
+          "id": 1,
+          "parent": null,
+          "parentEvidence": null,
+          "title": "样本事项 1",
+          "tags": [],
+          "status": "open",
+          "workflow": null,
+          "owner": "未分配",
+          "body": "",
+          "url": null
+        }
+      ],
+      "edges": []
+    }
+  },
+  {
+    "id": "wrong-owner",
+    "data": {
+      "fixtureId": "github-singleton",
+      "platform": "github",
+      "repo": "fixtures/github-singleton",
+      "mode": "fixture",
+      "capturedAt": null,
+      "provenance": {
+        "kind": "synthetic",
+        "inspiredBy": [
+          "parking-agents",
+          "aes-agent"
+        ],
+        "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+      },
+      "warnings": [],
+      "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+      "issues": [
+        {
+          "id": 1,
+          "parent": null,
+          "parentEvidence": null,
+          "title": "样本事项 1",
+          "tags": [],
+          "status": "open",
+          "workflow": null,
+          "owner": {},
+          "body": "",
+          "url": null
+        }
+      ],
+      "edges": []
+    }
+  },
+  {
+    "id": "string-parent",
+    "data": {
+      "fixtureId": "github-singleton",
+      "platform": "github",
+      "repo": "fixtures/github-singleton",
+      "mode": "fixture",
+      "capturedAt": null,
+      "provenance": {
+        "kind": "synthetic",
+        "inspiredBy": [
+          "parking-agents",
+          "aes-agent"
+        ],
+        "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+      },
+      "warnings": [],
+      "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+      "issues": [
+        {
+          "id": 1,
+          "parent": "1",
+          "parentEvidence": null,
+          "title": "样本事项 1",
+          "tags": [],
+          "status": "open",
+          "workflow": null,
+          "owner": "未分配",
+          "body": "",
+          "url": null
+        }
+      ],
+      "edges": []
+    }
+  }
+]

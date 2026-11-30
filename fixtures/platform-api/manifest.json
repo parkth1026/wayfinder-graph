@@ -1,0 +1,9 @@
+{
+  "version": "v4",
+  "source": "Existing acceptance fixture factory VERSION=4",
+  "factorySha256": "190a0f5612e455c4bfae844f77a3243686f87481a251adcdd40b40ace568f0f9",
+  "datasetSha256": "3e9d28653d6842a91e4914a8dcf01557a4716a97834c27d6a8ab6e2c818efef8",
+  "expectationsSha256": "9bbb1d810d040ca7da4a75b215aae04a441083dc56de2391a9d72ef71a535132",
+  "githubSha256": "4140e2635075f34f4821dd956796246acc763a2e72642723b062e5edbb8aa592",
+  "note": "Frozen deterministic factory output hashes; generated working copies belong in data/tmp, never in consumer directories."
+}

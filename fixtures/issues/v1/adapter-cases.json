@@ -1,0 +1,753 @@
+[
+  {
+    "id": "github-native-over-body",
+    "raw": {
+      "platform": "github",
+      "repo": "parkth1026/parking-agents",
+      "projectId": 2390,
+      "completedAt": "2026-11-29T00:00:00.000Z",
+      "issues": [
+        {
+          "number": 1,
+          "title": "issue 1",
+          "body": "",
+          "state": "open",
+          "labels": [],
+          "assignees": [],
+          "html_url": "https://github.com/parkth1026/parking-agents/issues/1"
+        },
+        {
+          "number": 2,
+          "title": "issue 2",
+          "body": "Part of #99\nBlocked by #98\nsee #97",
+          "state": "open",
+          "labels": [],
+          "assignees": [],
+          "html_url": "https://github.com/parkth1026/parking-agents/issues/2"
+        }
+      ],
+      "relations": {
+        "1": {
+          "children": [
+            {
+              "number": 2,
+              "title": "issue 2",
+              "body": "",
+              "state": "open",
+              "labels": [],
+              "assignees": [],
+              "html_url": "https://github.com/parkth1026/parking-agents/issues/2"
+            }
+          ],
+          "blockers": []
+        },
+        "2": {
+          "children": [],
+          "blockers": [
+            {
+              "number": 1,
+              "title": "issue 1",
+              "body": "",
+              "state": "open",
+              "labels": [],
+              "assignees": [],
+              "html_url": "https://github.com/parkth1026/parking-agents/issues/1"
+            }
+          ]
+        }
+      }
+    },
+    "expected": {
+      "parents": [
+        [
+          1,
+          null
+        ],
+        [
+          2,
+          1
+        ]
+      ],
+      "edges": [
+        [
+          1,
+          2,
+          "blocks"
+        ]
+      ],
+      "warnings": 0
+    }
+  },
+  {
+    "id": "github-bare-reference-is-not-edge",
+    "raw": {
+      "platform": "github",
+      "repo": "parkth1026/parking-agents",
+      "projectId": 2390,
+      "completedAt": "2026-11-29T00:00:00.000Z",
+      "issues": [
+        {
+          "number": 1,
+          "title": "issue 1",
+          "body": "see #2",
+          "state": "open",
+          "labels": [],
+          "assignees": [],
+          "html_url": "https://github.com/parkth1026/parking-agents/issues/1"
+        },
+        {
+          "number": 2,
+          "title": "issue 2",
+          "body": "",
+          "state": "open",
+          "labels": [],
+          "assignees": [],
+          "html_url": "https://github.com/parkth1026/parking-agents/issues/2"
+        }
+      ],
+      "relations": {}
+    },
+    "expected": {
+      "parents": [
+        [
+          1,
+          null
+        ],
+        [
+          2,
+          null
+        ]
+      ],
+      "edges": [],
+      "warnings": 0
+    }
+  },
+  {
+    "id": "github-duplicate-native-edge",
+    "raw": {
+      "platform": "github",
+      "repo": "parkth1026/parking-agents",
+      "projectId": 2390,
+      "completedAt": "2026-11-29T00:00:00.000Z",
+      "issues": [
+        {
+          "number": 1,
+          "title": "issue 1",
+          "body": "",
+          "state": "open",
+          "labels": [],
+          "assignees": [],
+          "html_url": "https://github.com/parkth1026/parking-agents/issues/1"
+        },
+        {
+          "number": 2,
+          "title": "issue 2",
+          "body": "",
+          "state": "open",
+          "labels": [],
+          "assignees": [],
+          "html_url": "https://github.com/parkth1026/parking-agents/issues/2"
+        }
+      ],
+      "relations": {
+        "2": {
+          "children": [],
+          "blockers": [
+            {
+              "number": 1,
+              "title": "issue 1",
+              "body": "",
+              "state": "open",
+              "labels": [],
+              "assignees": [],
+              "html_url": "https://github.com/parkth1026/parking-agents/issues/1"
+            },
+            {
+              "number": 1,
+              "title": "issue 1",
+              "body": "",
+              "state": "open",
+              "labels": [],
+              "assignees": [],
+              "html_url": "https://github.com/parkth1026/parking-agents/issues/1"
+            }
+          ]
+        }
+      }
+    },
+    "expected": {
+      "parents": [
+        [
+          1,
+          null
+        ],
+        [
+          2,
+          null
+        ]
+      ],
+      "edges": [
+        [
+          1,
+          2,
+          "blocks"
+        ]
+      ],
+      "warnings": 0
+    }
+  },
+  {
+    "id": "github-cross-repo-same-number",
+    "raw": {
+      "platform": "github",
+      "repo": "parkth1026/parking-agents",
+      "projectId": 2390,
+      "completedAt": "2026-11-29T00:00:00.000Z",
+      "issues": [
+        {
+          "number": 1,
+          "title": "issue 1",
+          "body": "",
+          "state": "open",
+          "labels": [],
+          "assignees": [],
+          "html_url": "https://github.com/parkth1026/parking-agents/issues/1"
+        }
+      ],
+      "relations": {
+        "1": {
+          "children": [],
+          "blockers": [
+            {
+              "number": 1,
+              "title": "issue 1",
+              "body": "",
+              "state": "open",
+              "labels": [],
+              "assignees": [],
+              "html_url": "https://github.com/another/repo/issues/1"
+            }
+          ]
+        }
+      }
+    },
+    "expected": {
+      "parents": [
+        [
+          1,
+          null
+        ]
+      ],
+      "edges": [],
+      "warnings": 1
+    }
+  },
+  {
+    "id": "gitlab-native-relates-plus-text-blocks",
+    "raw": {
+      "platform": "gitlab",
+      "repo": "neon/TWE/aes-agent",
+      "projectId": 2390,
+      "completedAt": "2026-11-29T00:00:00.000Z",
+      "issues": [
+        {
+          "iid": 1,
+          "title": "issue 1",
+          "description": "",
+          "state": "opened",
+          "labels": [],
+          "assignees": [],
+          "web_url": "http://git.51vr.local/neon/TWE/aes-agent/-/issues/1"
+        },
+        {
+          "iid": 2,
+          "title": "issue 2",
+          "description": "Part of #1\nBlocked by: #1, #1",
+          "state": "opened",
+          "labels": [],
+          "assignees": [],
+          "web_url": "http://git.51vr.local/neon/TWE/aes-agent/-/issues/2"
+        }
+      ],
+      "relations": {
+        "1": {
+          "links": [
+            {
+              "iid": 2,
+              "project_id": 2390,
+              "link_type": "relates_to",
+              "web_url": "https://example.invalid/issues/2"
+            }
+          ]
+        },
+        "2": {
+          "links": [
+            {
+              "iid": 1,
+              "project_id": 2390,
+              "link_type": "relates_to",
+              "web_url": "https://example.invalid/issues/1"
+            }
+          ]
+        }
+      }
+    },
+    "expected": {
+      "parents": [
+        [
+          1,
+          null
+        ],
+        [
+          2,
+          1
+        ]
+      ],
+      "edges": [
+        [
+          1,
+          2,
+          "blocks"
+        ],
+        [
+          1,
+          2,
+          "relates"
+        ]
+      ],
+      "warnings": 0
+    }
+  },
+  {
+    "id": "gitlab-crlf-unavailable-blocker",
+    "raw": {
+      "platform": "gitlab",
+      "repo": "neon/TWE/aes-agent",
+      "projectId": 2390,
+      "completedAt": "2026-11-29T00:00:00.000Z",
+      "issues": [
+        {
+          "iid": 1,
+          "title": "issue 1",
+          "description": "",
+          "state": "opened",
+          "labels": [],
+          "assignees": [],
+          "web_url": "http://git.51vr.local/neon/TWE/aes-agent/-/issues/1"
+        },
+        {
+          "iid": 2,
+          "title": "issue 2",
+          "description": "Part of #1\r\nBlocked by #99\r\n",
+          "state": "opened",
+          "labels": [],
+          "assignees": [],
+          "web_url": "http://git.51vr.local/neon/TWE/aes-agent/-/issues/2"
+        }
+      ],
+      "relations": {}
+    },
+    "expected": {
+      "parents": [
+        [
+          1,
+          null
+        ],
+        [
+          2,
+          1
+        ]
+      ],
+      "edges": [
+        [
+          99,
+          2,
+          "blocks"
+        ]
+      ],
+      "warnings": 0
+    }
+  },
+  {
+    "id": "gitlab-reference-only",
+    "raw": {
+      "platform": "gitlab",
+      "repo": "neon/TWE/aes-agent",
+      "projectId": 2390,
+      "completedAt": "2026-11-29T00:00:00.000Z",
+      "issues": [
+        {
+          "iid": 1,
+          "title": "issue 1",
+          "description": "See #2 and https://example.invalid/#3",
+          "state": "opened",
+          "labels": [],
+          "assignees": [],
+          "web_url": "http://git.51vr.local/neon/TWE/aes-agent/-/issues/1"
+        },
+        {
+          "iid": 2,
+          "title": "issue 2",
+          "description": "",
+          "state": "opened",
+          "labels": [],
+          "assignees": [],
+          "web_url": "http://git.51vr.local/neon/TWE/aes-agent/-/issues/2"
+        }
+      ],
+      "relations": {}
+    },
+    "expected": {
+      "parents": [
+        [
+          1,
+          null
+        ],
+        [
+          2,
+          null
+        ]
+      ],
+      "edges": [],
+      "warnings": 0
+    }
+  },
+  {
+    "id": "gitlab-missing-parent-warning",
+    "raw": {
+      "platform": "gitlab",
+      "repo": "neon/TWE/aes-agent",
+      "projectId": 2390,
+      "completedAt": "2026-11-29T00:00:00.000Z",
+      "issues": [
+        {
+          "iid": 1,
+          "title": "issue 1",
+          "description": "Part of #99",
+          "state": "opened",
+          "labels": [],
+          "assignees": [],
+          "web_url": "http://git.51vr.local/neon/TWE/aes-agent/-/issues/1"
+        }
+      ],
+      "relations": {}
+    },
+    "expected": {
+      "parents": [
+        [
+          1,
+          null
+        ]
+      ],
+      "edges": [],
+      "warnings": 1
+    }
+  },
+  {
+    "id": "gitlab-cross-project-same-number",
+    "raw": {
+      "platform": "gitlab",
+      "repo": "neon/TWE/aes-agent",
+      "projectId": 2390,
+      "completedAt": "2026-11-29T00:00:00.000Z",
+      "issues": [
+        {
+          "iid": 1,
+          "title": "issue 1",
+          "description": "",
+          "state": "opened",
+          "labels": [],
+          "assignees": [],
+          "web_url": "http://git.51vr.local/neon/TWE/aes-agent/-/issues/1"
+        }
+      ],
+      "relations": {
+        "1": {
+          "links": [
+            {
+              "iid": 1,
+              "project_id": 999,
+              "link_type": "relates_to",
+              "web_url": "https://example.invalid/issues/1"
+            }
+          ]
+        }
+      }
+    },
+    "expected": {
+      "parents": [
+        [
+          1,
+          null
+        ]
+      ],
+      "edges": [],
+      "warnings": 1
+    }
+  },
+  {
+    "id": "gitlab-unmapped-link-warning",
+    "raw": {
+      "platform": "gitlab",
+      "repo": "neon/TWE/aes-agent",
+      "projectId": 2390,
+      "completedAt": "2026-11-29T00:00:00.000Z",
+      "issues": [
+        {
+          "iid": 1,
+          "title": "issue 1",
+          "description": "",
+          "state": "opened",
+          "labels": [],
+          "assignees": [],
+          "web_url": "http://git.51vr.local/neon/TWE/aes-agent/-/issues/1"
+        },
+        {
+          "iid": 2,
+          "title": "issue 2",
+          "description": "",
+          "state": "opened",
+          "labels": [],
+          "assignees": [],
+          "web_url": "http://git.51vr.local/neon/TWE/aes-agent/-/issues/2"
+        }
+      ],
+      "relations": {
+        "1": {
+          "links": [
+            {
+              "iid": 2,
+              "project_id": 2390,
+              "link_type": "blocked_by",
+              "web_url": "https://example.invalid/issues/2"
+            }
+          ]
+        }
+      }
+    },
+    "expected": {
+      "parents": [
+        [
+          1,
+          null
+        ],
+        [
+          2,
+          null
+        ]
+      ],
+      "edges": [],
+      "warnings": 1
+    }
+  },
+  {
+    "id": "gitlab-fenced-example-not-fact",
+    "raw": {
+      "platform": "gitlab",
+      "repo": "neon/TWE/aes-agent",
+      "projectId": 2390,
+      "completedAt": "2026-11-29T00:00:00.000Z",
+      "issues": [
+        {
+          "iid": 1,
+          "title": "issue 1",
+          "description": "```md\nPart of #99\nBlocked by #98\n```\n\n> Part of #97\nJust mention #96",
+          "state": "opened",
+          "labels": [],
+          "assignees": [],
+          "web_url": "http://git.51vr.local/neon/TWE/aes-agent/-/issues/1"
+        }
+      ],
+      "relations": {}
+    },
+    "expected": {
+      "parents": [
+        [
+          1,
+          null
+        ]
+      ],
+      "edges": [],
+      "warnings": 0
+    }
+  },
+  {
+    "id": "gitlab-conflicting-parents",
+    "raw": {
+      "platform": "gitlab",
+      "repo": "neon/TWE/aes-agent",
+      "projectId": 2390,
+      "completedAt": "2026-11-29T00:00:00.000Z",
+      "issues": [
+        {
+          "iid": 1,
+          "title": "issue 1",
+          "description": "",
+          "state": "opened",
+          "labels": [],
+          "assignees": [],
+          "web_url": "http://git.51vr.local/neon/TWE/aes-agent/-/issues/1"
+        },
+        {
+          "iid": 2,
+          "title": "issue 2",
+          "description": "",
+          "state": "opened",
+          "labels": [],
+          "assignees": [],
+          "web_url": "http://git.51vr.local/neon/TWE/aes-agent/-/issues/2"
+        },
+        {
+          "iid": 3,
+          "title": "issue 3",
+          "description": "Part of #1\nPart of #2",
+          "state": "opened",
+          "labels": [],
+          "assignees": [],
+          "web_url": "http://git.51vr.local/neon/TWE/aes-agent/-/issues/3"
+        }
+      ],
+      "relations": {}
+    },
+    "expected": {
+      "errorPattern": "Conflicting parents"
+    }
+  },
+  {
+    "id": "github-conflicting-parents",
+    "raw": {
+      "platform": "github",
+      "repo": "parkth1026/parking-agents",
+      "projectId": 2390,
+      "completedAt": "2026-11-29T00:00:00.000Z",
+      "issues": [
+        {
+          "number": 1,
+          "title": "issue 1",
+          "body": "",
+          "state": "open",
+          "labels": [],
+          "assignees": [],
+          "html_url": "https://github.com/parkth1026/parking-agents/issues/1"
+        },
+        {
+          "number": 2,
+          "title": "issue 2",
+          "body": "",
+          "state": "open",
+          "labels": [],
+          "assignees": [],
+          "html_url": "https://github.com/parkth1026/parking-agents/issues/2"
+        },
+        {
+          "number": 3,
+          "title": "issue 3",
+          "body": "",
+          "state": "open",
+          "labels": [],
+          "assignees": [],
+          "html_url": "https://github.com/parkth1026/parking-agents/issues/3"
+        }
+      ],
+      "relations": {
+        "1": {
+          "children": [
+            {
+              "number": 3,
+              "title": "issue 3",
+              "body": "",
+              "state": "open",
+              "labels": [],
+              "assignees": [],
+              "html_url": "https://github.com/parkth1026/parking-agents/issues/3"
+            }
+          ],
+          "blockers": []
+        },
+        "2": {
+          "children": [
+            {
+              "number": 3,
+              "title": "issue 3",
+              "body": "",
+              "state": "open",
+              "labels": [],
+              "assignees": [],
+              "html_url": "https://github.com/parkth1026/parking-agents/issues/3"
+            }
+          ],
+          "blockers": []
+        }
+      }
+    },
+    "expected": {
+      "errorPattern": "Conflicting parents"
+    }
+  },
+  {
+    "id": "duplicate-issue-id",
+    "raw": {
+      "platform": "github",
+      "repo": "parkth1026/parking-agents",
+      "projectId": 2390,
+      "completedAt": "2026-11-29T00:00:00.000Z",
+      "issues": [
+        {
+          "number": 1,
+          "title": "issue 1",
+          "body": "",
+          "state": "open",
+          "labels": [],
+          "assignees": [],
+          "html_url": "https://github.com/parkth1026/parking-agents/issues/1"
+        },
+        {
+          "number": 1,
+          "title": "issue 1",
+          "body": "",
+          "state": "open",
+          "labels": [],
+          "assignees": [],
+          "html_url": "https://github.com/parkth1026/parking-agents/issues/1"
+        }
+      ],
+      "relations": {}
+    },
+    "expected": {
+      "errorPattern": "重复"
+    }
+  },
+  {
+    "id": "gitlab-parent-cycle",
+    "raw": {
+      "platform": "gitlab",
+      "repo": "neon/TWE/aes-agent",
+      "projectId": 2390,
+      "completedAt": "2026-11-29T00:00:00.000Z",
+      "issues": [
+        {
+          "iid": 1,
+          "title": "issue 1",
+          "description": "Part of #2",
+          "state": "opened",
+          "labels": [],
+          "assignees": [],
+          "web_url": "http://git.51vr.local/neon/TWE/aes-agent/-/issues/1"
+        },
+        {
+          "iid": 2,
+          "title": "issue 2",
+          "description": "Part of #1",
+          "state": "opened",
+          "labels": [],
+          "assignees": [],
+          "web_url": "http://git.51vr.local/neon/TWE/aes-agent/-/issues/2"
+        }
+      ],
+      "relations": {}
+    },
+    "expected": {
+      "errorPattern": "Hierarchy cycle"
+    }
+  }
+]

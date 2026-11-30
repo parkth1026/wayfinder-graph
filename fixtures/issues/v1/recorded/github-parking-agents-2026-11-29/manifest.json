@@ -1,0 +1,14 @@
+{
+  "repo": "parkth1026/parking-agents",
+  "platform": "github",
+  "startedAt": "2026-11-28T16:09:25.679Z",
+  "completedAt": "2026-11-28T16:09:37.609Z",
+  "issueCount": 101,
+  "edgeCount": 52,
+  "warnings": [],
+  "coverage": "所有可见 Issue（含关闭，不含 PR）；正文、原生 GitHub 子事项/阻塞或 GitLab links。未采集评论、Projects 工作流及跨仓库关系。",
+  "files": {
+    "raw.json": "bd9d6b207843850f66acf4e6fda5de4aac5bbb9fcbb9c3b8277f5c28b3c9c335",
+    "dataset.json": "2cddf11cf36dc91029b53bd94578c3f96156a4ae80507b3009b564d859034d54"
+  }
+}

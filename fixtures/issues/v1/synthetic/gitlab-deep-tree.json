@@ -1,0 +1,106 @@
+{
+  "fixtureId": "gitlab-deep-tree",
+  "platform": "gitlab",
+  "repo": "fixtures/gitlab-deep-tree",
+  "mode": "fixture",
+  "capturedAt": null,
+  "provenance": {
+    "kind": "synthetic",
+    "inspiredBy": [
+      "parking-agents",
+      "aes-agent"
+    ],
+    "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+  },
+  "warnings": [],
+  "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+  "issues": [
+    {
+      "id": 1,
+      "parent": null,
+      "parentEvidence": null,
+      "title": "样本事项 1",
+      "tags": [],
+      "status": "open",
+      "workflow": null,
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    },
+    {
+      "id": 2,
+      "parent": 1,
+      "parentEvidence": "合成 fixture：Part of #1",
+      "title": "样本事项 2",
+      "tags": [],
+      "status": "open",
+      "workflow": null,
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    },
+    {
+      "id": 3,
+      "parent": 2,
+      "parentEvidence": "合成 fixture：Part of #2",
+      "title": "样本事项 3",
+      "tags": [],
+      "status": "open",
+      "workflow": null,
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    },
+    {
+      "id": 4,
+      "parent": 3,
+      "parentEvidence": "合成 fixture：Part of #3",
+      "title": "样本事项 4",
+      "tags": [],
+      "status": "open",
+      "workflow": null,
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    },
+    {
+      "id": 5,
+      "parent": 4,
+      "parentEvidence": "合成 fixture：Part of #4",
+      "title": "样本事项 5",
+      "tags": [],
+      "status": "open",
+      "workflow": null,
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    },
+    {
+      "id": 6,
+      "parent": 5,
+      "parentEvidence": "合成 fixture：Part of #5",
+      "title": "样本事项 6",
+      "tags": [],
+      "status": "open",
+      "workflow": null,
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    },
+    {
+      "id": 7,
+      "parent": 6,
+      "parentEvidence": "合成 fixture：Part of #6",
+      "title": "样本事项 7",
+      "tags": [
+        "needle"
+      ],
+      "status": "open",
+      "workflow": null,
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    }
+  ],
+  "edges": []
+}

@@ -1,0 +1,2614 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "github-empty",
+      "family": "empty",
+      "dataset": {
+        "$issueFixture": "github-empty"
+      },
+      "focus": null,
+      "expected": null
+    },
+    {
+      "id": "github-singleton",
+      "family": "singleton",
+      "dataset": {
+        "$issueFixture": "github-singleton"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1
+        ],
+        "known": [
+          1
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "github-parent-open-open",
+      "family": "parent-state-pair",
+      "dataset": {
+        "$issueFixture": "github-parent-open-open"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "github-parent-open-closed",
+      "family": "parent-state-pair",
+      "dataset": {
+        "$issueFixture": "github-parent-open-closed"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "github-parent-closed-open",
+      "family": "parent-state-pair",
+      "dataset": {
+        "$issueFixture": "github-parent-closed-open"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "github-parent-closed-closed",
+      "family": "parent-state-pair",
+      "dataset": {
+        "$issueFixture": "github-parent-closed-closed"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "github-blocks-open-open-internal",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "github-blocks-open-open-internal"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3
+        ],
+        "known": [
+          1,
+          2,
+          3
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "github",
+        "kind": "blocks",
+        "fromStatus": "open",
+        "toStatus": "open",
+        "location": "internal"
+      }
+    },
+    {
+      "id": "github-blocks-open-open-incoming",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "github-blocks-open-open-incoming"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "github",
+        "kind": "blocks",
+        "fromStatus": "open",
+        "toStatus": "open",
+        "location": "incoming"
+      }
+    },
+    {
+      "id": "github-blocks-open-open-outgoing",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "github-blocks-open-open-outgoing"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "github",
+        "kind": "blocks",
+        "fromStatus": "open",
+        "toStatus": "open",
+        "location": "outgoing"
+      }
+    },
+    {
+      "id": "github-blocks-open-closed-internal",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "github-blocks-open-closed-internal"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3
+        ],
+        "known": [
+          1,
+          2,
+          3
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "github",
+        "kind": "blocks",
+        "fromStatus": "open",
+        "toStatus": "closed",
+        "location": "internal"
+      }
+    },
+    {
+      "id": "github-blocks-open-closed-incoming",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "github-blocks-open-closed-incoming"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "github",
+        "kind": "blocks",
+        "fromStatus": "open",
+        "toStatus": "closed",
+        "location": "incoming"
+      }
+    },
+    {
+      "id": "github-blocks-open-closed-outgoing",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "github-blocks-open-closed-outgoing"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "github",
+        "kind": "blocks",
+        "fromStatus": "open",
+        "toStatus": "closed",
+        "location": "outgoing"
+      }
+    },
+    {
+      "id": "github-blocks-closed-open-internal",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "github-blocks-closed-open-internal"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3
+        ],
+        "known": [
+          1,
+          2,
+          3
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "github",
+        "kind": "blocks",
+        "fromStatus": "closed",
+        "toStatus": "open",
+        "location": "internal"
+      }
+    },
+    {
+      "id": "github-blocks-closed-open-incoming",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "github-blocks-closed-open-incoming"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "github",
+        "kind": "blocks",
+        "fromStatus": "closed",
+        "toStatus": "open",
+        "location": "incoming"
+      }
+    },
+    {
+      "id": "github-blocks-closed-open-outgoing",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "github-blocks-closed-open-outgoing"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "github",
+        "kind": "blocks",
+        "fromStatus": "closed",
+        "toStatus": "open",
+        "location": "outgoing"
+      }
+    },
+    {
+      "id": "github-blocks-closed-closed-internal",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "github-blocks-closed-closed-internal"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3
+        ],
+        "known": [
+          1,
+          2,
+          3
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "github",
+        "kind": "blocks",
+        "fromStatus": "closed",
+        "toStatus": "closed",
+        "location": "internal"
+      }
+    },
+    {
+      "id": "github-blocks-closed-closed-incoming",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "github-blocks-closed-closed-incoming"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "github",
+        "kind": "blocks",
+        "fromStatus": "closed",
+        "toStatus": "closed",
+        "location": "incoming"
+      }
+    },
+    {
+      "id": "github-blocks-closed-closed-outgoing",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "github-blocks-closed-closed-outgoing"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "github",
+        "kind": "blocks",
+        "fromStatus": "closed",
+        "toStatus": "closed",
+        "location": "outgoing"
+      }
+    },
+    {
+      "id": "github-deep-tree",
+      "family": "deep-tree",
+      "dataset": {
+        "$issueFixture": "github-deep-tree"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "known": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "github-forest",
+      "family": "forest",
+      "dataset": {
+        "$issueFixture": "github-forest"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "github-diamond",
+      "family": "diamond",
+      "dataset": {
+        "$issueFixture": "github-diamond"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "known": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "github-dependency-cycle",
+      "family": "dependency-cycle",
+      "dataset": {
+        "$issueFixture": "github-dependency-cycle"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3
+        ],
+        "known": [
+          1,
+          2,
+          3
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "github-unknown-blocks-incoming-open",
+      "family": "unknown-endpoint",
+      "dataset": {
+        "$issueFixture": "github-unknown-blocks-incoming-open"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [
+          99
+        ],
+        "further": []
+      }
+    },
+    {
+      "id": "github-unknown-blocks-incoming-closed",
+      "family": "unknown-endpoint",
+      "dataset": {
+        "$issueFixture": "github-unknown-blocks-incoming-closed"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [
+          99
+        ],
+        "further": []
+      }
+    },
+    {
+      "id": "github-unknown-blocks-outgoing-open",
+      "family": "unknown-endpoint",
+      "dataset": {
+        "$issueFixture": "github-unknown-blocks-outgoing-open"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [
+          99
+        ],
+        "further": []
+      }
+    },
+    {
+      "id": "github-unknown-blocks-outgoing-closed",
+      "family": "unknown-endpoint",
+      "dataset": {
+        "$issueFixture": "github-unknown-blocks-outgoing-closed"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [
+          99
+        ],
+        "further": []
+      }
+    },
+    {
+      "id": "github-two-hop",
+      "family": "two-hop",
+      "dataset": {
+        "$issueFixture": "github-two-hop"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": [
+          11
+        ]
+      },
+      "expanded": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10,
+          11
+        ],
+        "unknown": [],
+        "further": [
+          12
+        ]
+      }
+    },
+    {
+      "id": "github-filtered-journey",
+      "family": "filtered-journey",
+      "dataset": {
+        "$issueFixture": "github-filtered-journey"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "known": [
+          1,
+          2,
+          3,
+          4,
+          10,
+          11
+        ],
+        "unknown": [
+          99
+        ],
+        "further": [
+          12
+        ]
+      },
+      "expanded": {
+        "members": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "known": [
+          1,
+          2,
+          3,
+          4,
+          10,
+          11,
+          12
+        ],
+        "unknown": [
+          99
+        ],
+        "further": []
+      },
+      "filter": {
+        "status": "open",
+        "tags": [
+          "red"
+        ]
+      },
+      "projection": {
+        "hits": [
+          2,
+          11
+        ],
+        "retained": [
+          1,
+          2,
+          11
+        ]
+      }
+    },
+    {
+      "id": "github-display-literals",
+      "family": "display-literals",
+      "dataset": {
+        "$issueFixture": "github-display-literals"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "github-wide-120",
+      "family": "wide-120",
+      "dataset": {
+        "$issueFixture": "github-wide-120"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          58,
+          59,
+          60,
+          61,
+          62,
+          63,
+          64,
+          65,
+          66,
+          67,
+          68,
+          69,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76,
+          77,
+          78,
+          79,
+          80,
+          81,
+          82,
+          83,
+          84,
+          85,
+          86,
+          87,
+          88,
+          89,
+          90,
+          91,
+          92,
+          93,
+          94,
+          95,
+          96,
+          97,
+          98,
+          99,
+          100,
+          101,
+          102,
+          103,
+          104,
+          105,
+          106,
+          107,
+          108,
+          109,
+          110,
+          111,
+          112,
+          113,
+          114,
+          115,
+          116,
+          117,
+          118,
+          119,
+          120
+        ],
+        "known": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          58,
+          59,
+          60,
+          61,
+          62,
+          63,
+          64,
+          65,
+          66,
+          67,
+          68,
+          69,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76,
+          77,
+          78,
+          79,
+          80,
+          81,
+          82,
+          83,
+          84,
+          85,
+          86,
+          87,
+          88,
+          89,
+          90,
+          91,
+          92,
+          93,
+          94,
+          95,
+          96,
+          97,
+          98,
+          99,
+          100,
+          101,
+          102,
+          103,
+          104,
+          105,
+          106,
+          107,
+          108,
+          109,
+          110,
+          111,
+          112,
+          113,
+          114,
+          115,
+          116,
+          117,
+          118,
+          119,
+          120
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "github-dense-dag",
+      "family": "dense-dag",
+      "dataset": {
+        "$issueFixture": "github-dense-dag"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "known": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "github-filter-matrix",
+      "family": "filter-matrix",
+      "dataset": {
+        "$issueFixture": "github-filter-matrix"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "known": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-empty",
+      "family": "empty",
+      "dataset": {
+        "$issueFixture": "gitlab-empty"
+      },
+      "focus": null,
+      "expected": null
+    },
+    {
+      "id": "gitlab-singleton",
+      "family": "singleton",
+      "dataset": {
+        "$issueFixture": "gitlab-singleton"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1
+        ],
+        "known": [
+          1
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-parent-open-open",
+      "family": "parent-state-pair",
+      "dataset": {
+        "$issueFixture": "gitlab-parent-open-open"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-parent-open-closed",
+      "family": "parent-state-pair",
+      "dataset": {
+        "$issueFixture": "gitlab-parent-open-closed"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-parent-closed-open",
+      "family": "parent-state-pair",
+      "dataset": {
+        "$issueFixture": "gitlab-parent-closed-open"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-parent-closed-closed",
+      "family": "parent-state-pair",
+      "dataset": {
+        "$issueFixture": "gitlab-parent-closed-closed"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-blocks-open-open-internal",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-blocks-open-open-internal"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3
+        ],
+        "known": [
+          1,
+          2,
+          3
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "blocks",
+        "fromStatus": "open",
+        "toStatus": "open",
+        "location": "internal"
+      }
+    },
+    {
+      "id": "gitlab-blocks-open-open-incoming",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-blocks-open-open-incoming"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "blocks",
+        "fromStatus": "open",
+        "toStatus": "open",
+        "location": "incoming"
+      }
+    },
+    {
+      "id": "gitlab-blocks-open-open-outgoing",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-blocks-open-open-outgoing"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "blocks",
+        "fromStatus": "open",
+        "toStatus": "open",
+        "location": "outgoing"
+      }
+    },
+    {
+      "id": "gitlab-blocks-open-closed-internal",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-blocks-open-closed-internal"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3
+        ],
+        "known": [
+          1,
+          2,
+          3
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "blocks",
+        "fromStatus": "open",
+        "toStatus": "closed",
+        "location": "internal"
+      }
+    },
+    {
+      "id": "gitlab-blocks-open-closed-incoming",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-blocks-open-closed-incoming"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "blocks",
+        "fromStatus": "open",
+        "toStatus": "closed",
+        "location": "incoming"
+      }
+    },
+    {
+      "id": "gitlab-blocks-open-closed-outgoing",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-blocks-open-closed-outgoing"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "blocks",
+        "fromStatus": "open",
+        "toStatus": "closed",
+        "location": "outgoing"
+      }
+    },
+    {
+      "id": "gitlab-blocks-closed-open-internal",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-blocks-closed-open-internal"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3
+        ],
+        "known": [
+          1,
+          2,
+          3
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "blocks",
+        "fromStatus": "closed",
+        "toStatus": "open",
+        "location": "internal"
+      }
+    },
+    {
+      "id": "gitlab-blocks-closed-open-incoming",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-blocks-closed-open-incoming"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "blocks",
+        "fromStatus": "closed",
+        "toStatus": "open",
+        "location": "incoming"
+      }
+    },
+    {
+      "id": "gitlab-blocks-closed-open-outgoing",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-blocks-closed-open-outgoing"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "blocks",
+        "fromStatus": "closed",
+        "toStatus": "open",
+        "location": "outgoing"
+      }
+    },
+    {
+      "id": "gitlab-blocks-closed-closed-internal",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-blocks-closed-closed-internal"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3
+        ],
+        "known": [
+          1,
+          2,
+          3
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "blocks",
+        "fromStatus": "closed",
+        "toStatus": "closed",
+        "location": "internal"
+      }
+    },
+    {
+      "id": "gitlab-blocks-closed-closed-incoming",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-blocks-closed-closed-incoming"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "blocks",
+        "fromStatus": "closed",
+        "toStatus": "closed",
+        "location": "incoming"
+      }
+    },
+    {
+      "id": "gitlab-blocks-closed-closed-outgoing",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-blocks-closed-closed-outgoing"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "blocks",
+        "fromStatus": "closed",
+        "toStatus": "closed",
+        "location": "outgoing"
+      }
+    },
+    {
+      "id": "gitlab-relates-open-open-internal",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-relates-open-open-internal"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3
+        ],
+        "known": [
+          1,
+          2,
+          3
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "relates",
+        "fromStatus": "open",
+        "toStatus": "open",
+        "location": "internal"
+      }
+    },
+    {
+      "id": "gitlab-relates-open-open-incoming",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-relates-open-open-incoming"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "relates",
+        "fromStatus": "open",
+        "toStatus": "open",
+        "location": "incoming"
+      }
+    },
+    {
+      "id": "gitlab-relates-open-open-outgoing",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-relates-open-open-outgoing"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "relates",
+        "fromStatus": "open",
+        "toStatus": "open",
+        "location": "outgoing"
+      }
+    },
+    {
+      "id": "gitlab-relates-open-closed-internal",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-relates-open-closed-internal"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3
+        ],
+        "known": [
+          1,
+          2,
+          3
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "relates",
+        "fromStatus": "open",
+        "toStatus": "closed",
+        "location": "internal"
+      }
+    },
+    {
+      "id": "gitlab-relates-open-closed-incoming",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-relates-open-closed-incoming"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "relates",
+        "fromStatus": "open",
+        "toStatus": "closed",
+        "location": "incoming"
+      }
+    },
+    {
+      "id": "gitlab-relates-open-closed-outgoing",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-relates-open-closed-outgoing"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "relates",
+        "fromStatus": "open",
+        "toStatus": "closed",
+        "location": "outgoing"
+      }
+    },
+    {
+      "id": "gitlab-relates-closed-open-internal",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-relates-closed-open-internal"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3
+        ],
+        "known": [
+          1,
+          2,
+          3
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "relates",
+        "fromStatus": "closed",
+        "toStatus": "open",
+        "location": "internal"
+      }
+    },
+    {
+      "id": "gitlab-relates-closed-open-incoming",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-relates-closed-open-incoming"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "relates",
+        "fromStatus": "closed",
+        "toStatus": "open",
+        "location": "incoming"
+      }
+    },
+    {
+      "id": "gitlab-relates-closed-open-outgoing",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-relates-closed-open-outgoing"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "relates",
+        "fromStatus": "closed",
+        "toStatus": "open",
+        "location": "outgoing"
+      }
+    },
+    {
+      "id": "gitlab-relates-closed-closed-internal",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-relates-closed-closed-internal"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3
+        ],
+        "known": [
+          1,
+          2,
+          3
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "relates",
+        "fromStatus": "closed",
+        "toStatus": "closed",
+        "location": "internal"
+      }
+    },
+    {
+      "id": "gitlab-relates-closed-closed-incoming",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-relates-closed-closed-incoming"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "relates",
+        "fromStatus": "closed",
+        "toStatus": "closed",
+        "location": "incoming"
+      }
+    },
+    {
+      "id": "gitlab-relates-closed-closed-outgoing",
+      "family": "relation-state-scope",
+      "dataset": {
+        "$issueFixture": "gitlab-relates-closed-closed-outgoing"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": []
+      },
+      "dimensions": {
+        "platform": "gitlab",
+        "kind": "relates",
+        "fromStatus": "closed",
+        "toStatus": "closed",
+        "location": "outgoing"
+      }
+    },
+    {
+      "id": "gitlab-deep-tree",
+      "family": "deep-tree",
+      "dataset": {
+        "$issueFixture": "gitlab-deep-tree"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "known": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-forest",
+      "family": "forest",
+      "dataset": {
+        "$issueFixture": "gitlab-forest"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-diamond",
+      "family": "diamond",
+      "dataset": {
+        "$issueFixture": "gitlab-diamond"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "known": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-dependency-cycle",
+      "family": "dependency-cycle",
+      "dataset": {
+        "$issueFixture": "gitlab-dependency-cycle"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3
+        ],
+        "known": [
+          1,
+          2,
+          3
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-unknown-blocks-incoming-open",
+      "family": "unknown-endpoint",
+      "dataset": {
+        "$issueFixture": "gitlab-unknown-blocks-incoming-open"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [
+          99
+        ],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-unknown-blocks-incoming-closed",
+      "family": "unknown-endpoint",
+      "dataset": {
+        "$issueFixture": "gitlab-unknown-blocks-incoming-closed"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [
+          99
+        ],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-unknown-blocks-outgoing-open",
+      "family": "unknown-endpoint",
+      "dataset": {
+        "$issueFixture": "gitlab-unknown-blocks-outgoing-open"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [
+          99
+        ],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-unknown-blocks-outgoing-closed",
+      "family": "unknown-endpoint",
+      "dataset": {
+        "$issueFixture": "gitlab-unknown-blocks-outgoing-closed"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [
+          99
+        ],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-unknown-relates-incoming-open",
+      "family": "unknown-endpoint",
+      "dataset": {
+        "$issueFixture": "gitlab-unknown-relates-incoming-open"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [
+          99
+        ],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-unknown-relates-incoming-closed",
+      "family": "unknown-endpoint",
+      "dataset": {
+        "$issueFixture": "gitlab-unknown-relates-incoming-closed"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [
+          99
+        ],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-unknown-relates-outgoing-open",
+      "family": "unknown-endpoint",
+      "dataset": {
+        "$issueFixture": "gitlab-unknown-relates-outgoing-open"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [
+          99
+        ],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-unknown-relates-outgoing-closed",
+      "family": "unknown-endpoint",
+      "dataset": {
+        "$issueFixture": "gitlab-unknown-relates-outgoing-closed"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [
+          99
+        ],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-two-hop",
+      "family": "two-hop",
+      "dataset": {
+        "$issueFixture": "gitlab-two-hop"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10
+        ],
+        "unknown": [],
+        "further": [
+          11
+        ]
+      },
+      "expanded": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2,
+          10,
+          11
+        ],
+        "unknown": [],
+        "further": [
+          12
+        ]
+      }
+    },
+    {
+      "id": "gitlab-filtered-journey",
+      "family": "filtered-journey",
+      "dataset": {
+        "$issueFixture": "gitlab-filtered-journey"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "known": [
+          1,
+          2,
+          3,
+          4,
+          10,
+          11
+        ],
+        "unknown": [
+          99
+        ],
+        "further": [
+          12
+        ]
+      },
+      "expanded": {
+        "members": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "known": [
+          1,
+          2,
+          3,
+          4,
+          10,
+          11,
+          12
+        ],
+        "unknown": [
+          99
+        ],
+        "further": []
+      },
+      "filter": {
+        "status": "open",
+        "tags": [
+          "red"
+        ]
+      },
+      "projection": {
+        "hits": [
+          2,
+          11
+        ],
+        "retained": [
+          1,
+          2,
+          11
+        ]
+      }
+    },
+    {
+      "id": "gitlab-display-literals",
+      "family": "display-literals",
+      "dataset": {
+        "$issueFixture": "gitlab-display-literals"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-wide-120",
+      "family": "wide-120",
+      "dataset": {
+        "$issueFixture": "gitlab-wide-120"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          58,
+          59,
+          60,
+          61,
+          62,
+          63,
+          64,
+          65,
+          66,
+          67,
+          68,
+          69,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76,
+          77,
+          78,
+          79,
+          80,
+          81,
+          82,
+          83,
+          84,
+          85,
+          86,
+          87,
+          88,
+          89,
+          90,
+          91,
+          92,
+          93,
+          94,
+          95,
+          96,
+          97,
+          98,
+          99,
+          100,
+          101,
+          102,
+          103,
+          104,
+          105,
+          106,
+          107,
+          108,
+          109,
+          110,
+          111,
+          112,
+          113,
+          114,
+          115,
+          116,
+          117,
+          118,
+          119,
+          120
+        ],
+        "known": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          58,
+          59,
+          60,
+          61,
+          62,
+          63,
+          64,
+          65,
+          66,
+          67,
+          68,
+          69,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76,
+          77,
+          78,
+          79,
+          80,
+          81,
+          82,
+          83,
+          84,
+          85,
+          86,
+          87,
+          88,
+          89,
+          90,
+          91,
+          92,
+          93,
+          94,
+          95,
+          96,
+          97,
+          98,
+          99,
+          100,
+          101,
+          102,
+          103,
+          104,
+          105,
+          106,
+          107,
+          108,
+          109,
+          110,
+          111,
+          112,
+          113,
+          114,
+          115,
+          116,
+          117,
+          118,
+          119,
+          120
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-dense-dag",
+      "family": "dense-dag",
+      "dataset": {
+        "$issueFixture": "gitlab-dense-dag"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "known": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-mixed-edge-kinds",
+      "family": "mixed-edge-kinds",
+      "dataset": {
+        "$issueFixture": "gitlab-mixed-edge-kinds"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2
+        ],
+        "known": [
+          1,
+          2
+        ],
+        "unknown": [],
+        "further": []
+      }
+    },
+    {
+      "id": "gitlab-filter-matrix",
+      "family": "filter-matrix",
+      "dataset": {
+        "$issueFixture": "gitlab-filter-matrix"
+      },
+      "focus": 1,
+      "expected": {
+        "members": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "known": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "unknown": [],
+        "further": []
+      }
+    }
+  ],
+  "aliases": []
+}

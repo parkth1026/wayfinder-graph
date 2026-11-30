@@ -61,7 +61,7 @@ for (const dir of [
   "release",
   "acceptance/lib",
   "acceptance/suites",
-  "acceptance/fixtures",
+  "fixtures",
   "acceptance/real-checks",
 ])
   hashTree(join(PRODUCT_ROOT, dir), PRODUCT_ROOT);

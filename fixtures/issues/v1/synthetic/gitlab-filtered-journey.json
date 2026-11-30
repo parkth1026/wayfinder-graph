@@ -1,0 +1,137 @@
+{
+  "fixtureId": "gitlab-filtered-journey",
+  "platform": "gitlab",
+  "repo": "fixtures/gitlab-filtered-journey",
+  "mode": "fixture",
+  "capturedAt": null,
+  "provenance": {
+    "kind": "synthetic",
+    "inspiredBy": [
+      "parking-agents",
+      "aes-agent"
+    ],
+    "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+  },
+  "warnings": [],
+  "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+  "issues": [
+    {
+      "id": 1,
+      "parent": null,
+      "parentEvidence": null,
+      "title": "样本事项 1",
+      "tags": [],
+      "status": "closed",
+      "workflow": null,
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    },
+    {
+      "id": 2,
+      "parent": 1,
+      "parentEvidence": "合成 fixture：Part of #1",
+      "title": "样本事项 2",
+      "tags": [
+        "red"
+      ],
+      "status": "open",
+      "workflow": null,
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    },
+    {
+      "id": 3,
+      "parent": 2,
+      "parentEvidence": "合成 fixture：Part of #2",
+      "title": "样本事项 3",
+      "tags": [
+        "blue"
+      ],
+      "status": "closed",
+      "workflow": null,
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    },
+    {
+      "id": 4,
+      "parent": 1,
+      "parentEvidence": "合成 fixture：Part of #1",
+      "title": "样本事项 4",
+      "tags": [],
+      "status": "open",
+      "workflow": null,
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    },
+    {
+      "id": 10,
+      "parent": null,
+      "parentEvidence": null,
+      "title": "样本事项 10",
+      "tags": [
+        "blue"
+      ],
+      "status": "closed",
+      "workflow": null,
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    },
+    {
+      "id": 11,
+      "parent": null,
+      "parentEvidence": null,
+      "title": "样本事项 11",
+      "tags": [
+        "red"
+      ],
+      "status": "open",
+      "workflow": null,
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    },
+    {
+      "id": 12,
+      "parent": null,
+      "parentEvidence": null,
+      "title": "样本事项 12",
+      "tags": [],
+      "status": "open",
+      "workflow": null,
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    }
+  ],
+  "edges": [
+    {
+      "from": 10,
+      "to": 2,
+      "kind": "blocks",
+      "evidence": "合成 fixture：#10 blocks #2"
+    },
+    {
+      "from": 2,
+      "to": 11,
+      "kind": "blocks",
+      "evidence": "合成 fixture：#2 blocks #11"
+    },
+    {
+      "from": 12,
+      "to": 10,
+      "kind": "blocks",
+      "evidence": "合成 fixture：#12 blocks #10"
+    },
+    {
+      "from": 99,
+      "to": 3,
+      "kind": "blocks",
+      "evidence": "合成 fixture：#99 blocks #3"
+    }
+  ]
+}

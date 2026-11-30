@@ -1,0 +1,73 @@
+{
+  "fixtureId": "github-display-literals",
+  "platform": "github",
+  "repo": "fixtures/github-display-literals",
+  "mode": "fixture",
+  "capturedAt": null,
+  "provenance": {
+    "kind": "synthetic",
+    "inspiredBy": [
+      "parking-agents",
+      "aes-agent"
+    ],
+    "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+  },
+  "warnings": [],
+  "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+  "issues": [
+    {
+      "id": 1,
+      "parent": null,
+      "parentEvidence": null,
+      "title": "<img src=x onerror=\"globalThis.fixtureXss=1\"> 中文 👩🏽‍💻",
+      "tags": [
+        "a\"<b>",
+        "__proto__"
+      ],
+      "status": "open",
+      "workflow": null,
+      "owner": "A & B <C>",
+      "body": "</SCRIPT><script>globalThis.fixtureXss=2</script>\n& < > \"'\n长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文长正文",
+      "url": null
+    },
+    {
+      "id": 2,
+      "parent": 1,
+      "parentEvidence": "合成 fixture：Part of #1",
+      "title": "很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题很长的标题",
+      "tags": [
+        "tag-0",
+        "tag-1",
+        "tag-2",
+        "tag-3",
+        "tag-4",
+        "tag-5",
+        "tag-6",
+        "tag-7",
+        "tag-8",
+        "tag-9",
+        "tag-10",
+        "tag-11",
+        "tag-12",
+        "tag-13",
+        "tag-14",
+        "tag-15",
+        "tag-16",
+        "tag-17",
+        "tag-18",
+        "tag-19",
+        "tag-20",
+        "tag-21",
+        "tag-22",
+        "tag-23",
+        "tag-24"
+      ],
+      "status": "open",
+      "workflow": null,
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    }
+  ],
+  "edges": []
+}

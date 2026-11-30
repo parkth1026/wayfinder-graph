@@ -3,3 +3,6 @@ source/graph.ts -text
 source/styles.css -text
 # TypeScript stripping intentionally preserves spaces where type declarations were.
 index.html whitespace=-blank-at-eol
+# Golden hashes bind exact bytes across Windows/Linux checkouts.
+fixtures/** -text
+datasets/** -text

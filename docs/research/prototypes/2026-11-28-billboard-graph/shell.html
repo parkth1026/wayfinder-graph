@@ -2,11 +2,12 @@
 <title>Wayfinder · Billboard ↔ Graph 交互原型</title><style>/* INLINE_STYLE */</style>
 <body><div class="p-shell">
  <header class="p-header"><div class="p-brand"><span class="p-mark">W</span><strong>Wayfinder</strong><span class="muted">/</span><span>关系理解工作区</span></div><span class="p-lab">交互原型 · 合成数据 · 仅内存</span></header>
- <div class="p-intro"><div><h1>找到目标，再读懂关系。</h1><p>验证 Billboard 筛选、进入 Graph 与返回恢复。沿用现有关系图布局；模拟来源不连接真实平台。</p></div><button id="p-reset">重置演示</button></div>
- <div class="p-project"><span class="p-repo">example / delivery</span><label>模拟平台 <select id="p-platform"><option value="github">GitHub</option><option value="gitlab">GitLab · git.51vr.local</option></select></label><span id="p-source" class="muted"></span></div>
+ <div class="p-intro"><div><h1>找到目标，再读懂关系。</h1><p>验证 Billboard 筛选、进入 Graph 与返回恢复。沿用现有关系图布局；支持固定真实快照与只读在线数据。</p></div><button id="p-reset">重置演示</button></div>
+ <div class="p-project"><span class="p-repo">example / delivery</span><label>数据来源 <select id="p-platform"><option value="github">GitHub · parking-agents</option><option value="gitlab">GitLab · git.51vr.local</option><option value="synthetic">Fixture 样例 · 人工构造</option></select></label><label id="p-example-label" hidden>回归场景 <select id="p-example"></select></label><label>读取 <select id="p-mode"><option value="snapshot">固定快照</option><option value="online">在线数据</option></select></label><button id="p-load">重新读取</button><label>导入离线快照 <input id="p-import" type="file" accept=".json" style="width:180px"></label><span id="p-source" class="muted"></span></div>
+ <section id="p-data-proof" class="p-data-proof" aria-label="数据来源与校验"></section>
  <main id="p-main"></main>
  <section class="p-observe" aria-label="当前阅读状态"><div id="p-observe"></div><p id="p-message" role="status" aria-live="polite"></p></section>
  <section class="p-guide" aria-label="引导体验"><div class="p-guide-head"><strong>试一条阅读旅程</strong><div id="p-scenarios" class="p-tabs"></div></div><p id="p-guide-desc"></p><div id="p-guide-steps" class="p-steps"></div></section>
- <footer class="p-foot">2026-11-28 · 可离线双击打开 · 不读取账号、不调用平台、不保存浏览状态 · 当前方案供讨论</footer>
+ <footer class="p-foot">2026-11-29 · 离线内置公开 GitHub 快照；内网 GitLab 归档保存在本机 · 在线由本机 gh/glab 只读访问 · 当前方案供讨论</footer>
 </div><dialog id="p-reader" class="p-reader"><div id="p-reader-body"></div></dialog>
 <script>/* INLINE_SCRIPT */</script></body></html>

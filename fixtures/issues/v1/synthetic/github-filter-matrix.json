@@ -1,0 +1,101 @@
+{
+  "fixtureId": "github-filter-matrix",
+  "platform": "github",
+  "repo": "fixtures/github-filter-matrix",
+  "mode": "fixture",
+  "capturedAt": null,
+  "provenance": {
+    "kind": "synthetic",
+    "inspiredBy": [
+      "parking-agents",
+      "aes-agent"
+    ],
+    "note": "结构参考真实归档；编号、内容及状态组合人为构造，不是平台记录"
+  },
+  "warnings": [],
+  "coverage": "仅用于确定性回归的合成数据；不代表平台当前记录或平台支持所有图结构。",
+  "issues": [
+    {
+      "id": 1,
+      "parent": null,
+      "parentEvidence": null,
+      "title": "Root",
+      "tags": [],
+      "status": "open",
+      "workflow": "Todo",
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    },
+    {
+      "id": 2,
+      "parent": 1,
+      "parentEvidence": "合成 fixture：Part of #1",
+      "title": "Alpha",
+      "tags": [
+        "red"
+      ],
+      "status": "open",
+      "workflow": "In progress",
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    },
+    {
+      "id": 3,
+      "parent": 2,
+      "parentEvidence": "合成 fixture：Part of #2",
+      "title": "Needle 中文",
+      "tags": [
+        "red",
+        "blue"
+      ],
+      "status": "closed",
+      "workflow": "Done",
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    },
+    {
+      "id": 4,
+      "parent": 1,
+      "parentEvidence": "合成 fixture：Part of #1",
+      "title": "Beta",
+      "tags": [
+        "blue"
+      ],
+      "status": "closed",
+      "workflow": "In review",
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    },
+    {
+      "id": 5,
+      "parent": null,
+      "parentEvidence": null,
+      "title": "Other",
+      "tags": [],
+      "status": "open",
+      "workflow": null,
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    },
+    {
+      "id": 6,
+      "parent": 5,
+      "parentEvidence": "合成 fixture：Part of #5",
+      "title": "ALPHA child",
+      "tags": [
+        "blue"
+      ],
+      "status": "open",
+      "workflow": "Todo",
+      "owner": "未分配",
+      "body": "",
+      "url": null
+    }
+  ],
+  "edges": []
+}

@@ -9,7 +9,8 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import os from "node:os";
-import { ensureFixtures } from "./lib/fixtures.mjs";
+import { platformApi } from "../fixtures/index.mjs";
+const { ensureFixtures } = platformApi;
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PRODUCT_ROOT = resolve(here, "..");

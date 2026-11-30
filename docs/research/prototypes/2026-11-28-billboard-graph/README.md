@@ -1,3 +1,52 @@
+# Billboard → Graph → 返回原型
+
+继续 [原型票 #6](https://github.com/parkth1026/wayfinder-graph/issues/6)。这是项目 fixtures 的一个消费者；数据与测试目录规范见 [项目标准](../../../../docs/agents/fixtures.md)，唯一入口为 [fixtures/index.mjs](../../../../fixtures/index.mjs)。
+
+## 本轮体验迭代
+
+[统一 fixtures 上的第二轮检查](experience-iteration-2-2026-11-29.md)：图外跟读与显式定位、范围收回后的选择/焦点修复、关系依据清单状态保留。81 个界面场景与 golden FULL 通过，冻结输入和预期未改。
+
+## 构建与打开
+
+从仓库根执行：
+
+~~~powershell
+node docs/research/prototypes/2026-11-28-billboard-graph/build.mjs
+node docs/research/prototypes/2026-11-28-billboard-graph/serve.mjs
+~~~
+
+打开 [本机预览](http://127.0.0.1:4318/)。构建产生小的 index.html 入口与同目录的 prototype.bundle.js / .css；bundle 被 Git 忽略，从统一 fixtures 构建。构建后也可双击入口离线使用公开 GitHub 快照及合成场景；复制原型时需同时携带构建出的两个 bundle。
+
+内网 GitLab 数据由本机加载器读取，不进入公开 bundle。在线模式通过已有 gh/glab 登录只读采集，逐请求获取，不保证事务快照；失败保持已显示数据。页面不接收令牌。
+
+## 数据与回归
+
+- 规范化数据、来源与代表集：[项目 Issue fixtures](../../../../fixtures/issues/README.md)。
+- 场景元数据：[catalog.refs.json](fixtures/catalog.refs.json)；Issue 列表只引用项目数据。
+- 冻结 golden 输入：[inputs.refs.json](fixtures/golden/v1/inputs.refs.json)；在内存中展开，必须符合原 inputs.json 的冻结哈希。
+- [manifest、预期与 oracle](fixtures/golden/README.md) 保持原哈希；旧的重复归档和物化输入已移出正式目录。
+
+~~~powershell
+npm run test:fixtures
+npm run test:fixtures:full
+npm run test:golden
+npm run test:golden:full
+node docs/research/prototypes/2026-11-28-billboard-graph/check-reading-state.mjs
+node docs/research/prototypes/2026-11-28-billboard-graph/check-data-evidence.mjs
+~~~
+
+FULL 依赖 fixtures 中的本机私有文件（Git 忽略）；缺失会失败，PUBLIC_ONLY 回执明确标注范围。所有输入在 fixtures/，在线及开发采样在 fixtures/issues/captures/；data/ 仅保存回执、截图及临时工作副本。实际路径由项目 paths.mjs 提供。
+
+本轮阅读体验的历史检查记录见 [experience-2026-11-29.md](experience-2026-11-29.md)。其中截图与源码绑定属于当时构建；目录迁移后的验证以新回执为准。
+
+## 历史记录说明
+
+下面保留最初 27 项合成原型的过程记录。其数据已退出活动代码，旧路径和旧命令不作为当前使用方式；当前均按上面的统一入口执行。
+
+## 历史记录：2026-11-28 合成原型
+
+以下是上一版的原始说明，仅描述当时的 27 事项合成样例，不是当前默认数据。
+
 # Billboard → Graph → 返回：交互原型
 
 日期：2026-11-28（Asia/Shanghai）。对应 [Graph 与 Billboard 应怎样协同阅读？](https://github.com/parkth1026/wayfinder-graph/issues/6)。这是可丢弃的交互/状态原型，检验一条已选定旅程，不是不同视觉方向的竞选，也不是产品实现。

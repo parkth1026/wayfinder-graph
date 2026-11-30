@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { Run } from "./lib/report.mjs";
-import { ensureFixtures } from "./lib/fixtures.mjs";
+import { platformApi } from "../fixtures/index.mjs";
+const { ensureFixtures } = platformApi;
 import { setupSuite, addAndSync, openApp, control } from "./lib/harness.mjs";
 import { deriveLinks } from "../server/lib/model.ts";
 
