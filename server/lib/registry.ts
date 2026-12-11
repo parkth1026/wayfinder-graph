@@ -3,7 +3,7 @@
 // registry 原子写（tmp+rename）+ 进程级互斥：hub 与 `--pick` 共用同一写路径，撕裂文件按空表重建。
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { Platform } from "../../shared/types.ts";
+import type { AccessContextRef, Platform } from "../../shared/types.ts";
 
 export interface RegistryEntry {
   candidateKey: string;
@@ -195,4 +195,19 @@ export function identityDirName(
   const safeHost = host.replace(/[<>:"/\\|?*]/g, "-");
   const safeId = String(identityId).replace(/[<>:"/\\|?*]/g, "-");
   return `${platform}-${safeHost}-${safeId}`;
+}
+
+/** AccessContext 分区目录名（ADR-0002）：按 bindingId × Principal × authGeneration 严格隔离。
+ * 同一主机不同账号、不同绑定槽或 authGeneration 递增均落入不同目录。 */
+export function accessContextDirName(ctx: AccessContextRef): string {
+  const sanitize = (segment: string): string =>
+    encodeURIComponent(segment)
+      .replace(/[<>:"/\\|?*]/g, "-")
+      .replace(/\.+$/g, "_");
+  const safePlatform = sanitize(ctx.platform);
+  const safeHost = ctx.host.replace(/[<>:"/\\|?*]/g, "-").replace(/\.+$/g, "_");
+  const principalRaw =
+    ctx.principalId != null && ctx.principalId !== "" ? `p_${sanitize(ctx.principalId)}` : "anon";
+  const safeBinding = sanitize(ctx.bindingId);
+  return `${safePlatform}-${safeHost}-${principalRaw}-b-${safeBinding}-g${ctx.authGeneration}`;
 }

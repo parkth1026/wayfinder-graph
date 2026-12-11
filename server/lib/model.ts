@@ -8,6 +8,7 @@ export interface IssueEntry {
   iid: number;
   title: string;
   state: "opened" | "closed" | string;
+  workflowStatus?: string | null;
   labels: string[];
   assignee: string;
   updatedAt: string;
@@ -28,6 +29,9 @@ export interface IssueEntry {
 }
 
 export interface NoteEntry {
+  id?: string;
+  updatedAt?: string | null;
+  legacyUnmapped?: boolean;
   author: string;
   createdAt: string;
   body: string;
