@@ -1,391 +1,1244 @@
-import { byId, labelPlatform, safe, timeOrRaw } from "./dom.js";
-export async function fetchDetail(ctx, iid, { preferFresh = false } = {}) {
-    const projectId = ctx.state.projectId;
-    if (projectId == null)
-        throw new Error("尚未选择项目，无法读取 Issue 详情");
-    const cacheKey = `${projectId}:${iid}`;
-    const cached = ctx.detailCache.get(cacheKey);
-    if (cached && !preferFresh && cached.syncKey === ctx.syncedAt)
-        return cached.detail;
-    const response = await ctx.api.issueDetail(projectId, iid, preferFresh);
-    ctx.detailCache.set(cacheKey, { detail: response.issue, syncKey: response.syncedAt });
-    return response.issue;
-}
-export async function openReader(ctx, iid) {
-    const projectEpoch = ctx.projectEpoch;
-    ctx.rememberPosition();
-    ctx.state.selected = iid;
-    try {
-        const detail = await fetchDetail(ctx, iid, { preferFresh: true });
-        if (ctx.projectEpoch !== projectEpoch || ctx.state.selected !== iid)
-            return;
-        ctx.state.reader = {
-            id: iid,
-            tab: "body",
-            trail: [],
-            target: iid,
-            includeComments: false,
-            syncKey: ctx.syncedAt,
-            bodySnapshot: detail.description,
-            updatePending: false,
-        };
-        renderReader(ctx);
-        const dialog = byId("reader");
-        if (!dialog.open)
-            dialog.showModal();
-        ctx.save();
-    }
-    catch (error) {
-        ctx.reportError(error);
-    }
-}
-export async function followReader(ctx, iid) {
-    const reader = ctx.state.reader;
-    if (!reader)
-        return;
-    const scroll = byId("readerScroll");
-    const previousScroll = reader.tabScroll
-        ? { ...reader.tabScroll }
-        : {};
-    if (previousScroll[reader.tab] === undefined)
-        previousScroll[reader.tab] = scroll.scrollTop;
-    reader.trail.push({
-        id: reader.id,
-        tab: reader.tab,
-        top: scroll.scrollTop,
-        tabScroll: previousScroll,
-        bodySnapshot: reader.bodySnapshot,
-        syncKey: reader.syncKey,
-        updatePending: reader.updatePending,
-    });
-    reader.id = iid;
-    reader.tab = "body";
-    reader.tabScroll = {};
-    reader.updatePending = false;
-    try {
-        const detail = await fetchDetail(ctx, iid, { preferFresh: true });
-        if (ctx.state.reader !== reader || reader.id !== iid)
-            return;
-        reader.syncKey = ctx.syncedAt;
-        reader.bodySnapshot = detail.description;
-        renderReader(ctx);
-        byId("readerScroll").scrollTop = 0;
-        ctx.save();
-    }
-    catch (error) {
-        ctx.reportError(error);
-    }
-}
-export async function readerBack(ctx) {
-    const reader = ctx.state.reader;
-    if (!reader)
-        return;
-    const prev = reader.trail.pop();
-    if (!prev)
-        return;
-    reader.id = prev.id;
-    reader.tab = prev.tab;
-    reader.tabScroll = prev.tabScroll ?? { [prev.tab]: prev.top };
-    reader.bodySnapshot = prev.bodySnapshot;
-    reader.syncKey = prev.syncKey;
-    reader.updatePending = prev.updatePending;
-    await renderReader(ctx);
-    byId("readerScroll").scrollTop = reader.tabScroll?.[reader.tab] ?? prev.top;
-    ctx.save();
-}
-function relationLabel(kind) {
-    return ({
-        map: "所属 Map",
-        child: "子 Issue",
-        "blocked-by": "被其阻塞",
-        blocks: "阻塞此项",
-        relates: "普通关联",
-        "native-parent": "原生父 Issue",
-        "native-child": "原生子 Issue",
-    }[kind] ?? kind);
-}
-function relationRow(ctx, relation) {
-    const div = document.createElement("div");
-    div.className = "relation-row";
-    const button = document.createElement("button");
-    button.className = "quiet";
-    const stateText = relation.missing
-        ? "（不在当前快照，可能已删除）"
-        : relation.state === "closed"
-            ? "已关闭"
-            : "未关闭";
-    button.textContent = `${relationLabel(relation.kind)} #${relation.iid} ${relation.title ?? ""}`;
-    if (relation.crossProject) {
-        button.textContent = `${relationLabel(relation.kind)} 项目 ${relation.projectId} #${relation.iid} ${relation.title ?? ""}`;
-        button.disabled = true;
-        if (relation.sourceUrl && /^https?:/.test(relation.sourceUrl)) {
-            const link = document.createElement("a");
-            link.href = relation.sourceUrl;
-            link.textContent = "打开来源项目";
-            link.target = "_blank";
-            link.rel = "noopener noreferrer";
-            div.append(link);
-        }
-    }
-    else if (!relation.missing)
-        button.onclick = () => void followReader(ctx, relation.iid);
-    else
-        button.disabled = true;
-    div.append(button);
-    const evidence = document.createElement("p");
-    evidence.className = "small muted";
-    evidence.style.margin = "6px 0 0";
-    evidence.textContent = `${relation.evidence}${relation.missing ? "" : ` · ${stateText}${relation.external ? " · 外部依赖（跨 Map）" : ""}`}`;
-    div.append(evidence);
-    return div;
-}
-/** prompt 载荷：明确项目身份 + 目标 + 来源 + 同步时间 + 正文 + 直接关系摘要（+可选讨论）。 */
-export function promptFor(ctx, targetDetail, withComments) {
-    const project = targetDetail.project;
-    const host = ctx.backendInfo ? new URL(ctx.backendInfo.source.baseUrl).host : "";
-    const lines = [];
-    lines.push(`项目：${project ? `${project.name}（${project.path} @ ${host}）` : host}`);
-    lines.push(`目标：#${targetDetail.iid} ${targetDetail.title}`);
-    lines.push(`来源：${targetDetail.sourceUrl}`);
-    lines.push(`同步时间：${ctx.syncedAt ?? "未同步"}`);
-    lines.push("");
-    lines.push("## 正文");
-    lines.push(targetDetail.description ?? "（无正文）");
-    lines.push("");
-    lines.push("## 直接关系");
-    let anyRelation = false;
-    for (const relation of targetDetail.relations ?? []) {
-        if (relation.crossProject) {
-            lines.push(`${relationLabel(relation.kind)}：项目 ${relation.projectId} #${relation.iid} ${relation.title ?? ""} · ${relation.sourceUrl ?? "来源不可用"} · ${relation.evidence}`);
-            anyRelation = true;
-            continue;
-        }
-        if (relation.kind === "map") {
-            lines.push(`所属Map：#${relation.iid} ${relation.title} [${relation.state === "closed" ? "已关闭" : "未关闭"}]`);
-            anyRelation = true;
-        }
-        else if (relation.kind === "blocked-by") {
-            lines.push(`被以下Issue阻塞：#${relation.iid} ${relation.title ?? "（不在当前快照）"} [${relation.state === "closed" ? "已关闭" : "未关闭"}]`);
-            anyRelation = true;
-        }
-        else if (relation.kind === "blocks") {
-            lines.push(`阻塞以下Issue：#${relation.iid} ${relation.title} [${relation.state === "closed" ? "已关闭" : "未关闭"}]`);
-            anyRelation = true;
-        }
-        else if (relation.kind === "relates") {
-            lines.push(`关联：#${relation.iid} ${relation.title ?? "（不在当前快照）"} [${relation.state === "closed" ? "已关闭" : "未关闭"}]`);
-            anyRelation = true;
-        }
-        else if (relation.kind === "child") {
-            lines.push(`子Issue：#${relation.iid} ${relation.title} [${relation.state === "closed" ? "已关闭" : "未关闭"}]`);
-            anyRelation = true;
-        }
-        else if (relation.kind === "native-parent") {
-            lines.push(`原生父Issue：#${relation.iid} ${relation.title ?? "（不在当前快照）"} [${relation.state === "closed" ? "已关闭" : "未关闭"}]`);
-            anyRelation = true;
-        }
-        else if (relation.kind === "native-child") {
-            lines.push(`原生子Issue：#${relation.iid} ${relation.title ?? "（不在当前快照）"} [${relation.state === "closed" ? "已关闭" : "未关闭"}]`);
-            anyRelation = true;
-        }
-    }
-    if (!anyRelation)
-        lines.push("未记录直接关系");
-    lines.push("关系来源：阻塞来自 Issue 正文 Blocked by 或 GitLab 原生阻塞；普通关联来自原生 links（无向，不等于阻塞）。");
-    for (const relation of targetDetail.relations ?? [])
-        lines.push(`- #${relation.iid} 来源依据：${relation.evidence}`);
-    if (withComments) {
-        lines.push("");
-        lines.push("## 当前Issue讨论");
-        if (targetDetail.notes?.length) {
-            for (const note of targetDetail.notes) {
-                lines.push(`- ${note.author}（${timeOrRaw(note.createdAt)}）：${note.body}`);
-            }
-        }
-        else {
-            lines.push("无讨论");
-        }
-    }
-    lines.push("");
-    lines.push("说明：由 Graph 本机只读工具生成；closed 不代表验收通过，assigned 不代表正在执行。");
-    return lines.join("\n");
-}
-async function copyText(text, success, textarea) {
-    try {
-        await navigator.clipboard.writeText(text);
-        byId("readerStatus").textContent = success;
-    }
-    catch {
-        byId("readerStatus").textContent =
-            "浏览器未允许剪贴板写入，请选中文本后 Ctrl+C";
-        if (textarea) {
-            textarea.focus();
-            textarea.select();
-        }
-    }
-}
-export async function renderReader(ctx) {
-    const reader = ctx.state.reader;
-    if (!reader)
-        return;
-    const { state } = ctx;
-    const projectEpoch = ctx.projectEpoch;
-    const renderingId = reader.id;
-    const renderingTab = reader.tab;
-    const savedScroll = reader.tabScroll?.[reader.tab] ?? 0;
-    const current = () => ctx.projectEpoch === projectEpoch &&
-        ctx.state.reader === reader &&
-        reader.id === renderingId &&
-        reader.tab === renderingTab;
-    let detail;
-    try {
-        detail = await fetchDetail(ctx, reader.id);
-        if (!current())
-            return;
-    }
-    catch (error) {
-        ctx.reportError(error);
-        return;
-    }
-    const project = ctx.projects.find((p) => String(p.id) === String(state.projectId));
-    byId("readerTitle").textContent = `#${detail.iid} ${detail.title}`;
-    byId("readerMeta").textContent =
-        `${project ? project.name : ""} · ${detail.state === "closed" ? "已关闭" : "未关闭"} · ${detail.assignee || "未分配"} · 更新于 ${detail.updatedAt ?? ""}`;
-    byId("readerBack").disabled = !reader.trail.length;
-    byId("trail").textContent = reader.trail.length
-        ? `${reader.trail.map((t) => `#${t.id}`).join(" › ")} › #${reader.id}`
-        : `从${state.view === "graph" ? "关系图" : "Issue列表"}打开`;
-    const original = byId("gitlabOriginal");
-    original.href = detail.sourceUrl;
-    original.textContent = `${labelPlatform(ctx.backendInfo)} 原文`;
-    const updateNotice = byId("readerUpdate");
-    updateNotice.classList.toggle("hidden", !reader.updatePending);
-    updateNotice.replaceChildren(document.createTextNode("正文有新版本。当前保留你打开时的内容。 "));
-    const viewNew = document.createElement("button");
-    viewNew.className = "small";
-    viewNew.textContent = "查看新版本";
-    viewNew.onclick = async () => {
-        const fresh = await fetchDetail(ctx, reader.id, { preferFresh: true });
-        if (!current())
-            return;
-        reader.bodySnapshot = fresh.description;
-        reader.syncKey = ctx.syncedAt;
-        reader.updatePending = false;
-        renderReader(ctx);
-        const note = document.createElement("div");
-        note.className = "notice";
-        note.textContent = `已加载新版本（同步于 ${timeOrRaw(ctx.syncedAt)}）。`;
-        byId("readerBody").prepend(note);
-        ctx.save();
+// 统一 Issue 阅读器（ADR-0001 / ADR-0002 / U2 + U5）：
+// 1) 右侧浮窗预览（>=1000px 双栏并排连续切换，<1000px 含 760px 半屏顶层模态抽屉，不篡改列表网址）
+// 2) GitHub 风格独立完整页（?project=<id>&issue=<iid>，可复制、刷新、后退，窄屏右侧属性自动收进「属性」折叠卡）
+// 3) 顶部 Issue 导航（子单 / blocked by / blocks / 关联 + 作用域内标签筛选 + 开启/已关闭/未收录分组 + 多层入栈逐层返回）
+// 4) 四维 ResourceState 独立展示 + 四层能力矩阵驱动的 Command 增量写回（离线草稿、冲突差异、unknown 写入屏障）。
+import { byId, createTagBadge, errorText, formatResourceStateSummary, labelPlatform, maybeById, renderSafeMarkdown, safe, timeOrRaw, } from "./dom.js";
+const WIDE_SPLIT_BREAKPOINT = 1000;
+export function defaultNavState(preferredGroup) {
+    return {
+        group: preferredGroup ?? "children",
+        tag: null,
+        status: "all",
+        collapsed: false,
+        rowsScrollTop: 0,
+        expandedHeaderBlockedBy: false,
+        expandedHeaderBlocks: false,
     };
-    updateNotice.append(viewNew);
-    document
-        .querySelectorAll("[data-reader-tab]")
-        .forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.readerTab === reader.tab)));
-    const body = byId("readerBody");
-    body.replaceChildren();
-    if (reader.tab === "body") {
-        const heading = document.createElement("h3");
-        heading.textContent = "正文";
-        body.append(heading);
-        const snapshot = reader.bodySnapshot ?? detail.description ?? "";
-        for (const block of String(snapshot).split(/\n{2,}/)) {
-            const p = document.createElement("p");
-            p.innerHTML = safe(block).replaceAll("\n", "<br>");
-            body.append(p);
-        }
-        if (reader.updatePending) {
-            const notice = document.createElement("div");
-            notice.className = "notice";
-            notice.textContent = "外部有新版本，见顶部提示。";
-            body.append(notice);
-        }
-        const source = document.createElement("h3");
-        source.textContent = "来源";
-        body.append(source);
-        const sourceLine = document.createElement("p");
-        sourceLine.className = "small muted";
-        sourceLine.textContent = `${labelPlatform(ctx.backendInfo)} Issue 正文 · ${detail.sourceUrl} · 同步快照时间 ${ctx.syncedAt ?? "未同步"}`;
-        body.append(sourceLine);
+}
+function cloneNavState(nav) {
+    return { ...nav };
+}
+function chooseInitialNavGroup(navigation, preferred) {
+    if (preferred) {
+        const grp = navigation[preferred];
+        if (grp && (grp.total > 0 || grp.unknown.length > 0))
+            return preferred;
     }
-    else if (reader.tab === "comments") {
-        const heading = document.createElement("h3");
-        heading.textContent = `讨论 · ${detail.notes?.length ?? 0}`;
-        body.append(heading);
-        if (!detail.notes?.length) {
-            const empty = document.createElement("p");
-            empty.className = "muted";
-            empty.textContent = "暂无讨论。";
-            body.append(empty);
-        }
-        for (const note of detail.notes ?? []) {
-            const div = document.createElement("div");
-            div.className = "relation-row";
-            div.innerHTML = `<b>${safe(note.author)}</b> <span class="small muted">${safe(note.createdAt)}</span><p style="margin:8px 0 0">${safe(note.body).replaceAll("\n", "<br>")}</p>`;
-            body.append(div);
-        }
+    if (navigation.children.total > 0)
+        return "children";
+    if (navigation.blockedBy.total > 0 || navigation.blockedBy.unknown.length > 0)
+        return "blockedBy";
+    if (navigation.blocks.total > 0)
+        return "blocks";
+    if (navigation.relates.total > 0)
+        return "relates";
+    return preferred ?? "children";
+}
+function makeClientRequestId(prefix) {
+    return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+export function isWideSplitViewport() {
+    return typeof window !== "undefined" && window.innerWidth >= WIDE_SPLIT_BREAKPOINT;
+}
+/** 同步 <dialog id="reader"> 的模态/非模态与完整页模式，绝不在 <1000px 半屏阻塞背后焦点恢复，也绝不在 >=1000px 锁死左侧列表。 */
+export function syncReaderDialogPresentation(ctx) {
+    const dialog = byId("reader");
+    const reader = ctx.state.reader;
+    if (!reader) {
+        document.body.classList.remove("has-preview-split", "mode-fullpage");
+        if (dialog.open)
+            dialog.close();
+        return;
     }
-    else if (reader.tab === "relations") {
-        if (!detail.relations?.length) {
-            const empty = document.createElement("p");
-            empty.textContent = "没有记录归属或直接关系。不自动推断。";
-            body.append(empty);
+    if (reader.mode === "full") {
+        document.body.classList.remove("has-preview-split");
+        document.body.classList.add("mode-fullpage");
+        // 完整页模式下使用非模态 open 承载文档流主视图，不生成 modal backdrop
+        if (dialog.open && dialog.matches(":modal")) {
+            dialog.close();
         }
-        for (const relation of detail.relations ?? [])
-            body.append(relationRow(ctx, relation));
+        if (!dialog.open) {
+            dialog.show();
+        }
+        return;
+    }
+    document.body.classList.remove("mode-fullpage");
+    const wide = isWideSplitViewport();
+    document.body.classList.toggle("has-preview-split", wide);
+    if (wide) {
+        if (dialog.open && dialog.matches(":modal")) {
+            dialog.close();
+        }
+        if (!dialog.open) {
+            dialog.show();
+        }
     }
     else {
-        const target = await fetchDetail(ctx, reader.target);
-        if (!current())
-            return;
-        const heading = document.createElement("h3");
-        heading.textContent = `交接目标：#${target.iid} ${target.title}`;
-        body.append(heading);
-        const intro = document.createElement("p");
-        intro.className = "small muted";
-        intro.textContent =
-            "默认包含此目标正文、直接关系摘要、原始链接和同步时间。不会因阅读了关联 Issue 而更换目标。";
-        body.append(intro);
-        if (reader.id !== reader.target) {
-            const warning = document.createElement("div");
-            warning.className = "notice";
-            warning.append(document.createTextNode(`当前正在阅读 #${reader.id}，复制目标仍为 #${reader.target}。 `));
-            const retarget = document.createElement("button");
-            retarget.className = "small";
-            retarget.textContent = `改为当前 Issue #${reader.id}`;
-            retarget.onclick = () => {
-                reader.target = reader.id;
-                renderReader(ctx);
-            };
-            warning.append(retarget);
-            body.append(warning);
+        if (dialog.open && !dialog.matches(":modal")) {
+            dialog.close();
         }
-        const label = document.createElement("label");
-        label.className = "small";
-        const checkbox = document.createElement("input");
-        checkbox.type = "checkbox";
-        checkbox.checked = reader.includeComments;
-        checkbox.setAttribute("aria-label", "附带目标 Issue 的讨论");
-        checkbox.onchange = () => {
-            reader.includeComments = checkbox.checked;
-            renderReader(ctx);
-            ctx.save();
-        };
-        label.append(checkbox, document.createTextNode(" 附带目标 Issue 的讨论"));
-        body.append(label);
-        const textarea = document.createElement("textarea");
-        textarea.className = "prompt-text";
-        textarea.readOnly = true;
-        textarea.setAttribute("aria-label", "prompt预览");
-        textarea.value = promptFor(ctx, target, reader.includeComments);
-        body.append(textarea);
-        const copyButton = document.createElement("button");
-        copyButton.className = "primary";
-        copyButton.textContent = "复制 prompt";
-        copyButton.onclick = () => void copyText(textarea.value, "prompt 已复制", textarea);
-        body.append(copyButton);
+        if (!dialog.open) {
+            dialog.showModal();
+        }
     }
-    byId("readerStatus").textContent = "";
-    byId("readerScroll").scrollTop = savedScroll;
+}
+export async function fetchReaderEnvelope(ctx, iid, options = {}) {
+    const projectId = ctx.state.projectId;
+    if (projectId == null)
+        throw new Error("尚未选择项目");
+    const cacheKey = `${projectId}:${iid}`;
+    if (!options.refresh) {
+        const cached = ctx.readerEnvelopeCache.get(cacheKey);
+        if (cached)
+            return cached;
+    }
+    const envelope = await ctx.api.issueReader(projectId, iid, {
+        refresh: options.refresh,
+    });
+    ctx.readerEnvelopeCache.set(cacheKey, envelope);
+    return envelope;
+}
+export async function openReader(ctx, iid, options = {}) {
+    if (ctx.state.projectId == null)
+        return;
+    const targetMode = options.mode ?? "preview";
+    const current = ctx.state.reader;
+    if (current && options.pushTrail) {
+        const scrollEl = maybeById("readerScroll");
+        const navRowsEl = maybeById("issueNavRows");
+        if (scrollEl)
+            current.scrollTop = scrollEl.scrollTop;
+        if (navRowsEl)
+            current.nav.rowsScrollTop = navRowsEl.scrollTop;
+        current.trail.push({
+            id: current.id,
+            tab: current.tab,
+            scrollTop: current.scrollTop,
+            nav: cloneNavState(current.nav),
+            returnFocusSelector: options.returnFocusSelector ?? null,
+            bodySnapshot: current.bodySnapshot,
+            syncKey: current.syncKey,
+            updatePending: current.updatePending,
+        });
+        current.id = iid;
+        current.target = iid;
+        current.mode = targetMode;
+        current.scrollTop = 0;
+        current.nav = defaultNavState(options.preferredNavGroup ?? null);
+    }
+    else {
+        ctx.rememberPosition();
+        ctx.state.selected = iid;
+        ctx.state.reader = {
+            id: iid,
+            mode: targetMode,
+            tab: "body",
+            trail: [],
+            nav: defaultNavState(options.preferredNavGroup ?? null),
+            originView: ctx.state.view,
+            returnFocusSelector: options.returnFocusSelector ??
+                (ctx.state.view === "graph"
+                    ? `.star-node[data-iid="${iid}"]`
+                    : `.record[data-iid="${iid}"] [data-row-open="${iid}"]`),
+            scrollTop: 0,
+            target: iid,
+            includeComments: false,
+            syncKey: null,
+            bodySnapshot: null,
+            updatePending: false,
+            tabScroll: {},
+        };
+    }
     ctx.save();
+    syncReaderDialogPresentation(ctx);
+    await renderReader(ctx, { autoSelectInitialGroup: true, preferredGroup: options.preferredNavGroup });
+    const scrollEl = maybeById("readerScroll");
+    if (scrollEl)
+        scrollEl.scrollTop = 0;
+}
+/** 退出一层阅读栈（点击 ×、点「返回 #上一单」或按 Esc 共用同一语义）：
+ * - 若 trail 非空：退回上一层 Issue，精确恢复其展开态、导航分组/标签/滚动条与点击焦点；
+ * - 若 trail 为空：关闭预览浮窗，恢复列表或星图的滚动/缩放平移位置与触发按钮焦点。 */
+export async function popOrCloseReader(ctx) {
+    const reader = ctx.state.reader;
+    if (!reader)
+        return;
+    if (reader.trail.length > 0) {
+        const prev = reader.trail.pop();
+        reader.id = prev.id;
+        reader.target = prev.id;
+        reader.tab = prev.tab;
+        reader.scrollTop = prev.scrollTop;
+        reader.nav = cloneNavState(prev.nav);
+        reader.bodySnapshot = prev.bodySnapshot;
+        reader.syncKey = prev.syncKey;
+        reader.updatePending = prev.updatePending;
+        ctx.state.selected = prev.id;
+        ctx.save();
+        await renderReader(ctx, { autoSelectInitialGroup: false });
+        const scrollEl = maybeById("readerScroll");
+        if (scrollEl)
+            scrollEl.scrollTop = prev.scrollTop;
+        const navRowsEl = maybeById("issueNavRows");
+        if (navRowsEl)
+            navRowsEl.scrollTop = prev.nav.rowsScrollTop;
+        if (prev.returnFocusSelector) {
+            const focusTarget = document.querySelector(prev.returnFocusSelector);
+            focusTarget?.focus({ preventScroll: true });
+        }
+        return;
+    }
+    if (reader.mode === "full") {
+        returnToWorkspaceFromReader(ctx);
+        return;
+    }
+    const originSelector = reader.returnFocusSelector;
+    const originIid = reader.id;
+    ctx.state.reader = null;
+    ctx.pointerMovedSinceStarLock = false;
+    ctx.save();
+    syncReaderDialogPresentation(ctx);
+    ctx.restoreOriginFocus(originSelector, originIid);
+}
+/** 从预览或完整页一键回到原一级视图（Billboard / Graph），保留筛选、展开、滚动与焦点。 */
+export function returnToWorkspaceFromReader(ctx) {
+    const reader = ctx.state.reader;
+    const wasFull = reader?.mode === "full";
+    const originView = reader?.originView ?? ctx.state.view;
+    const originSelector = reader?.returnFocusSelector ?? null;
+    const originIid = reader?.trail[0]?.id ?? reader?.id ?? ctx.state.selected;
+    ctx.state.reader = null;
+    ctx.state.view = originView;
+    ctx.pointerMovedSinceStarLock = false;
+    if (wasFull && typeof history !== "undefined") {
+        const url = new URL(location.href);
+        url.searchParams.delete("issue");
+        url.searchParams.delete("show");
+        if (ctx.state.projectId != null) {
+            url.searchParams.set("project", String(ctx.state.projectId));
+        }
+        if (originView === "graph")
+            url.searchParams.set("view", "graph");
+        else
+            url.searchParams.delete("view");
+        history.pushState(JSON.parse(JSON.stringify(ctx.state)), "", `${url.pathname}${url.search}`);
+    }
+    ctx.save();
+    syncReaderDialogPresentation(ctx);
+    void ctx.refreshWorkspace().then(() => {
+        ctx.restoreOriginFocus(originSelector, originIid);
+    });
+}
+/** 从右侧预览升级为独立完整页面（保留当前 Issue 导航分组、标签与收起态，推入浏览器历史栈支持后退）。 */
+export async function upgradePreviewToFullPage(ctx) {
+    const reader = ctx.state.reader;
+    if (!reader || reader.mode === "full")
+        return;
+    const scrollEl = maybeById("readerScroll");
+    const navRowsEl = maybeById("issueNavRows");
+    if (scrollEl)
+        reader.scrollTop = scrollEl.scrollTop;
+    if (navRowsEl)
+        reader.nav.rowsScrollTop = navRowsEl.scrollTop;
+    const leavingState = JSON.parse(JSON.stringify(ctx.state));
+    if (typeof history !== "undefined") {
+        history.replaceState(leavingState, "");
+    }
+    reader.mode = "full";
+    if (typeof history !== "undefined") {
+        const url = new URL(location.href);
+        if (ctx.state.projectId != null) {
+            url.searchParams.set("project", String(ctx.state.projectId));
+        }
+        url.searchParams.delete("show");
+        url.searchParams.set("issue", String(reader.id));
+        history.pushState(JSON.parse(JSON.stringify(ctx.state)), "", `${url.pathname}${url.search}`);
+    }
+    ctx.save();
+    syncReaderDialogPresentation(ctx);
+    await renderReader(ctx, { autoSelectInitialGroup: false });
+}
+function renderHeaderRelationPills(ctx, reader, kind, iids, unknowns) {
+    if (iids.length === 0 && unknowns.length === 0)
+        return null;
+    const wrap = document.createElement("div");
+    wrap.className = `reader-rel-strip is-${kind}`;
+    wrap.dataset.relStrip = kind;
+    const label = document.createElement("span");
+    label.className = "reader-rel-verb";
+    label.textContent = kind === "blockedBy" ? "blocked by" : "blocks";
+    wrap.append(label);
+    const isExpanded = kind === "blockedBy" ? reader.nav.expandedHeaderBlockedBy : reader.nav.expandedHeaderBlocks;
+    const visibleLimit = !isExpanded && iids.length > 3 ? 2 : iids.length;
+    const shown = iids.slice(0, visibleLimit);
+    for (const peerIid of shown) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.dataset.slot = "button";
+        btn.className = `rel-iid-pill is-${kind}`;
+        const attrName = kind === "blockedBy" ? "data-header-blocker" : "data-header-blocks";
+        btn.setAttribute(attrName, String(peerIid));
+        btn.textContent = `#${peerIid}`;
+        btn.onclick = () => {
+            void openReader(ctx, peerIid, {
+                mode: reader.mode,
+                pushTrail: true,
+                preferredNavGroup: kind === "blockedBy" ? "blocks" : "blockedBy",
+                returnFocusSelector: `[${attrName}="${peerIid}"]`,
+            });
+        };
+        wrap.append(btn);
+    }
+    if (!isExpanded && iids.length > visibleLimit) {
+        const moreBtn = document.createElement("button");
+        moreBtn.type = "button";
+        moreBtn.dataset.slot = "button";
+        moreBtn.className = "rel-iid-more";
+        const expandAttr = kind === "blockedBy" ? "data-expand-header-blocked-by" : "data-expand-header-blocks";
+        moreBtn.setAttribute(expandAttr, "true");
+        moreBtn.textContent = `+${iids.length - visibleLimit}`;
+        moreBtn.onclick = () => {
+            if (kind === "blockedBy")
+                reader.nav.expandedHeaderBlockedBy = true;
+            else
+                reader.nav.expandedHeaderBlocks = true;
+            ctx.save();
+            void renderReader(ctx, { autoSelectInitialGroup: false }).then(() => {
+                const firstNewlyRevealed = iids[visibleLimit];
+                const attrName = kind === "blockedBy" ? "data-header-blocker" : "data-header-blocks";
+                document.querySelector(`[${attrName}="${firstNewlyRevealed}"]`)?.focus();
+            });
+        };
+        wrap.append(moreBtn);
+    }
+    for (const unk of unknowns) {
+        const badge = document.createElement("span");
+        badge.className = "rel-iid-unknown";
+        badge.dataset.unknownBlocker = String(unk.displayNumber);
+        badge.title = unk.evidence;
+        badge.textContent = `#${unk.displayNumber}（未收录 / 状态未知）`;
+        wrap.append(badge);
+    }
+    return wrap;
+}
+function filterGroupPeersByTag(group, tag) {
+    if (!tag) {
+        return { open: group.open, closed: group.closed, unknown: group.unknown };
+    }
+    return {
+        open: group.open.filter((p) => p.tags.includes(tag)),
+        closed: group.closed.filter((p) => p.tags.includes(tag)),
+        unknown: [],
+    };
+}
+function buildIssueNavigationSection(ctx, reader, data) {
+    const navDto = data.navigation;
+    const navState = reader.nav;
+    const section = document.createElement("section");
+    section.id = "issueNav";
+    section.className = "issue-map-nav";
+    section.dataset.testid = "issue-navigation";
+    // 1. 父项归属与冲突诊断条
+    if (navDto.parent || navDto.diagnostics.length > 0) {
+        const topMeta = document.createElement("div");
+        topMeta.className = "issue-nav-parent-bar";
+        if (navDto.parent) {
+            const parentLabel = document.createElement("span");
+            parentLabel.className = "small muted";
+            parentLabel.textContent = "所属父单：";
+            const parentBtn = document.createElement("button");
+            parentBtn.type = "button";
+            parentBtn.dataset.slot = "button";
+            parentBtn.className = "issue-nav-parent-btn";
+            parentBtn.dataset.navParent = String(navDto.parent.iid);
+            parentBtn.textContent = `${navDto.parent.wayfinderKind === "map" ? "◆ " : ""}#${navDto.parent.iid} ${navDto.parent.title}`;
+            parentBtn.onclick = () => {
+                void openReader(ctx, navDto.parent.iid, {
+                    mode: reader.mode,
+                    pushTrail: true,
+                    preferredNavGroup: "children",
+                    returnFocusSelector: `[data-nav-parent="${navDto.parent.iid}"]`,
+                });
+            };
+            topMeta.append(parentLabel, parentBtn);
+        }
+        for (const diag of navDto.diagnostics) {
+            const conflict = document.createElement("div");
+            conflict.className = "issue-nav-conflict";
+            conflict.dataset.conflictKind = diag.kind;
+            const nativeStr = diag.nativeTargets.map((n) => `#${n}`).join(", ") || "∅";
+            const bodyStr = diag.bodyTargets.map((n) => `#${n}`).join(", ") || "∅";
+            conflict.textContent = `来源冲突（${diag.kind}）：原生 ${nativeStr} vs 正文约定 ${bodyStr} — ${diag.message}`;
+            topMeta.append(conflict);
+        }
+        section.append(topMeta);
+    }
+    const totalRelations = navDto.children.total +
+        navDto.blockedBy.total +
+        navDto.blockedBy.unknown.length +
+        navDto.blocks.total +
+        navDto.relates.total;
+    if (totalRelations === 0 && !navDto.parent) {
+        const emptyBar = document.createElement("div");
+        emptyBar.className = "issue-nav-head is-empty";
+        emptyBar.innerHTML = `<span class="small muted">Issue 导航 · 当前单暂无子单或上下游依赖</span>`;
+        section.append(emptyBar);
+        return section;
+    }
+    // 2. 顶部关系维度切换 + 收起按钮
+    const head = document.createElement("div");
+    head.className = "issue-nav-head";
+    const groupTabs = document.createElement("div");
+    groupTabs.className = "issue-nav-groups";
+    groupTabs.setAttribute("role", "tablist");
+    groupTabs.setAttribute("aria-label", "Issue 关系维度");
+    const groupDefs = [
+        { key: "children", label: "子单", dto: navDto.children },
+        { key: "blockedBy", label: "blocked by", dto: navDto.blockedBy },
+        { key: "blocks", label: "blocks", dto: navDto.blocks },
+        { key: "relates", label: "关联", dto: navDto.relates },
+    ];
+    const activeGroupDto = navDto[navState.group];
+    const filteredPeers = filterGroupPeersByTag(activeGroupDto, navState.tag);
+    const matchedTotal = filteredPeers.open.length + filteredPeers.closed.length + filteredPeers.unknown.length;
+    for (const g of groupDefs) {
+        const gTotal = g.dto.total + g.dto.unknown.length;
+        const tabBtn = document.createElement("button");
+        tabBtn.type = "button";
+        tabBtn.dataset.slot = "button";
+        tabBtn.dataset.navGroup = g.key;
+        const isCurrent = navState.group === g.key;
+        tabBtn.setAttribute("role", "tab");
+        tabBtn.setAttribute("aria-selected", String(isCurrent));
+        tabBtn.className = `issue-nav-group-tab${isCurrent ? " is-active" : ""}`;
+        const countText = isCurrent && navState.tag ? `${matchedTotal}/${gTotal}` : `${gTotal}`;
+        tabBtn.textContent = `${g.label} ${countText}`;
+        tabBtn.disabled = gTotal === 0 && !isCurrent;
+        tabBtn.onclick = () => {
+            navState.group = g.key;
+            // 切换关系维度时，若原选中标签在新维度下不存在则自动复位标签筛选
+            if (navState.tag && !(navState.tag in g.dto.tagCounts)) {
+                navState.tag = null;
+            }
+            navState.status = "all";
+            navState.rowsScrollTop = 0;
+            navState.collapsed = false;
+            ctx.save();
+            void renderReader(ctx, { autoSelectInitialGroup: false });
+        };
+        groupTabs.append(tabBtn);
+    }
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.dataset.slot = "button";
+    toggleBtn.className = "issue-nav-collapse-btn small quiet";
+    toggleBtn.dataset.navCollapse = "true";
+    toggleBtn.setAttribute("aria-expanded", String(!navState.collapsed));
+    toggleBtn.textContent = navState.collapsed ? "展开导航" : "收起导航";
+    toggleBtn.onclick = () => {
+        navState.collapsed = !navState.collapsed;
+        ctx.save();
+        void renderReader(ctx, { autoSelectInitialGroup: false });
+    };
+    head.append(groupTabs, toggleBtn);
+    section.append(head);
+    if (navState.collapsed) {
+        section.classList.add("is-collapsed");
+        return section;
+    }
+    // 3. 当前关系维度作用域内的标签筛选 + 开启 / 已关闭 / 未收录 状态切换栏
+    const filterRow = document.createElement("div");
+    filterRow.className = "issue-nav-subbar";
+    const statusGroup = document.createElement("div");
+    statusGroup.className = "issue-nav-status-tabs";
+    const statusButtons = [
+        { key: "all", label: "全部", count: matchedTotal },
+        { key: "open", label: "开启", count: filteredPeers.open.length },
+        { key: "closed", label: "已关闭", count: filteredPeers.closed.length },
+    ];
+    if (filteredPeers.unknown.length > 0) {
+        statusButtons.push({
+            key: "unknown",
+            label: "未收录",
+            count: filteredPeers.unknown.length,
+        });
+    }
+    for (const sb of statusButtons) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.dataset.slot = "button";
+        b.dataset.navStatus = sb.key;
+        b.className = `issue-nav-status-btn${navState.status === sb.key ? " is-active" : ""}`;
+        b.setAttribute("aria-pressed", String(navState.status === sb.key));
+        b.textContent = `${sb.label} ${sb.count}`;
+        b.onclick = () => {
+            navState.status = sb.key;
+            navState.rowsScrollTop = 0;
+            ctx.save();
+            void renderReader(ctx, { autoSelectInitialGroup: false });
+        };
+        statusGroup.append(b);
+    }
+    const tagSelect = document.createElement("select");
+    tagSelect.dataset.slot = "select";
+    tagSelect.dataset.navTagSelect = "true";
+    tagSelect.className = "issue-nav-tag-select";
+    tagSelect.setAttribute("aria-label", "按标签筛选关联单");
+    const allOpt = document.createElement("option");
+    allOpt.value = "";
+    allOpt.textContent = `全部标签 (${activeGroupDto.total})`;
+    tagSelect.append(allOpt);
+    const tagEntries = Object.entries(activeGroupDto.tagCounts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    for (const [tagName, tagCount] of tagEntries) {
+        const opt = document.createElement("option");
+        opt.value = tagName;
+        opt.textContent = `${tagName} (${tagCount})`;
+        if (navState.tag === tagName)
+            opt.selected = true;
+        tagSelect.append(opt);
+    }
+    tagSelect.onchange = () => {
+        navState.tag = tagSelect.value || null;
+        navState.rowsScrollTop = 0;
+        ctx.save();
+        void renderReader(ctx, { autoSelectInitialGroup: false });
+    };
+    filterRow.append(statusGroup, tagSelect);
+    section.append(filterRow);
+    // 4. 分组行列表（Open / Closed / Unknown 分明，单号独立对齐，包含行内可点 blocked by #N）
+    const rowsContainer = document.createElement("div");
+    rowsContainer.id = "issueNavRows";
+    rowsContainer.className = "issue-nav-rows";
+    rowsContainer.addEventListener("scroll", () => {
+        navState.rowsScrollTop = rowsContainer.scrollTop;
+        ctx.save();
+    }, { passive: true });
+    const renderPeerGroup = (stateKey, title, list) => {
+        if (list.length === 0)
+            return;
+        if (navState.status !== "all" && navState.status !== stateKey)
+            return;
+        const grpEl = document.createElement("section");
+        grpEl.className = "nav-status-group";
+        grpEl.dataset.navState = stateKey;
+        const h4 = document.createElement("h4");
+        h4.textContent = `${title} · ${list.length}`;
+        grpEl.append(h4);
+        for (const peer of list) {
+            const row = document.createElement("div");
+            row.className = "issue-nav-branch";
+            row.dataset.navRow = String(peer.iid);
+            if (peer.depth > 1 && navState.group === "children") {
+                row.style.paddingLeft = `${Math.min(36, (peer.depth - 1) * 14)}px`;
+            }
+            const mainBtn = document.createElement("button");
+            mainBtn.type = "button";
+            mainBtn.dataset.slot = "button";
+            mainBtn.className = "issue-nav-row-btn";
+            mainBtn.dataset.navOpen = String(peer.iid);
+            mainBtn.innerHTML = `<small>#${safe(peer.iid)}</small><span class="nav-row-copy"><strong>${safe(peer.title)}</strong></span>`;
+            mainBtn.onclick = () => {
+                navState.rowsScrollTop = rowsContainer.scrollTop;
+                void openReader(ctx, peer.iid, {
+                    mode: reader.mode,
+                    pushTrail: true,
+                    returnFocusSelector: `[data-nav-open="${peer.iid}"]`,
+                });
+            };
+            const metaBar = document.createElement("div");
+            metaBar.className = "nav-row-tags";
+            for (const t of peer.tags) {
+                metaBar.append(createTagBadge(t));
+            }
+            if (peer.openBlockerIids.length > 0) {
+                const blkSpan = document.createElement("span");
+                blkSpan.className = "nav-inline-blockers";
+                const verb = document.createElement("span");
+                verb.className = "nav-blocker-verb";
+                verb.textContent = "blocked by";
+                blkSpan.append(verb);
+                for (const bIid of peer.openBlockerIids) {
+                    const bBtn = document.createElement("button");
+                    bBtn.type = "button";
+                    bBtn.dataset.slot = "button";
+                    bBtn.className = "rel-iid-pill is-blockedBy is-compact";
+                    bBtn.dataset.navBlocker = String(bIid);
+                    bBtn.textContent = `#${bIid}`;
+                    bBtn.onclick = (ev) => {
+                        ev.stopPropagation();
+                        navState.rowsScrollTop = rowsContainer.scrollTop;
+                        void openReader(ctx, bIid, {
+                            mode: reader.mode,
+                            pushTrail: true,
+                            preferredNavGroup: "blocks",
+                            returnFocusSelector: `[data-nav-row="${peer.iid}"] [data-nav-blocker="${bIid}"]`,
+                        });
+                    };
+                    blkSpan.append(bBtn);
+                }
+                metaBar.append(blkSpan);
+            }
+            if (peer.unknownBlockerCount > 0) {
+                const unkSpan = document.createElement("span");
+                unkSpan.className = "wf-blocker-unknown";
+                unkSpan.textContent = `blocked by 未收录/状态未知 ×${peer.unknownBlockerCount}`;
+                metaBar.append(unkSpan);
+            }
+            row.append(mainBtn, metaBar);
+            grpEl.append(row);
+        }
+        rowsContainer.append(grpEl);
+    };
+    renderPeerGroup("open", "开启", filteredPeers.open);
+    renderPeerGroup("closed", "已关闭", filteredPeers.closed);
+    if (filteredPeers.unknown.length > 0 &&
+        (navState.status === "all" || navState.status === "unknown")) {
+        const unkGrp = document.createElement("section");
+        unkGrp.className = "nav-status-group";
+        unkGrp.dataset.navState = "unknown";
+        const h4 = document.createElement("h4");
+        h4.textContent = `未收录 / 状态未知 · ${filteredPeers.unknown.length}`;
+        unkGrp.append(h4);
+        for (const unk of filteredPeers.unknown) {
+            const item = document.createElement("div");
+            item.className = "issue-nav-unknown-row";
+            item.textContent = `blocked by ${unk.projectLocator}#${unk.displayNumber}（未收录 / 状态未知 · ${unk.reason}）`;
+            unkGrp.append(item);
+        }
+        rowsContainer.append(unkGrp);
+    }
+    if (!rowsContainer.children.length) {
+        const emptyP = document.createElement("p");
+        emptyP.className = "issue-nav-empty small muted";
+        emptyP.textContent = "当前筛选分组下没有关联单。";
+        rowsContainer.append(emptyP);
+    }
+    section.append(rowsContainer);
+    // 若存在上级父单上下文，提供同组「上一单 / 下一单」连续跳读
+    if (reader.trail.length > 0) {
+        const parentEntry = reader.trail[reader.trail.length - 1];
+        const parentCached = ctx.readerEnvelopeCache.get(`${ctx.state.projectId}:${parentEntry.id}`);
+        if (parentCached) {
+            const pGroup = parentCached.data.navigation[parentEntry.nav.group];
+            const pFiltered = filterGroupPeersByTag(pGroup, parentEntry.nav.tag);
+            const candidates = parentEntry.nav.status === "open"
+                ? pFiltered.open
+                : parentEntry.nav.status === "closed"
+                    ? pFiltered.closed
+                    : [...pFiltered.open, ...pFiltered.closed];
+            const idx = candidates.findIndex((c) => c.iid === reader.id);
+            if (idx !== -1 && candidates.length > 1) {
+                const stepper = document.createElement("div");
+                stepper.className = "nav-siblings";
+                const prevPeer = idx > 0 ? candidates[idx - 1] : null;
+                const nextPeer = idx < candidates.length - 1 ? candidates[idx + 1] : null;
+                const prevBtn = document.createElement("button");
+                prevBtn.type = "button";
+                prevBtn.dataset.slot = "button";
+                prevBtn.dataset.navSibling = "prev";
+                prevBtn.disabled = !prevPeer;
+                prevBtn.textContent = prevPeer ? `← 上一单 #${prevPeer.iid}` : "← 已是首单";
+                if (prevPeer) {
+                    prevBtn.onclick = () => {
+                        reader.id = prevPeer.iid;
+                        reader.target = prevPeer.iid;
+                        reader.scrollTop = 0;
+                        parentEntry.returnFocusSelector = `[data-nav-open="${prevPeer.iid}"]`;
+                        ctx.save();
+                        void renderReader(ctx, { autoSelectInitialGroup: true });
+                    };
+                }
+                const posText = document.createElement("span");
+                posText.className = "small muted";
+                posText.textContent = `同组 ${idx + 1} / ${candidates.length}`;
+                const nextBtn = document.createElement("button");
+                nextBtn.type = "button";
+                nextBtn.dataset.slot = "button";
+                nextBtn.dataset.navSibling = "next";
+                nextBtn.disabled = !nextPeer;
+                nextBtn.textContent = nextPeer ? `下一单 #${nextPeer.iid} →` : "已是末单 →";
+                if (nextPeer) {
+                    nextBtn.onclick = () => {
+                        reader.id = nextPeer.iid;
+                        reader.target = nextPeer.iid;
+                        reader.scrollTop = 0;
+                        parentEntry.returnFocusSelector = `[data-nav-open="${nextPeer.iid}"]`;
+                        ctx.save();
+                        void renderReader(ctx, { autoSelectInitialGroup: true });
+                    };
+                }
+                stepper.append(prevBtn, posText, nextBtn);
+                section.append(stepper);
+            }
+        }
+    }
+    queueMicrotask(() => {
+        rowsContainer.scrollTop = navState.rowsScrollTop;
+    });
+    return section;
+}
+function capabilityBadgeText(decl) {
+    switch (decl.status) {
+        case "supported":
+            return "支持";
+        case "unsupported_by_plan":
+            return `当前套餐不支持${decl.reason ? `（${decl.reason}）` : ""}`;
+        case "unsupported_by_platform":
+            return `平台无此能力${decl.reason ? `（${decl.reason}）` : ""}`;
+        case "forbidden":
+            return `无写权限${decl.reason ? `（${decl.reason}）` : ""}`;
+        case "unimplemented":
+            return "尚未实现";
+        default:
+            return "权限待核验";
+    }
+}
+function buildWritebackSection(ctx, data, operations) {
+    const wrap = document.createElement("section");
+    wrap.className = "reader-writeback";
+    wrap.dataset.testid = "reader-writeback";
+    const iid = data.issue.iid;
+    const issueOps = operations.filter((op) => op.target.kind !== "new-issue" &&
+        (op.target.displayNumber === iid || op.target.stableId === String(iid)));
+    const barrierOp = issueOps.find((op) => op.blocksTargetWrites || op.remoteOutcome === "unknown");
+    const draftOps = issueOps.filter((op) => op.dispatchState === "draft");
+    // 1. Unknown 写入屏障提示与核验入口
+    if (barrierOp) {
+        const barrierBox = document.createElement("div");
+        barrierBox.className = "wf-alert wf-alert-danger";
+        barrierBox.dataset.testid = "unknown-write-barrier";
+        const msg = document.createElement("p");
+        msg.innerHTML = `<strong>结果未决（unknown）写入屏障</strong>：操作 <code>${safe(barrierOp.action)}</code>（<code>${safe(barrierOp.operationId)}</code>）因超时或中断结果未知。为防止覆盖远端状态，本单冲突写入已暂停；其他无关 Issue 仍可正常操作。`;
+        const verifyBtn = document.createElement("button");
+        verifyBtn.type = "button";
+        verifyBtn.dataset.slot = "button";
+        verifyBtn.className = "primary small";
+        verifyBtn.dataset.verifyUnknown = barrierOp.operationId;
+        verifyBtn.textContent = "核验远端状态并解除屏障";
+        verifyBtn.onclick = async () => {
+            if (ctx.state.projectId == null)
+                return;
+            verifyBtn.disabled = true;
+            try {
+                await ctx.api.verifyOperation(ctx.state.projectId, barrierOp.operationId);
+                ctx.readerEnvelopeCache.delete(`${ctx.state.projectId}:${iid}`);
+                await ctx.refreshWorkspace();
+                await renderReader(ctx, { autoSelectInitialGroup: false });
+            }
+            catch (err) {
+                ctx.reportError(err);
+            }
+            finally {
+                verifyBtn.disabled = false;
+            }
+        };
+        barrierBox.append(msg, verifyBtn);
+        wrap.append(barrierBox);
+    }
+    // 2. 已保存离线草稿 / 冲突保留草稿（人工确认提交，恢复在线绝不自动提交）
+    if (draftOps.length > 0) {
+        const draftsBox = document.createElement("div");
+        draftsBox.className = "wf-alert wf-alert-amber";
+        draftsBox.dataset.testid = "saved-drafts-panel";
+        for (const draft of draftOps) {
+            const row = document.createElement("div");
+            row.className = "draft-op-row";
+            row.dataset.draftOperationId = draft.operationId;
+            const errNote = draft.error ? ` · ${draft.error.code}: ${draft.error.message}` : "";
+            const txt = document.createElement("span");
+            txt.className = "small";
+            txt.textContent = `待提交草稿：${draft.action}（${draft.operationId}）${errNote}`;
+            const submitBtn = document.createElement("button");
+            submitBtn.type = "button";
+            submitBtn.dataset.slot = "button";
+            submitBtn.className = "primary small";
+            submitBtn.dataset.submitDraft = draft.operationId;
+            submitBtn.disabled = Boolean(barrierOp);
+            submitBtn.textContent = "人工提交草稿";
+            submitBtn.onclick = async () => {
+                if (ctx.state.projectId == null)
+                    return;
+                submitBtn.disabled = true;
+                try {
+                    const res = await ctx.api.submitDraft(ctx.state.projectId, draft.operationId);
+                    ctx.readerEnvelopeCache.delete(`${ctx.state.projectId}:${iid}`);
+                    await ctx.refreshWorkspace();
+                    await renderReader(ctx, {
+                        autoSelectInitialGroup: false,
+                        conflictDiffs: res.conflictDiffs,
+                    });
+                }
+                catch (err) {
+                    ctx.reportError(err);
+                }
+                finally {
+                    submitBtn.disabled = false;
+                }
+            };
+            row.append(txt, submitBtn);
+            draftsBox.append(row);
+        }
+        wrap.append(draftsBox);
+    }
+    // 3. 评论输入框（遵循 commentCrud 能力与 unknown 屏障）
+    const commentCap = data.capabilities.commentCrud;
+    const commentForm = document.createElement("div");
+    commentForm.className = "reader-comment-composer";
+    const textarea = document.createElement("textarea");
+    textarea.id = "newCommentBody";
+    textarea.rows = 3;
+    textarea.placeholder =
+        commentCap.status === "supported"
+            ? "撰写新讨论评论（支持离线保存草稿）…"
+            : `当前不可发表评论：${capabilityBadgeText(commentCap)}`;
+    textarea.disabled = commentCap.status !== "supported" || Boolean(barrierOp);
+    const actionsBar = document.createElement("div");
+    actionsBar.className = "row between";
+    const draftReqId = makeClientRequestId(`comment-${iid}`);
+    const saveDraftBtn = document.createElement("button");
+    saveDraftBtn.type = "button";
+    saveDraftBtn.dataset.slot = "button";
+    saveDraftBtn.className = "small";
+    saveDraftBtn.dataset.saveCommentDraft = "true";
+    saveDraftBtn.disabled = commentCap.status !== "supported" || Boolean(barrierOp);
+    saveDraftBtn.textContent = "存为草稿";
+    const postCommentBtn = document.createElement("button");
+    postCommentBtn.type = "button";
+    postCommentBtn.dataset.slot = "button";
+    postCommentBtn.className = "primary small";
+    postCommentBtn.dataset.submitComment = "true";
+    postCommentBtn.disabled = commentCap.status !== "supported" || Boolean(barrierOp);
+    postCommentBtn.textContent = "发表评论";
+    const dispatchComment = async (saveAsDraftOnly) => {
+        if (ctx.state.projectId == null)
+            return;
+        const bodyText = textarea.value.trim();
+        if (!bodyText) {
+            byId("readerStatus").textContent = "请先输入评论内容";
+            return;
+        }
+        postCommentBtn.disabled = true;
+        saveDraftBtn.disabled = true;
+        try {
+            await ctx.api.submitCommand(ctx.state.projectId, {
+                clientRequestId: saveAsDraftOnly ? `${draftReqId}-draft` : draftReqId,
+                action: "create-comment",
+                payload: { iid, body: bodyText },
+                saveAsDraftOnly,
+            });
+            textarea.value = "";
+            ctx.readerEnvelopeCache.delete(`${ctx.state.projectId}:${iid}`);
+            await ctx.refreshWorkspace();
+            await renderReader(ctx, { autoSelectInitialGroup: false });
+            byId("readerStatus").textContent = saveAsDraftOnly
+                ? "已存为本地草稿（不会自动提交）"
+                : "评论已提交";
+        }
+        catch (err) {
+            ctx.reportError(err);
+        }
+        finally {
+            postCommentBtn.disabled = Boolean(barrierOp);
+            saveDraftBtn.disabled = Boolean(barrierOp);
+        }
+    };
+    saveDraftBtn.onclick = () => void dispatchComment(true);
+    postCommentBtn.onclick = () => void dispatchComment(false);
+    const btnPair = document.createElement("div");
+    btnPair.className = "row";
+    btnPair.append(saveDraftBtn, postCommentBtn);
+    const capHint = document.createElement("span");
+    capHint.className = "small muted";
+    capHint.textContent =
+        data.capabilities.nativeBlocking.status === "unsupported_by_plan"
+            ? "免费档说明：阻塞与父子写回自动采用正文规范行 + relates_to"
+            : `写回能力：${capabilityBadgeText(data.capabilities.editIssue)}`;
+    actionsBar.append(capHint, btnPair);
+    commentForm.append(textarea, actionsBar);
+    wrap.append(commentForm);
+    // 4. 折叠式单据编辑/状态切换/关系写回/永久删除工具栏
+    const editDetails = document.createElement("details");
+    editDetails.className = "reader-manage-details";
+    editDetails.dataset.testid = "issue-manage-panel";
+    const summary = document.createElement("summary");
+    summary.textContent = "编辑单据 / 状态与关系写回";
+    editDetails.append(summary);
+    const manageGrid = document.createElement("div");
+    manageGrid.className = "reader-manage-body";
+    const titleInput = document.createElement("input");
+    titleInput.type = "text";
+    titleInput.dataset.editTitle = "true";
+    titleInput.value = data.issue.title;
+    titleInput.disabled = Boolean(barrierOp) || data.capabilities.editIssue.status !== "supported";
+    const bodyInput = document.createElement("textarea");
+    bodyInput.rows = 4;
+    bodyInput.dataset.editBody = "true";
+    bodyInput.value = data.issue.body;
+    bodyInput.disabled = Boolean(barrierOp) || data.capabilities.editIssue.status !== "supported";
+    const editReqId = makeClientRequestId(`edit-${iid}`);
+    const saveEditBtn = document.createElement("button");
+    saveEditBtn.type = "button";
+    saveEditBtn.dataset.slot = "button";
+    saveEditBtn.className = "primary small";
+    saveEditBtn.dataset.submitEditIssue = "true";
+    saveEditBtn.disabled = Boolean(barrierOp) || data.capabilities.editIssue.status !== "supported";
+    saveEditBtn.textContent = "保存标题与正文";
+    saveEditBtn.onclick = async () => {
+        if (ctx.state.projectId == null)
+            return;
+        saveEditBtn.disabled = true;
+        try {
+            const res = await ctx.api.submitCommand(ctx.state.projectId, {
+                clientRequestId: editReqId,
+                action: "edit-issue",
+                payload: {
+                    iid,
+                    title: titleInput.value,
+                    body: bodyInput.value,
+                    expectedTitle: data.issue.title,
+                    expectedBody: data.issue.body,
+                },
+                baseVersion: data.issue.updatedAt,
+            });
+            ctx.readerEnvelopeCache.delete(`${ctx.state.projectId}:${iid}`);
+            await ctx.refreshWorkspace();
+            await renderReader(ctx, {
+                autoSelectInitialGroup: false,
+                conflictDiffs: res.conflictDiffs,
+            });
+        }
+        catch (err) {
+            ctx.reportError(err);
+        }
+        finally {
+            saveEditBtn.disabled = Boolean(barrierOp);
+        }
+    };
+    const toggleStateBtn = document.createElement("button");
+    toggleStateBtn.type = "button";
+    toggleStateBtn.dataset.slot = "button";
+    toggleStateBtn.className = "small";
+    toggleStateBtn.dataset.toggleIssueState = "true";
+    toggleStateBtn.disabled =
+        Boolean(barrierOp) || data.capabilities.closeReopenIssue.status !== "supported";
+    const nextAction = data.issue.status === "open" ? "close-issue" : "reopen-issue";
+    toggleStateBtn.textContent = data.issue.status === "open" ? "关闭本单" : "重新开启本单";
+    toggleStateBtn.onclick = async () => {
+        if (ctx.state.projectId == null)
+            return;
+        toggleStateBtn.disabled = true;
+        try {
+            await ctx.api.submitCommand(ctx.state.projectId, {
+                clientRequestId: makeClientRequestId(`${nextAction}-${iid}`),
+                action: nextAction,
+                payload: { iid },
+            });
+            ctx.readerEnvelopeCache.delete(`${ctx.state.projectId}:${iid}`);
+            await ctx.refreshWorkspace();
+            await renderReader(ctx, { autoSelectInitialGroup: false });
+        }
+        catch (err) {
+            ctx.reportError(err);
+        }
+        finally {
+            toggleStateBtn.disabled = Boolean(barrierOp);
+        }
+    };
+    const deleteCap = data.capabilities.deleteIssue;
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.dataset.slot = "button";
+    deleteBtn.className = "small danger-outline";
+    deleteBtn.dataset.deleteIssue = "true";
+    deleteBtn.disabled = Boolean(barrierOp) || deleteCap.status !== "supported";
+    deleteBtn.title = capabilityBadgeText(deleteCap);
+    let deleteArmed = false;
+    deleteBtn.textContent =
+        deleteCap.status === "supported"
+            ? "永久删除 Issue"
+            : `永久删除不可用（${capabilityBadgeText(deleteCap)}）`;
+    deleteBtn.onclick = async () => {
+        if (ctx.state.projectId == null)
+            return;
+        if (!deleteArmed) {
+            deleteArmed = true;
+            deleteBtn.textContent = `确认永久删除 #${iid}（不可恢复）`;
+            return;
+        }
+        deleteBtn.disabled = true;
+        try {
+            await ctx.api.submitCommand(ctx.state.projectId, {
+                clientRequestId: makeClientRequestId(`delete-${iid}`),
+                action: "delete-issue",
+                payload: { iid, confirmPermanentDelete: true },
+            });
+            ctx.readerEnvelopeCache.delete(`${ctx.state.projectId}:${iid}`);
+            returnToWorkspaceFromReader(ctx);
+        }
+        catch (err) {
+            ctx.reportError(err);
+            deleteBtn.disabled = false;
+        }
+    };
+    const actionRow = document.createElement("div");
+    actionRow.className = "row";
+    actionRow.append(saveEditBtn, toggleStateBtn, deleteBtn);
+    manageGrid.append(titleInput, bodyInput, actionRow);
+    editDetails.append(manageGrid);
+    wrap.append(editDetails);
+    return wrap;
+}
+export async function renderReader(ctx, options = {}) {
+    const reader = ctx.state.reader;
+    if (!reader || ctx.state.projectId == null)
+        return;
+    syncReaderDialogPresentation(ctx);
+    const titleEl = byId("readerTitle");
+    const metaEl = byId("readerMeta");
+    const bodyEl = byId("readerBody");
+    const trailEl = byId("trail");
+    const backBtn = byId("readerBack");
+    const fullPageBtn = byId("readerFullPage");
+    const listReturnBtn = byId("readerReturnList");
+    const closeBtn = byId("readerClose");
+    const prevEntry = reader.trail.length > 0 ? reader.trail[reader.trail.length - 1] : null;
+    backBtn.hidden = !prevEntry;
+    if (prevEntry) {
+        backBtn.textContent = `← 返回 #${prevEntry.id}`;
+    }
+    trailEl.textContent = reader.trail.length
+        ? `${reader.trail.map((t) => `#${t.id}`).join(" › ")} › #${reader.id}`
+        : `#${reader.id}`;
+    listReturnBtn.textContent = reader.originView === "graph" ? "← 返回星图" : "← Issue 列表";
+    fullPageBtn.hidden = reader.mode === "full";
+    closeBtn.hidden = reader.mode === "full";
+    closeBtn.setAttribute("aria-label", prevEntry ? `关闭当前单并返回 #${prevEntry.id}` : "关闭阅读预览");
+    let envelope;
+    let operations = ctx.data?.operations ?? [];
+    try {
+        const [envRes, opsRes] = await Promise.all([
+            fetchReaderEnvelope(ctx, reader.id, { refresh: options.forceRefresh }),
+            ctx.api
+                .operations(ctx.state.projectId)
+                .then((r) => r.operations)
+                .catch(() => []),
+        ]);
+        envelope = envRes;
+        operations = opsRes;
+        if (ctx.data)
+            ctx.data.operations = opsRes;
+    }
+    catch (err) {
+        titleEl.textContent = `#${reader.id}`;
+        bodyEl.innerHTML = `<div class="wf-alert wf-alert-danger">${safe(errorText(err))}</div>`;
+        return;
+    }
+    if (!ctx.state.reader || ctx.state.reader.id !== reader.id)
+        return;
+    const data = envelope.data;
+    if (options.autoSelectInitialGroup) {
+        reader.nav.group = chooseInitialNavGroup(data.navigation, options.preferredGroup ?? reader.nav.group);
+        ctx.save();
+    }
+    titleEl.innerHTML = `<span class="reader-title-text">${safe(data.issue.title)}</span> <span class="reader-title-iid">#${safe(data.issue.iid)}</span>`;
+    // 状态行 + 首屏直接可见可点的 blocked by / blocks 单号条
+    metaEl.replaceChildren();
+    const statusPill = document.createElement("span");
+    statusPill.className = `wf-status-pill is-${data.issue.status}`;
+    statusPill.textContent = data.issue.status === "closed" ? "Closed" : "Open";
+    metaEl.append(statusPill);
+    if (data.issue.workflowStatus) {
+        const wfPill = document.createElement("span");
+        wfPill.className = "wf-workflow-pill";
+        wfPill.dataset.testid = "issue-workflow-pill";
+        wfPill.textContent = data.issue.workflowStatus;
+        metaEl.append(wfPill);
+    }
+    const blockedByStrip = renderHeaderRelationPills(ctx, reader, "blockedBy", data.issue.openBlockerIids, data.issue.unknownBlockers);
+    if (blockedByStrip)
+        metaEl.append(blockedByStrip);
+    const blocksStrip = renderHeaderRelationPills(ctx, reader, "blocks", data.issue.openBlockingIids, []);
+    if (blocksStrip)
+        metaEl.append(blocksStrip);
+    const originalLink = byId("gitlabOriginal");
+    originalLink.href = data.issue.webUrl || "#";
+    originalLink.textContent = `在 ${labelPlatform(ctx.backendInfo)} 打开原页`;
+    // 主体装配：顶部 Issue 导航 + GitHub 风格双栏（正文与讨论 + 右侧属性卡 / 窄屏折叠属性）
+    bodyEl.replaceChildren();
+    if (options.conflictDiffs && options.conflictDiffs.length > 0) {
+        const diffAlert = document.createElement("div");
+        diffAlert.className = "wf-alert wf-alert-danger";
+        diffAlert.dataset.testid = "conflict-diff-view";
+        diffAlert.innerHTML =
+            `<strong>检测到同字段并发冲突（草稿已安全保留，未覆盖远端）：</strong>` +
+                options.conflictDiffs
+                    .map((d) => `<div class="conflict-diff-item"><div>字段：<code>${safe(d.field)}</code></div><div>基准：<code>${safe(d.baseValue ?? "∅")}</code></div><div>我的草稿：<code>${safe(d.draftValue ?? "∅")}</code></div><div>远端最新：<code>${safe(d.remoteValue ?? "∅")}</code></div></div>`)
+                    .join("");
+        bodyEl.append(diffAlert);
+    }
+    // 四维 ResourceState 紧凑信息条（证明读路径零阻塞返回 + 子资源各自刷新进度）
+    const rsStrip = document.createElement("div");
+    rsStrip.className = "resource-state-strip";
+    rsStrip.dataset.testid = "resource-state-strip";
+    const bodyChip = document.createElement("span");
+    bodyChip.className = "rs-chip";
+    bodyChip.textContent = formatResourceStateSummary("正文", data.subResources.body);
+    const relChip = document.createElement("span");
+    relChip.className = "rs-chip";
+    relChip.textContent = formatResourceStateSummary("关系", data.subResources.relations);
+    const cmtChip = document.createElement("span");
+    cmtChip.className = "rs-chip";
+    cmtChip.textContent = formatResourceStateSummary("讨论", data.subResources.comments);
+    rsStrip.append(bodyChip, relChip, cmtChip);
+    bodyEl.append(rsStrip);
+    // 顶部 Issue 导航（替代单票局部图）
+    bodyEl.append(buildIssueNavigationSection(ctx, reader, data));
+    // GitHub 风格正文与属性布局（独立完整页在宽屏展示右侧属性栏，<=900px 含 760px 半屏收进「属性」折叠卡）
+    const layoutGrid = document.createElement("div");
+    layoutGrid.className = "p-issue-layout";
+    const mainCol = document.createElement("div");
+    mainCol.className = "p-issue-main";
+    // 正文卡片（作者栏贴顶 + 14px/21px Markdown 排版 + 原文对照）
+    const bodyCard = document.createElement("article");
+    bodyCard.className = "p-body-card";
+    const authorName = data.issue.owner || "author";
+    const avatarChar = authorName.slice(0, 1).toUpperCase();
+    const bodyHeader = document.createElement("header");
+    bodyHeader.innerHTML = `<span class="p-avatar" aria-hidden="true">${safe(avatarChar)}</span><strong>${safe(authorName)}</strong><span>更新于 ${safe(timeOrRaw(data.issue.updatedAt) || "快照")}</span><span class="p-owner-badge">${safe(labelPlatform(ctx.backendInfo))}</span>`;
+    const mdCopy = document.createElement("div");
+    mdCopy.className = "p-reader-copy";
+    mdCopy.innerHTML = renderSafeMarkdown(data.issue.body, ctx.knownIids);
+    mdCopy.querySelectorAll("[data-md-issue]").forEach((btn) => {
+        btn.onclick = () => {
+            const targetIid = Number(btn.dataset.mdIssue);
+            if (!Number.isSafeInteger(targetIid) || targetIid <= 0)
+                return;
+            void openReader(ctx, targetIid, {
+                mode: reader.mode,
+                pushTrail: true,
+                returnFocusSelector: `[data-md-issue="${targetIid}"]`,
+            });
+        };
+    });
+    const rawDetails = document.createElement("details");
+    rawDetails.className = "p-body-source";
+    rawDetails.innerHTML = `<summary>查看原始 Markdown 源码</summary><pre class="md-raw">${safe(data.issue.body)}</pre>`;
+    bodyCard.append(bodyHeader, mdCopy, rawDetails);
+    mainCol.append(bodyCard);
+    // 讨论区
+    const commentsSec = document.createElement("section");
+    commentsSec.className = "p-comments-section";
+    commentsSec.dataset.testid = "issue-comments";
+    const cmtHead = document.createElement("div");
+    cmtHead.className = "row between p-comments-head";
+    const cmtTitle = document.createElement("h3");
+    cmtTitle.textContent = `讨论 · ${data.commentsCount}`;
+    const refreshNotesBtn = document.createElement("button");
+    refreshNotesBtn.type = "button";
+    refreshNotesBtn.dataset.slot = "button";
+    refreshNotesBtn.className = "small quiet";
+    refreshNotesBtn.dataset.refreshComments = "true";
+    refreshNotesBtn.textContent = "刷新讨论";
+    refreshNotesBtn.onclick = async () => {
+        await renderReader(ctx, { autoSelectInitialGroup: false, forceRefresh: true });
+    };
+    cmtHead.append(cmtTitle, refreshNotesBtn);
+    commentsSec.append(cmtHead);
+    if (data.comments.length === 0) {
+        const noCmt = document.createElement("p");
+        noCmt.className = "small muted";
+        noCmt.textContent =
+            data.subResources.comments.coverage === "none"
+                ? "本地快照尚未采集讨论评论（可点「刷新讨论」异步读取，不阻塞正文阅读）。"
+                : "暂无讨论评论。";
+        commentsSec.append(noCmt);
+    }
+    else {
+        for (const cmt of data.comments) {
+            const cmtCard = document.createElement("article");
+            cmtCard.className = "p-comment";
+            cmtCard.dataset.commentId = cmt.id;
+            const cHead = document.createElement("header");
+            const legacyTag = cmt.legacyUnmapped
+                ? `<span class="p-owner-badge" title="旧快照未采集远端评论 ID，仅只读展示">legacy-unmapped</span>`
+                : "";
+            cHead.innerHTML = `<span class="p-avatar" aria-hidden="true">${safe((cmt.author || "?").slice(0, 1).toUpperCase())}</span><strong>${safe(cmt.author || "匿名")}</strong><span>${safe(timeOrRaw(cmt.createdAt))}</span>${legacyTag}`;
+            if (!cmt.legacyUnmapped && data.capabilities.commentCrud.status === "supported") {
+                const delCmtBtn = document.createElement("button");
+                delCmtBtn.type = "button";
+                delCmtBtn.dataset.slot = "button";
+                delCmtBtn.className = "quiet small";
+                delCmtBtn.dataset.deleteComment = cmt.id;
+                delCmtBtn.textContent = "删除";
+                delCmtBtn.onclick = async () => {
+                    if (ctx.state.projectId == null)
+                        return;
+                    try {
+                        await ctx.api.submitCommand(ctx.state.projectId, {
+                            clientRequestId: makeClientRequestId(`delcmt-${data.issue.iid}`),
+                            action: "delete-comment",
+                            payload: { iid: data.issue.iid, commentId: cmt.id },
+                        });
+                        ctx.readerEnvelopeCache.delete(`${ctx.state.projectId}:${data.issue.iid}`);
+                        await renderReader(ctx, { autoSelectInitialGroup: false });
+                    }
+                    catch (err) {
+                        ctx.reportError(err);
+                    }
+                };
+                cHead.append(delCmtBtn);
+            }
+            const cBody = document.createElement("div");
+            cBody.className = "p-reader-copy";
+            cBody.innerHTML = renderSafeMarkdown(cmt.body, ctx.knownIids);
+            cmtCard.append(cHead, cBody);
+            commentsSec.append(cmtCard);
+        }
+    }
+    mainCol.append(commentsSec, buildWritebackSection(ctx, data, operations));
+    // 属性侧栏（桌面宽屏右侧单列，窄屏/760px 半屏自动折叠为 <details class="p-meta-disclosure">「属性」）
+    const asideDetails = document.createElement("details");
+    asideDetails.className = "p-issue-aside p-meta-disclosure";
+    asideDetails.dataset.testid = "issue-attributes";
+    if (typeof window !== "undefined" && window.innerWidth > 900 && reader.mode === "full") {
+        asideDetails.open = true;
+    }
+    const asideSummary = document.createElement("summary");
+    asideSummary.textContent = "属性（负责人 · 标签 · 平台能力）";
+    const asideContent = document.createElement("div");
+    asideContent.className = "p-aside-sections";
+    const ownerSec = document.createElement("section");
+    ownerSec.innerHTML = `<h3>负责人</h3><div>${safe(data.issue.owner || "未分配")}</div>`;
+    const tagsSec = document.createElement("section");
+    const tagsH3 = document.createElement("h3");
+    tagsH3.textContent = "标签";
+    tagsSec.append(tagsH3);
+    if (data.issue.tags.length === 0) {
+        const noneSpan = document.createElement("span");
+        noneSpan.className = "muted";
+        noneSpan.textContent = "无标签";
+        tagsSec.append(noneSpan);
+    }
+    else {
+        const tagWrap = document.createElement("div");
+        tagWrap.className = "p-aside-tags";
+        for (const t of data.issue.tags)
+            tagWrap.append(createTagBadge(t));
+        tagsSec.append(tagWrap);
+    }
+    const capSec = document.createElement("section");
+    capSec.innerHTML =
+        `<h3>平台能力矩阵</h3>` +
+            `<div>原生层级：${safe(capabilityBadgeText(data.capabilities.nativeHierarchy))}</div>` +
+            `<div>原生阻塞：${safe(capabilityBadgeText(data.capabilities.nativeBlocking))}</div>` +
+            `<div>原生工作流：${safe(capabilityBadgeText(data.capabilities.nativeWorkflow))}</div>`;
+    asideContent.append(ownerSec, tagsSec, capSec);
+    asideDetails.append(asideSummary, asideContent);
+    layoutGrid.append(mainCol, asideDetails);
+    bodyEl.append(layoutGrid);
+}
+/** 兼容旧调用签名 */
+export function readerBack(ctx) {
+    void popOrCloseReader(ctx);
 }

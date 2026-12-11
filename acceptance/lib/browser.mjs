@@ -2,8 +2,16 @@
 import { chromium } from "playwright";
 
 export async function launchBrowser() {
-  const browser = await chromium.launch({ headless: true });
-  return browser;
+  try {
+    return await chromium.launch({ headless: true });
+  } catch {
+    for (const channel of ["chrome", "msedge"]) {
+      try {
+        return await chromium.launch({ headless: true, channel });
+      } catch {}
+    }
+    throw new Error("No Playwright Chromium, Chrome, or Edge binary available");
+  }
 }
 
 export async function newWindow(

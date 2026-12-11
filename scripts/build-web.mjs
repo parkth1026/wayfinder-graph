@@ -24,8 +24,15 @@ const build = spawnSync(process.execPath, [tsc, "-p", join(PRODUCT_ROOT, "tsconf
 if (build.status !== 0) process.exit(1);
 
 mkdirSync(WEB_DIR, { recursive: true });
+for (const existing of readdirSync(WEB_DIR)) {
+  if (existing.endsWith(".js") && existing !== "sw.js") {
+    rmSync(join(WEB_DIR, existing), { force: true });
+  }
+}
 for (const name of readdirSync(join(OUT_DIR, "web-src"))) {
-  if (name.endsWith(".js")) cpSync(join(OUT_DIR, "web-src", name), join(WEB_DIR, name));
+  if (name.endsWith(".js") && name !== "types.js") {
+    cpSync(join(OUT_DIR, "web-src", name), join(WEB_DIR, name));
+  }
 }
 cpSync(join(PRODUCT_ROOT, "web-src", "index.html"), join(WEB_DIR, "index.html"));
 cpSync(join(PRODUCT_ROOT, "web-src", "styles.css"), join(WEB_DIR, "styles.css"));

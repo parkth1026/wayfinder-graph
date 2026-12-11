@@ -1,9 +1,14 @@
-// 跨 wire 报文类型已提取到 shared/types.ts（前后端单一类型源）；本文件保留窗口私有状态的类型，
-// 并把共享类型原样再导出，前端模块继续从 "./types.js" 导入不变。
+// 跨 wire 报文类型全部来自 shared/types.ts（单一类型源，编译后零运行时残留）。
 import type {
   AddProjectResponse,
+  ApiErrorPayload,
+  CommandConflictDiff,
   AuthCheckResponse,
   BackendInfo,
+  BillboardQueryData,
+  CommandExecutionResponse,
+  CommandPayloadMap,
+  CommandSubmissionInput,
   ConnectionsResponse,
   DiscoveryProgressResponse,
   DiscoveryResponse,
@@ -12,16 +17,18 @@ import type {
   IssueDetail,
   IssueDetailResponse,
   IssueQueryParams,
+  IssueReaderQueryData,
   IssuesResponse,
-  IssueRow,
   MapsResponse,
-  Note,
-  Platform,
+  OperationActionKind,
+  OperationRecord,
+  OperationsListResponse,
   ProjectRecord,
   ProjectRef,
   ProjectsResponse,
-  Relation,
-  RelationKind,
+  ProjectStarMapData,
+  QueryEnvelope,
+  SharedIssueFilterInput,
   SyncChanges,
   SyncResponse,
   SynclogResponse,
@@ -29,10 +36,19 @@ import type {
 
 export type * from "../shared/types.js";
 
-export type View = "list" | "tree" | "graph";
-export type ReaderTab = "body" | "relations" | "comments" | "prompt";
+export type View = "billboard" | "graph" | "list" | "tree";
+export type CanonicalView = "billboard" | "graph";
+export type ReaderMode = "preview" | "full";
+export type ReaderTab = "body" | "relations" | "comments" | "prompt" | "actions";
+export type IssueNavGroupKey = "children" | "blockedBy" | "blocks" | "relates";
+export type IssueNavStatusFilter = "all" | "open" | "closed" | "unknown";
 
-/** 前端统一错误视图：ApiError 与 auth.error 报文都满足该形状。 */
+export interface ErrorEnvelope {
+  error?: ApiErrorPayload | null;
+  backendId?: string | null;
+  conflictDiffs?: CommandConflictDiff[];
+}
+
 export interface ContextError {
   code: string;
   message?: string | null;
@@ -42,7 +58,6 @@ export interface ContextError {
   disposition?: () => string;
 }
 
-/** POST /api/diagnostics/package：生成脱敏诊断包（mock ⑪⑫⑬）。 */
 export interface DiagnosticsPackageResponse {
   zipPath?: string;
   zipBytes?: number | null;
@@ -50,14 +65,13 @@ export interface DiagnosticsPackageResponse {
   error?: { message?: string };
 }
 
-/** 后端 API 表：所有方法的请求/响应形状在此收口。 */
 export interface Api {
   backend(): Promise<BackendInfo>;
   authCheck(): Promise<AuthCheckResponse>;
   diagnostics(): Promise<Record<string, unknown>>;
   diagnosticsPackage(): Promise<DiagnosticsPackageResponse>;
   projects(): Promise<ProjectsResponse>;
-  addProject(address: string): Promise<{ project: ProjectRecord }>;
+  addProject(address: string): Promise<AddProjectResponse>;
   removeProject(projectId: ProjectRef): Promise<{ removed: boolean }>;
   sync(projectId: ProjectRef, reason: string): Promise<SyncResponse>;
   synclog(projectId: ProjectRef): Promise<SynclogResponse>;
@@ -65,6 +79,38 @@ export interface Api {
   issueDetail(projectId: ProjectRef, iid: number, refresh?: boolean): Promise<IssueDetailResponse>;
   graph(projectId: ProjectRef, focus: number | null): Promise<GraphResponse>;
   maps(projectId: ProjectRef): Promise<MapsResponse>;
+  billboard(
+    projectId: ProjectRef,
+    params?: SharedIssueFilterInput,
+  ): Promise<QueryEnvelope<BillboardQueryData>>;
+  starMap(
+    projectId: ProjectRef,
+    params?: SharedIssueFilterInput,
+  ): Promise<QueryEnvelope<ProjectStarMapData>>;
+  issueReader(
+    projectId: ProjectRef,
+    iid: number,
+    options?: { navTag?: string | null; refresh?: boolean },
+  ): Promise<QueryEnvelope<IssueReaderQueryData>>;
+  operations(projectId: ProjectRef): Promise<OperationsListResponse>;
+  submitCommand<K extends OperationActionKind>(
+    projectId: ProjectRef,
+    input: CommandSubmissionInput<K>,
+    extra?: { workflowStatus?: string | null },
+  ): Promise<CommandExecutionResponse>;
+  submitDraft(
+    projectId: ProjectRef,
+    operationId: string,
+    overrides?: {
+      payload?: CommandPayloadMap[OperationActionKind];
+      baseVersion?: string | null;
+    },
+  ): Promise<CommandExecutionResponse>;
+  verifyOperation(
+    projectId: ProjectRef,
+    operationId: string,
+    forceOutcome?: "succeeded" | "not-applied",
+  ): Promise<CommandExecutionResponse>;
   projectDiscovery(query: string): Promise<DiscoveryResponse>;
   discoveryProgress(): Promise<DiscoveryProgressResponse>;
   connections(): Promise<ConnectionsResponse>;
@@ -76,8 +122,6 @@ export interface Api {
   }>;
 }
 
-// ── 窗口状态（sessionStorage 持久化） ──
-
 export interface Camera {
   x: number;
   y: number;
@@ -85,23 +129,36 @@ export interface Camera {
 }
 
 export interface Filters {
-  state: string;
+  state: "open" | "closed" | "all";
   owner: string;
   type: string;
   map: string;
   blocked: string;
   tags: string[];
-  tagMatch: string;
+  tagMatch: "any" | "all";
+  untagged: boolean;
+  workflow: string;
   sort: string;
 }
 
 export type FilterSelectKey = "state" | "owner" | "type" | "map" | "blocked" | "sort";
 
+export interface IssueNavViewState {
+  group: IssueNavGroupKey;
+  tag: string | null;
+  status: IssueNavStatusFilter;
+  collapsed: boolean;
+  rowsScrollTop: number;
+  expandedHeaderBlockedBy: boolean;
+  expandedHeaderBlocks: boolean;
+}
+
 export interface ReaderTrailEntry {
   id: number;
   tab: ReaderTab;
-  top: number;
-  tabScroll?: Partial<Record<ReaderTab, number>>;
+  scrollTop: number;
+  nav: IssueNavViewState;
+  returnFocusSelector: string | null;
   bodySnapshot: string | null;
   syncKey: string | null;
   updatePending: boolean;
@@ -109,8 +166,13 @@ export interface ReaderTrailEntry {
 
 export interface ReaderState {
   id: number;
+  mode: ReaderMode;
   tab: ReaderTab;
   trail: ReaderTrailEntry[];
+  nav: IssueNavViewState;
+  originView: CanonicalView;
+  returnFocusSelector: string | null;
+  scrollTop: number;
   target: number;
   includeComments: boolean;
   syncKey: string | null;
@@ -121,28 +183,42 @@ export interface ReaderState {
 
 export interface AppState {
   projectId: ProjectRef | null;
-  view: View;
+  view: CanonicalView;
   query: string;
   filters: Filters;
   selected: number | null;
+  activeStarIid: number | null;
   graphFocus: number | null;
   scale: number;
   collapsed: Array<number | "none">;
+  manualCollapsed: number[];
+  filterExpandOverrides: Record<string, boolean>;
   scroll: Record<string, number>;
   reader: ReaderState | null;
   cameras: Record<string, Camera>;
   routeQuery: string | null;
   pendingReaderOpen?: number | null;
+  pendingReaderMode?: ReaderMode | null;
   listLimit?: number;
 }
 
 export interface LoadedData {
+  billboard?: QueryEnvelope<BillboardQueryData>;
+  starMap?: QueryEnvelope<ProjectStarMapData>;
+  operations?: OperationRecord[];
   graph?: GraphResponse;
   issues?: IssuesResponse;
   maps?: MapsResponse | null;
 }
 
-/** 模块间共享的运行时上下文：graph/reader 通过它读状态、发请求、回调宿主。 */
+export interface ReaderOpenOptions {
+  mode?: ReaderMode;
+  returnFocusSelector?: string | null;
+  preferredNavGroup?: IssueNavGroupKey | null;
+  pushTrail?: boolean;
+  preserveUrl?: boolean;
+}
+
 export interface AppContext {
   state: AppState;
   api: Api;
@@ -151,21 +227,20 @@ export interface AppContext {
   authError: ContextError | null;
   networkError: ContextError | null;
   syncedAt: string | null;
-  /** 上游同步失败（后端还在，快照保留）。 */
   offline: boolean;
-  /** 本机后端连接中断（SSE 断线，EventSource 自动重连中）。 */
   backendDropped?: boolean;
-  /** 正在显示离线快照（后端未就绪时的 G'3 首屏）。 */
   offlineSnapshot?: boolean;
   pendingChanges: SyncChanges | null;
   syncing: boolean;
   detailCache: Map<string, { detail: IssueDetail; syncKey: string | null }>;
+  readerEnvelopeCache: Map<string, QueryEnvelope<IssueReaderQueryData>>;
+  knownIids: Set<number>;
+  pointerMovedSinceStarLock: boolean;
   listLimit: number;
   epoch: number;
   projectEpoch: number;
   lastSyncError?: ContextError | null;
   data: LoadedData | null;
-  /** 关系复验角标数据（B2）：当前图响应的 stale 集合与受阻态。 */
   staleLinks: Set<number>;
   staleLinksTruncated: boolean;
   linksBlocked: boolean;
@@ -173,9 +248,9 @@ export interface AppContext {
   save(): void;
   persistHistory(): void;
   rememberPosition(): void;
-  navigate(view: View, id?: number): void;
-  openReader(iid: number): void;
+  navigate(view: CanonicalView, id?: number): void;
+  openReader(iid: number, options?: ReaderOpenOptions): void;
+  refreshWorkspace(): Promise<void>;
+  restoreOriginFocus(selector: string | null, fallbackIid?: number | null): void;
   reportError(error: unknown): void;
 }
-
-// 跨 wire 报文与前端状态的类型定义：API 报文逐个定义 interface，窗口状态显式建模。

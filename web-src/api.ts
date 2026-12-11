@@ -1,80 +1,108 @@
-// 后端 API 封装：结构化错误统一抛 ApiError（code/message/action），业务响应带 backendId/projectId/identityId。
+// 后端 HTTP 客户端（含 v1 兼容端点与 v2 缓存优先 Query / Command 端点）：
+// 统一错误包络解包、路径编码与 hub 反代 /c/{connectionId}/ 前缀路由。
 import type {
   AddProjectResponse,
   Api,
-  ApiErrorPayload,
   AuthCheckResponse,
   BackendInfo,
+  BillboardQueryData,
+  CommandExecutionResponse,
+  CommandPayloadMap,
+  CommandSubmissionInput,
   ConnectionsResponse,
-  DiagnosticsPackageResponse,
   DiscoveryProgressResponse,
   DiscoveryResponse,
   ErrorAction,
+  ErrorEnvelope,
   GraphResponse,
   IssueDetailResponse,
   IssueQueryParams,
+  IssueReaderQueryData,
+  IssuesResponse,
   MapsResponse,
+  OperationActionKind,
+  OperationsListResponse,
+  ProjectRecord,
   ProjectRef,
-  ProjectSelectionResponse,
   ProjectsResponse,
+  ProjectStarMapData,
+  QueryEnvelope,
+  SharedIssueFilterInput,
   SyncResponse,
   SynclogResponse,
-  IssuesResponse,
+  DiagnosticsPackageResponse,
 } from "./types.js";
 
-export interface ErrorEnvelope {
-  error?: {
-    code?: string;
-    message?: string | null;
-    retryable?: boolean;
-    action?: ErrorAction | null;
-  };
-  backendId?: string | null;
-}
+const proxyMatch =
+  typeof location !== "undefined" ? location.pathname.match(/^\/c\/([^/]+)\//) : null;
+export const connectionId: string | null = proxyMatch ? decodeURIComponent(proxyMatch[1]) : null;
+export const basePath: string = proxyMatch ? proxyMatch[0] : "";
 
-export class ApiError extends Error implements ApiErrorPayload {
+export class ApiError extends Error {
   status: number;
   code: string;
-  action: ErrorAction | null;
   retryable: boolean;
+  action: ErrorAction | null;
   backendId: string | null;
+  conflictDiffs?: CommandExecutionResponse["conflictDiffs"];
 
-  constructor(status: number, envelope: ErrorEnvelope | null) {
-    const e = envelope?.error ?? {};
-    super(e.message ?? `HTTP ${status}`);
+  constructor(status: number, payload: ErrorEnvelope | null) {
+    const err = payload?.error ?? { code: "HTTP_ERROR", message: `HTTP ${status}` };
+    super(err.message);
     this.status = status;
-    this.code = e.code ?? "UNKNOWN";
-    this.action = e.action ?? null;
-    this.retryable = e.retryable ?? false;
-    this.backendId = envelope?.backendId ?? null;
+    this.code = err.code;
+    this.retryable = Boolean(err.retryable);
+    this.action = err.action ?? null;
+    this.backendId = payload?.backendId ?? null;
   }
 
   disposition(): string {
-    return this.action?.label ? `${this.message}（${this.action.label}）` : this.message;
+    if (!this.action) return this.message;
+    return `${this.message} — ${this.action.label}`;
   }
 }
 
 interface CallOptions {
-  method?: string;
+  method?: "GET" | "POST" | "DELETE";
   body?: unknown;
 }
 
-/** 连接基址（A15/api-mock §0）：经 hub 反代时为 /c/{connectionId}/（尾斜杠保证相对拼接稳定），
- * 直连形态为空串。所有业务端点一律经此前缀——同一份构建同时服务直连与反代两种形态。 */
-export const basePath = (() => {
-  const match = location.pathname.match(/^(\/c\/[^/]+\/)/);
-  return match ? match[1] : "";
-})();
+export interface HubConnectionCard {
+  connectionId: string;
+  backendId?: string;
+  platform: "gitlab" | "github";
+  host: string;
+  baseUrl?: string;
+  username: string | null;
+  status: string;
+  directOnly?: boolean;
+  port?: number | null;
+  lastError?: { code?: string; message?: string } | null;
+  projectCount?: number;
+}
 
-/** 反代形态的 connectionId（= registry backendId）；直连形态为 null。 */
-export const connectionId = (() => {
-  const match = location.pathname.match(/^\/c\/([^/]+)/);
-  return match ? decodeURIComponent(match[1]) : null;
-})();
+export interface HubConnectionsPayload {
+  hubMode: true;
+  connections: HubConnectionCard[];
+}
+
+export async function hubConnections(): Promise<HubConnectionsPayload | null> {
+  if (connectionId === null) return null;
+  const response = await fetch("/api/hub/connections");
+  if (!response.ok) return null;
+  return (await response.json()) as HubConnectionsPayload;
+}
+
+export async function hubSelectConnection(targetId: string): Promise<Record<string, unknown>> {
+  const response = await fetch(`/api/hub/connections/${enc(targetId)}/select`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+  return (await response.json()) as Record<string, unknown>;
+}
 
 async function call<T>(path: string, { method = "GET", body }: CallOptions = {}): Promise<T> {
-  // path 以 / 开头、basePath 以 / 结尾——直连形态（空 basePath）原样；反代形态去重斜杠，
-  // 否则拼出 /c/{id}//api/… 会被 hub 当作非 API 路径回落成 SPA 首页（HTML），前端拿到 null 载荷。
   const url = basePath ? `${basePath}${path.replace(/^\/+/, "")}` : path;
   let response: Response;
   try {
@@ -106,21 +134,46 @@ async function call<T>(path: string, { method = "GET", body }: CallOptions = {})
   return json as T;
 }
 
+function enc(value: ProjectRef): string {
+  return encodeURIComponent(String(value));
+}
+
 function queryString(params: Record<string, unknown>): string {
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
-    if (value === undefined || value === null || value === "") continue;
-    search.set(key, Array.isArray(value) ? value.join(",") : String(value));
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null || v === "") continue;
+    if (Array.isArray(v)) {
+      if (v.length > 0) sp.set(k, v.join(","));
+      continue;
+    }
+    sp.set(k, String(v));
   }
-  const s = search.toString();
+  const s = sp.toString();
   return s ? `?${s}` : "";
 }
 
-const enc = (projectId: ProjectRef): string => encodeURIComponent(String(projectId));
+function sharedFilterQuery(params: SharedIssueFilterInput = {}): string {
+  return queryString({
+    q: params.q,
+    status: params.status,
+    tags: params.tags && params.tags.length > 0 ? params.tags.join(",") : undefined,
+    tagMatch: params.tagMatch,
+    untagged: params.untagged ? "true" : undefined,
+    workflow: params.workflow ?? undefined,
+    owner: params.owner ?? undefined,
+  });
+}
+
+interface ProjectSelectionResponse {
+  project: ProjectRecord;
+  membership: true;
+  issueAccess: string;
+  initialSync: "pending" | "done";
+}
 
 export const api: Api = {
   backend: () => call<BackendInfo>("/api/backend"),
-  authCheck: () => call<AuthCheckResponse>("/api/auth/check", { method: "POST", body: {} }),
+  authCheck: () => call<AuthCheckResponse>("/api/auth/check", { method: "POST" }),
   diagnostics: () => call<Record<string, unknown>>("/api/diagnostics"),
   diagnosticsPackage: () =>
     call<DiagnosticsPackageResponse>("/api/diagnostics/package", { method: "POST" }),
@@ -135,8 +188,10 @@ export const api: Api = {
       body: { reason },
     }),
   synclog: (projectId) => call<SynclogResponse>(`/api/projects/${enc(projectId)}/synclog`),
-  issues: (projectId, params: IssueQueryParams) =>
-    call<IssuesResponse>(`/api/projects/${enc(projectId)}/issues${queryString(params)}`),
+  issues: (projectId, params) =>
+    call<IssuesResponse>(
+      `/api/projects/${enc(projectId)}/issues${queryString(params as Record<string, unknown>)}`,
+    ),
   issueDetail: (projectId, iid, refresh = false) =>
     call<IssueDetailResponse>(
       `/api/projects/${enc(projectId)}/issues/${iid}${refresh ? "?refresh=notes" : ""}`,
@@ -144,6 +199,59 @@ export const api: Api = {
   graph: (projectId, focus) =>
     call<GraphResponse>(`/api/projects/${enc(projectId)}/graph${queryString({ focus })}`),
   maps: (projectId) => call<MapsResponse>(`/api/projects/${enc(projectId)}/maps`),
+  billboard: (projectId, params = {}) =>
+    call<QueryEnvelope<BillboardQueryData>>(
+      `/api/v2/projects/${enc(projectId)}/billboard${sharedFilterQuery(params)}`,
+    ),
+  starMap: (projectId, params = {}) =>
+    call<QueryEnvelope<ProjectStarMapData>>(
+      `/api/v2/projects/${enc(projectId)}/star-map${sharedFilterQuery(params)}`,
+    ),
+  issueReader: (projectId, iid, options = {}) =>
+    call<QueryEnvelope<IssueReaderQueryData>>(
+      `/api/v2/projects/${enc(projectId)}/issues/${iid}${queryString({
+        navTag: options.navTag ?? undefined,
+        refresh: options.refresh ? "notes" : undefined,
+      })}`,
+    ),
+  operations: (projectId) =>
+    call<OperationsListResponse>(`/api/v2/projects/${enc(projectId)}/operations`),
+  submitCommand: <K extends OperationActionKind>(
+    projectId: ProjectRef,
+    input: CommandSubmissionInput<K>,
+    extra?: { workflowStatus?: string | null },
+  ) =>
+    call<CommandExecutionResponse>(`/api/v2/projects/${enc(projectId)}/commands`, {
+      method: "POST",
+      body: { ...input, workflowStatus: extra?.workflowStatus ?? undefined },
+    }),
+  submitDraft: (
+    projectId: ProjectRef,
+    operationId: string,
+    overrides?: {
+      payload?: CommandPayloadMap[OperationActionKind];
+      baseVersion?: string | null;
+    },
+  ) =>
+    call<CommandExecutionResponse>(
+      `/api/v2/projects/${enc(projectId)}/operations/${encodeURIComponent(operationId)}/submit`,
+      {
+        method: "POST",
+        body: overrides ?? {},
+      },
+    ),
+  verifyOperation: (
+    projectId: ProjectRef,
+    operationId: string,
+    forceOutcome?: "succeeded" | "not-applied",
+  ) =>
+    call<CommandExecutionResponse>(
+      `/api/v2/projects/${enc(projectId)}/operations/${encodeURIComponent(operationId)}/verify`,
+      {
+        method: "POST",
+        body: forceOutcome ? { forceOutcome } : {},
+      },
+    ),
   projectDiscovery: (query) =>
     call<DiscoveryResponse>(`/api/project-discovery${queryString({ q: query })}`),
   discoveryProgress: () => call<DiscoveryProgressResponse>("/api/project-discovery/progress"),

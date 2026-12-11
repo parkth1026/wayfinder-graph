@@ -1,36 +1,45 @@
+const proxyMatch = typeof location !== "undefined" ? location.pathname.match(/^\/c\/([^/]+)\//) : null;
+export const connectionId = proxyMatch ? decodeURIComponent(proxyMatch[1]) : null;
+export const basePath = proxyMatch ? proxyMatch[0] : "";
 export class ApiError extends Error {
     status;
     code;
-    action;
     retryable;
+    action;
     backendId;
-    constructor(status, envelope) {
-        const e = envelope?.error ?? {};
-        super(e.message ?? `HTTP ${status}`);
+    conflictDiffs;
+    constructor(status, payload) {
+        const err = payload?.error ?? { code: "HTTP_ERROR", message: `HTTP ${status}` };
+        super(err.message);
         this.status = status;
-        this.code = e.code ?? "UNKNOWN";
-        this.action = e.action ?? null;
-        this.retryable = e.retryable ?? false;
-        this.backendId = envelope?.backendId ?? null;
+        this.code = err.code;
+        this.retryable = Boolean(err.retryable);
+        this.action = err.action ?? null;
+        this.backendId = payload?.backendId ?? null;
     }
     disposition() {
-        return this.action?.label ? `${this.message}（${this.action.label}）` : this.message;
+        if (!this.action)
+            return this.message;
+        return `${this.message} — ${this.action.label}`;
     }
 }
-/** 连接基址（A15/api-mock §0）：经 hub 反代时为 /c/{connectionId}/（尾斜杠保证相对拼接稳定），
- * 直连形态为空串。所有业务端点一律经此前缀——同一份构建同时服务直连与反代两种形态。 */
-export const basePath = (() => {
-    const match = location.pathname.match(/^(\/c\/[^/]+\/)/);
-    return match ? match[1] : "";
-})();
-/** 反代形态的 connectionId（= registry backendId）；直连形态为 null。 */
-export const connectionId = (() => {
-    const match = location.pathname.match(/^\/c\/([^/]+)/);
-    return match ? decodeURIComponent(match[1]) : null;
-})();
+export async function hubConnections() {
+    if (connectionId === null)
+        return null;
+    const response = await fetch("/api/hub/connections");
+    if (!response.ok)
+        return null;
+    return (await response.json());
+}
+export async function hubSelectConnection(targetId) {
+    const response = await fetch(`/api/hub/connections/${enc(targetId)}/select`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+    });
+    return (await response.json());
+}
 async function call(path, { method = "GET", body } = {}) {
-    // path 以 / 开头、basePath 以 / 结尾——直连形态（空 basePath）原样；反代形态去重斜杠，
-    // 否则拼出 /c/{id}//api/… 会被 hub 当作非 API 路径回落成 SPA 首页（HTML），前端拿到 null 载荷。
     const url = basePath ? `${basePath}${path.replace(/^\/+/, "")}` : path;
     let response;
     try {
@@ -64,20 +73,38 @@ async function call(path, { method = "GET", body } = {}) {
         throw new ApiError(response.status, json);
     return json;
 }
+function enc(value) {
+    return encodeURIComponent(String(value));
+}
 function queryString(params) {
-    const search = new URLSearchParams();
-    for (const [key, value] of Object.entries(params)) {
-        if (value === undefined || value === null || value === "")
+    const sp = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+        if (v === undefined || v === null || v === "")
             continue;
-        search.set(key, Array.isArray(value) ? value.join(",") : String(value));
+        if (Array.isArray(v)) {
+            if (v.length > 0)
+                sp.set(k, v.join(","));
+            continue;
+        }
+        sp.set(k, String(v));
     }
-    const s = search.toString();
+    const s = sp.toString();
     return s ? `?${s}` : "";
 }
-const enc = (projectId) => encodeURIComponent(String(projectId));
+function sharedFilterQuery(params = {}) {
+    return queryString({
+        q: params.q,
+        status: params.status,
+        tags: params.tags && params.tags.length > 0 ? params.tags.join(",") : undefined,
+        tagMatch: params.tagMatch,
+        untagged: params.untagged ? "true" : undefined,
+        workflow: params.workflow ?? undefined,
+        owner: params.owner ?? undefined,
+    });
+}
 export const api = {
     backend: () => call("/api/backend"),
-    authCheck: () => call("/api/auth/check", { method: "POST", body: {} }),
+    authCheck: () => call("/api/auth/check", { method: "POST" }),
     diagnostics: () => call("/api/diagnostics"),
     diagnosticsPackage: () => call("/api/diagnostics/package", { method: "POST" }),
     projects: () => call("/api/projects"),
@@ -92,6 +119,25 @@ export const api = {
     issueDetail: (projectId, iid, refresh = false) => call(`/api/projects/${enc(projectId)}/issues/${iid}${refresh ? "?refresh=notes" : ""}`),
     graph: (projectId, focus) => call(`/api/projects/${enc(projectId)}/graph${queryString({ focus })}`),
     maps: (projectId) => call(`/api/projects/${enc(projectId)}/maps`),
+    billboard: (projectId, params = {}) => call(`/api/v2/projects/${enc(projectId)}/billboard${sharedFilterQuery(params)}`),
+    starMap: (projectId, params = {}) => call(`/api/v2/projects/${enc(projectId)}/star-map${sharedFilterQuery(params)}`),
+    issueReader: (projectId, iid, options = {}) => call(`/api/v2/projects/${enc(projectId)}/issues/${iid}${queryString({
+        navTag: options.navTag ?? undefined,
+        refresh: options.refresh ? "notes" : undefined,
+    })}`),
+    operations: (projectId) => call(`/api/v2/projects/${enc(projectId)}/operations`),
+    submitCommand: (projectId, input, extra) => call(`/api/v2/projects/${enc(projectId)}/commands`, {
+        method: "POST",
+        body: { ...input, workflowStatus: extra?.workflowStatus ?? undefined },
+    }),
+    submitDraft: (projectId, operationId, overrides) => call(`/api/v2/projects/${enc(projectId)}/operations/${encodeURIComponent(operationId)}/submit`, {
+        method: "POST",
+        body: overrides ?? {},
+    }),
+    verifyOperation: (projectId, operationId, forceOutcome) => call(`/api/v2/projects/${enc(projectId)}/operations/${encodeURIComponent(operationId)}/verify`, {
+        method: "POST",
+        body: forceOutcome ? { forceOutcome } : {},
+    }),
     projectDiscovery: (query) => call(`/api/project-discovery${queryString({ q: query })}`),
     discoveryProgress: () => call("/api/project-discovery/progress"),
     connections: () => call("/api/connections"),
