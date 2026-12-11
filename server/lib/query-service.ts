@@ -29,6 +29,7 @@ import { errors } from "./errors.ts";
 import type { ApiError } from "./errors.ts";
 import type { ExternalLink, IssueEntry } from "./model.ts";
 import type { ProjectStore } from "./store.ts";
+import { normalizeLegacyNotes } from "./partition-store.ts";
 
 export function toBoundaryApiError(err: unknown): ApiError {
   if (err instanceof DomainValidationError) {
@@ -240,7 +241,7 @@ export function fromProjectStore(
       iid: entry.iid,
       title: entry.title,
       status: entry.state === "closed" ? "closed" : "open",
-      workflowStatus: null,
+      workflowStatus: entry.workflowStatus ?? null,
       tags: [...entry.labels],
       owner: entry.assignee ?? "",
       body: entry.description ?? "",
@@ -252,12 +253,26 @@ export function fromProjectStore(
         nativeParent !== null ? `GitHub 原生 sub-issues 父事项 #${nativeParent}` : null,
       bodyPartOfIid: entry.mapIid,
       nativeBlockedBy,
-      bodyBlockedBy: (entry.blockers ?? []).map((blockerIid) => ({
-        blockerIid,
-        source: "body-blocked-by" as const,
-        evidence: `#${entry.iid} 正文 Blocked by #${blockerIid}`,
-      })),
-      unknownBlockers: [...ext.unknownBlockers, ...unknownFromTypedLinks],
+      bodyBlockedBy: (entry.blockers ?? [])
+        .filter((blockerIid) => entryById.has(blockerIid))
+        .map((blockerIid) => ({
+          blockerIid,
+          source: "body-blocked-by" as const,
+          evidence: `#${entry.iid} 正文 Blocked by #${blockerIid}`,
+        })),
+      unknownBlockers: [
+        ...ext.unknownBlockers,
+        ...unknownFromTypedLinks,
+        ...(entry.blockers ?? [])
+          .filter((blockerIid) => !entryById.has(blockerIid))
+          .map((blockerIid) => ({
+            platform,
+            projectLocator: project?.path ?? store.projectId,
+            displayNumber: blockerIid,
+            reason: "not-loaded" as const,
+            evidence: `#${entry.iid} 正文 Blocked by #${blockerIid}（未收录 / 状态未知）`,
+          })),
+      ],
       unknownBlocks: [...ext.unknownBlocks, ...unknownBlocksFromTypedLinks],
       unknownRelates: ext.unknownRelates,
     };
@@ -483,21 +498,14 @@ export function executeIssueReaderQuery(params: {
     error: baseState.error,
   };
 
-  const comments: CommentItemDto[] = (entry.notes ?? []).map((note, idx) => ({
-    id: `legacy:${params.iid}:${idx}`,
-    legacyUnmapped: true,
-    author: note.author,
-    createdAt: note.createdAt,
-    updatedAt: null,
-    body: note.body,
-  }));
+  const comments: CommentItemDto[] = normalizeLegacyNotes(params.iid, entry.notes ?? []);
 
   const capabilities = deriveCapabilityMatrix({
     platform: params.platform,
     gitlabFreeTier: params.platform === "gitlab",
-    hasWritePermission: params.project?.membership ? true : "unknown",
-    hasDeletePermission: "unknown",
-    writebackImplemented: false,
+    hasWritePermission: params.project ? Boolean(params.project.membership) : true,
+    hasDeletePermission: params.project ? Boolean(params.project.membership) : "unknown",
+    writebackImplemented: true,
   });
 
   return {

@@ -677,3 +677,61 @@ export interface OperationRecord {
   updatedAt: string;
   error: ApiErrorPayload | null;
 }
+
+export interface CommandPayloadMap {
+  "create-issue": {
+    title: string;
+    body: string;
+    labels?: string[];
+    assignees?: string[];
+    parentIid?: number | null;
+    blockedByIids?: number[];
+  };
+  "edit-issue": {
+    iid: number;
+    title?: string;
+    body?: string;
+    expectedTitle?: string;
+    expectedBody?: string;
+  };
+  "close-issue": { iid: number };
+  "reopen-issue": { iid: number };
+  "delete-issue": { iid: number; confirmPermanentDelete: true };
+  "create-comment": { iid: number; body: string };
+  "edit-comment": { iid: number; commentId: string; body: string; expectedBody?: string };
+  "delete-comment": { iid: number; commentId: string };
+  "update-relations": {
+    iid: number;
+    parentIid?: number | null;
+    blockedByIids?: number[];
+    relatesToIids?: number[];
+    expectedBody?: string;
+  };
+}
+
+export interface CommandSubmissionInput<K extends OperationActionKind = OperationActionKind> {
+  clientRequestId: string;
+  action: K;
+  payload: CommandPayloadMap[K];
+  baseVersion?: string | null;
+  saveAsDraftOnly?: boolean;
+}
+
+export interface CommandConflictDiff {
+  field: string;
+  baseValue: string | null;
+  draftValue: string | null;
+  remoteValue: string | null;
+}
+
+export interface CommandExecutionResponse {
+  operation: OperationRecord;
+  deduplicated: boolean;
+  conflictDiffs?: CommandConflictDiff[];
+  revision: number;
+}
+
+export interface OperationsListResponse {
+  accessContext: AccessContextRef;
+  operations: OperationRecord[];
+}

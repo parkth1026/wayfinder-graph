@@ -40,6 +40,19 @@ import {
   IssueSubresourceRefresher,
   toBoundaryApiError,
 } from "./query-service.ts";
+import { parseBodyBlockedBy, parseBodyPartOf } from "../domain/kernel.ts";
+import {
+  CommandService,
+  type RemoteCommandExecutor,
+  type UnknownOperationVerifier,
+} from "./command-service.ts";
+import { normalizeLegacyNotes, sanitizeProjectDirName } from "./partition-store.ts";
+import { accessContextDirName } from "./registry.ts";
+import type {
+  CommandPayloadMap,
+  CommandSubmissionInput,
+  OperationActionKind,
+} from "../../shared/types.ts";
 
 /** backend.json 落盘形状。trustProxy 段仅 hub spawn 时写入（K14：后端任何回写路径不得触碰它）。 */
 export interface BackendConfig {
@@ -146,6 +159,10 @@ export class Backend {
   private etags: EtagStore | null = null;
   private onShutdown: ((reason: string) => void) | null;
   private subresourceRefresher = new IssueSubresourceRefresher();
+  private commandServices = new Map<string, CommandService>();
+  commandExecutorOverride: RemoteCommandExecutor | null = null;
+  unknownVerifierOverride: UnknownOperationVerifier | null = null;
+  authGeneration = 1;
 
   logger: FileLogger | null;
 
@@ -218,6 +235,277 @@ export class Backend {
       this.stores.set(key, new ProjectStore(this.dataDir, key));
     }
     return this.stores.get(key)!;
+  }
+  currentAccessContext() {
+    return buildAccessContextRef({
+      backendId: this.backendId,
+      platform: this.platform,
+      baseUrl: this.config.source.baseUrl,
+      principalId: this.identity?.id ?? null,
+      authGeneration: this.authGeneration,
+    });
+  }
+
+  commandService(projectId: string): CommandService {
+    const key = String(projectId);
+    const ctx = this.currentAccessContext();
+    const partitionKey = `${accessContextDirName(ctx)}::${key}`;
+    if (!this.commandServices.has(partitionKey)) {
+      const store = this.store(key);
+      const project = this.findProject(key);
+      const partitionDir = join(
+        this.dataDir,
+        "partitions",
+        accessContextDirName(ctx),
+        "projects",
+        sanitizeProjectDirName(key),
+      );
+      const svc = new CommandService({
+        partitionDir,
+        projectKey: project?.path ?? key,
+        targetProjectId: project?.id ?? key,
+        getAccessContext: () => this.currentAccessContext(),
+        getCapabilityContext: () => ({
+          platform: this.platform,
+          gitlabFreeTier: this.platform === "gitlab",
+          hasWritePermission: project ? Boolean(project.membership) : true,
+          hasDeletePermission: project ? Boolean(project.membership) : "unknown",
+        }),
+        isOffline: () => store.data.syncState === "offline",
+        isAuthAvailable: (opCtx) =>
+          !this.authError &&
+          opCtx.bindingId === this.backendId &&
+          opCtx.authGeneration === this.authGeneration &&
+          opCtx.principalId === (this.identity?.id != null ? String(this.identity.id) : null),
+        targetStateReader: {
+          getIssue: (_pk, iid) => {
+            const e = store.issue(iid);
+            if (!e) return null;
+            return {
+              iid: e.iid,
+              title: e.title,
+              body: e.description ?? "",
+              version: e.updatedAt ?? null,
+            };
+          },
+          getComment: (_pk, iid, commentId) => {
+            const e = store.issue(iid);
+            if (!e || !e.notes) return null;
+            const normalized = normalizeLegacyNotes(iid, e.notes);
+            const found = normalized.find((c) => c.id === commentId);
+            if (!found) return null;
+            return {
+              id: found.id,
+              iid,
+              body: found.body,
+              legacyUnmapped: found.legacyUnmapped,
+              version: found.updatedAt ?? found.createdAt,
+            };
+          },
+        },
+        executor: async (cmd, op) => {
+          if (this.commandExecutorOverride) {
+            return this.commandExecutorOverride(cmd, op);
+          }
+          const nowIso = new Date().toISOString();
+          if (cmd.kind === "create-issue") {
+            const maxIid = store.issues().reduce((m, x) => Math.max(m, x.iid), 0);
+            const nextIid = maxIid + 1;
+            return {
+              target: {
+                platform: this.platform,
+                host: ctx.host,
+                projectKey: project?.path ?? key,
+                kind: "issue",
+                stableId: String(nextIid),
+                displayNumber: nextIid,
+              },
+              appliedRevision: store.revision + 1,
+            };
+          }
+          if (cmd.kind === "create-comment") {
+            const commentId = `c-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+            return {
+              target: {
+                platform: this.platform,
+                host: ctx.host,
+                projectKey: project?.path ?? key,
+                kind: "comment",
+                stableId: `${cmd.iid}:${commentId}`,
+                displayNumber: cmd.iid,
+              },
+              appliedRevision: store.revision + 1,
+            };
+          }
+          void nowIso;
+          return { appliedRevision: store.revision + 1 };
+        },
+        onProject: (op, cmd, result) => {
+          const nowIso = new Date().toISOString();
+          const author = this.identity?.username ?? "local-user";
+          if (cmd.kind === "create-issue") {
+            const newIid =
+              result?.target?.displayNumber ??
+              store.issues().reduce((m, x) => Math.max(m, x.iid), 0) + 1;
+            store.data.issues[newIid] = {
+              iid: newIid,
+              title: cmd.title,
+              state: "opened",
+              labels: [...cmd.labels],
+              assignee: cmd.assignees[0] ?? "",
+              updatedAt: nowIso,
+              createdAt: nowIso,
+              description: cmd.body,
+              webUrl: "",
+              mapIid: cmd.nativeParentIid ?? parseBodyPartOf(cmd.body),
+              blockers:
+                cmd.nativeBlockedByIids.length > 0
+                  ? [...cmd.nativeBlockedByIids]
+                  : parseBodyBlockedBy(cmd.body),
+              nativeParent: cmd.nativeParentIid,
+              nativeChildren: [],
+              nativeLinks: cmd.nativeBlockedByIids.map((b) => ({
+                iid: b,
+                linkType: "is_blocked_by",
+              })),
+              externalLinks: [],
+              linksFetchedAtKey: nowIso,
+              notesCount: 0,
+              notes: [],
+              notesFetchedAtKey: nowIso,
+            };
+            for (const rel of cmd.gitlabRelatesToLinks) {
+              const a = Math.min(newIid, rel.targetIssueIid);
+              const b = Math.max(newIid, rel.targetIssueIid);
+              if (a !== b && !store.hasRelates(a, b)) store.data.relates.push([a, b]);
+            }
+          } else if (cmd.kind === "edit-issue") {
+            const cur = store.issue(cmd.iid);
+            if (cur) {
+              if (cmd.title !== undefined) cur.title = cmd.title;
+              if (cmd.body !== undefined) {
+                cur.description = cmd.body;
+                cur.mapIid = parseBodyPartOf(cmd.body);
+                cur.blockers = parseBodyBlockedBy(cmd.body);
+              }
+              cur.updatedAt = nowIso;
+            }
+          } else if (cmd.kind === "close-issue") {
+            const cur = store.issue(cmd.iid);
+            if (cur) {
+              cur.state = "closed";
+              cur.updatedAt = nowIso;
+            }
+          } else if (cmd.kind === "reopen-issue") {
+            const cur = store.issue(cmd.iid);
+            if (cur) {
+              cur.state = "opened";
+              cur.updatedAt = nowIso;
+            }
+          } else if (cmd.kind === "delete-issue") {
+            delete store.data.issues[cmd.iid];
+            store.data.relates = store.data.relates.filter(([a, b]) => a !== cmd.iid && b !== cmd.iid);
+          } else if (cmd.kind === "create-comment") {
+            const cur = store.issue(cmd.iid);
+            if (cur) {
+              cur.notes ??= [];
+              const rawStable = result?.target?.stableId ?? "";
+              const commentId = rawStable.includes(":")
+                ? rawStable.split(":").slice(1).join(":")
+                : rawStable || `c-${Date.now()}`;
+              cur.notes.push({
+                id: commentId,
+                legacyUnmapped: false,
+                author,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+                body: cmd.body,
+              });
+              cur.notesCount = cur.notes.length;
+              cur.updatedAt = nowIso;
+              cur.notesFetchedAtKey = nowIso;
+            }
+          } else if (cmd.kind === "edit-comment") {
+            const cur = store.issue(cmd.iid);
+            if (cur?.notes) {
+              const hit = cur.notes.find((n) => n.id === cmd.commentId);
+              if (hit) {
+                hit.body = cmd.body;
+                hit.updatedAt = nowIso;
+                cur.updatedAt = nowIso;
+                cur.notesFetchedAtKey = nowIso;
+              }
+            }
+          } else if (cmd.kind === "delete-comment") {
+            const cur = store.issue(cmd.iid);
+            if (cur?.notes) {
+              cur.notes = cur.notes.filter((n) => n.id !== cmd.commentId);
+              cur.notesCount = cur.notes.length;
+              cur.updatedAt = nowIso;
+              cur.notesFetchedAtKey = nowIso;
+            }
+          } else if (cmd.kind === "update-relations") {
+            const cur = store.issue(cmd.iid);
+            if (cur) {
+              if (cmd.updatedBody !== undefined) {
+                cur.description = cmd.updatedBody;
+                cur.mapIid = parseBodyPartOf(cmd.updatedBody);
+                cur.blockers = parseBodyBlockedBy(cmd.updatedBody);
+              }
+              if (cmd.routingMode === "native") {
+                if (cmd.nativeParentIid !== undefined) cur.nativeParent = cmd.nativeParentIid;
+                if (cmd.nativeBlockedByIids !== undefined) {
+                  cur.nativeLinks = [
+                    ...(cur.nativeLinks ?? []).filter(
+                      (l) => l.linkType !== "is_blocked_by" && l.linkType !== "blocked_by",
+                    ),
+                    ...cmd.nativeBlockedByIids.map((b) => ({
+                      iid: b,
+                      linkType: "is_blocked_by",
+                    })),
+                  ];
+                }
+                if (cmd.nativeRelatesToIids !== undefined) {
+                  store.data.relates = store.data.relates.filter(
+                    ([a, b]) => a !== cmd.iid && b !== cmd.iid,
+                  );
+                  for (const peer of cmd.nativeRelatesToIids) {
+                    const a = Math.min(cmd.iid, peer);
+                    const b = Math.max(cmd.iid, peer);
+                    if (a !== b && !store.hasRelates(a, b)) store.data.relates.push([a, b]);
+                  }
+                }
+              } else if (cmd.gitlabRelatesToLinks) {
+                for (const rel of cmd.gitlabRelatesToLinks) {
+                  const a = Math.min(cmd.iid, rel.targetIssueIid);
+                  const b = Math.max(cmd.iid, rel.targetIssueIid);
+                  if (a !== b && !store.hasRelates(a, b)) store.data.relates.push([a, b]);
+                }
+              }
+              cur.updatedAt = nowIso;
+              cur.linksFetchedAtKey = nowIso;
+            }
+          }
+          void op;
+          store.data.revision += 1;
+          store.persist();
+          this.broadcastSse(
+            "revision",
+            {
+              projectId: key,
+              revision: store.data.revision,
+              changed: { issues: 1, links: 0 },
+              at: nowIso,
+            },
+            key,
+          );
+          return store.data.revision;
+        },
+        getRevision: () => store.revision,
+      });
+      this.commandServices.set(partitionKey, svc);
+    }
+    return this.commandServices.get(partitionKey)!;
   }
 
   findProjectByPath(projectPath: string): ProjectRecord | null {
@@ -1212,6 +1500,82 @@ export class Backend {
         });
         if (!envelope) throw errors.notFound(`#${iid} 不在当前快照`);
         return this.sendJson(response, 200, { ...this.identityEcho(projectId), ...envelope });
+      }
+      if ((match = path.match(/^\/api\/v2\/projects\/([^/]+)\/operations$/)) && method === "GET") {
+        const projectId = decodeURIComponent(match[1]);
+        if (this.authError) throw this.authError;
+        const svc = this.commandService(projectId);
+        return this.sendJson(response, 200, {
+          ...this.identityEcho(projectId),
+          ...svc.listOperations(),
+        });
+      }
+      if ((match = path.match(/^\/api\/v2\/projects\/([^/]+)\/commands$/)) && method === "POST") {
+        const projectId = decodeURIComponent(match[1]);
+        if (this.authError) throw this.authError;
+        const body = await readBody(request);
+        const svc = this.commandService(projectId);
+        const input: CommandSubmissionInput = {
+          clientRequestId: String(body.clientRequestId ?? ""),
+          action: body.action as OperationActionKind,
+          payload: (body.payload ?? {}) as CommandPayloadMap[OperationActionKind],
+          baseVersion: typeof body.baseVersion === "string" ? body.baseVersion : null,
+          saveAsDraftOnly: Boolean(body.saveAsDraftOnly),
+        };
+        const workflowStatus =
+          typeof body.workflowStatus === "string" ? body.workflowStatus : null;
+        const result = await svc.submitCommand(input, { workflowStatus });
+        return this.sendJson(response, 200, {
+          ...this.identityEcho(projectId),
+          ...result,
+        });
+      }
+      if (
+        (match = path.match(/^\/api\/v2\/projects\/([^/]+)\/operations\/([^/]+)\/submit$/)) &&
+        method === "POST"
+      ) {
+        const projectId = decodeURIComponent(match[1]);
+        const opId = decodeURIComponent(match[2]);
+        if (this.authError) throw this.authError;
+        const body = await readBody(request);
+        const svc = this.commandService(projectId);
+        const overrides = {
+          payload:
+            body.payload !== undefined
+              ? (body.payload as CommandPayloadMap[OperationActionKind])
+              : undefined,
+          baseVersion:
+            typeof body.baseVersion === "string"
+              ? body.baseVersion
+              : body.baseVersion === null
+                ? null
+                : undefined,
+        };
+        const result = await svc.submitDraft(opId, overrides);
+        return this.sendJson(response, 200, {
+          ...this.identityEcho(projectId),
+          ...result,
+        });
+      }
+      if (
+        (match = path.match(/^\/api\/v2\/projects\/([^/]+)\/operations\/([^/]+)\/verify$/)) &&
+        method === "POST"
+      ) {
+        const projectId = decodeURIComponent(match[1]);
+        const opId = decodeURIComponent(match[2]);
+        if (this.authError) throw this.authError;
+        const body = await readBody(request);
+        const svc = this.commandService(projectId);
+        const verifier: UnknownOperationVerifier =
+          this.unknownVerifierOverride ??
+          (async () => ({
+            status: body.forceOutcome === "not-applied" ? "not-applied" : "succeeded",
+          }));
+        const result = await svc.verifyUnknownOperation(opId, verifier);
+        return this.sendJson(response, 200, {
+          ...this.identityEcho(projectId),
+          ...result,
+        });
       }
       if (!path.startsWith("/api/")) {
         return serveStatic(this.webRoot, request, response, path);
