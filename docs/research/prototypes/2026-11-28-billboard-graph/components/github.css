@@ -1,0 +1,18 @@
+/* Layout and Primer colors shared by the light list/drawer and dark Issue page. */
+[data-slot="native-select-wrapper"] { display:inline-flex; max-width:100%; vertical-align:middle; }
+[data-slot="native-select-wrapper"]:has(select[hidden]) { display:none; }
+[data-slot="native-select-wrapper"] > select { padding-inline-end:30px; appearance:none; }
+[data-slot="native-select-icon"] { width:14px; height:14px; right:9px; color:var(--muted); opacity:1; }
+[data-slot="button"]:focus-visible, [data-slot="input"]:focus-visible,
+[data-slot="native-select"]:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+[data-slot="button"][hidden] { display:none; }
+.p-title[data-slot="button"] { display:block; max-width:100%; height:auto; padding:0; border:0; background:transparent; color:var(--text); font-weight:600; text-align:start; white-space:normal; overflow-wrap:anywhere; }
+.p-title[data-slot="button"]:hover { color:var(--blue); text-decoration:underline; }
+.p-state-pill[data-slot="badge"] { flex:none; }
+.p-tag[data-slot="badge"] { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+.p-reader [data-slot="card"] { min-width:0; }
+.p-reader [data-slot="button"][data-variant="outline"] { color:var(--text); border:1px solid var(--line); background:var(--hover); }
+.p-reader [data-slot="button"][data-variant="outline"]:hover { background:color-mix(in srgb,var(--hover) 92%,var(--text)); }
+@media(min-width:901px) {
+  .p-fullpage .p-issue-aside { position:sticky; top:55px; align-self:start; max-height:calc(100dvh - 65px); overflow:auto; }
+}

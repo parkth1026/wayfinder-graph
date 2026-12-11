@@ -2,7 +2,8 @@
 function activateDataset(data,evidence=null){
  validateDataset(data);proofVersion++;activeEvidence=evidence;renderedProofData=null;
  if($('p-reader').open)$('p-reader').close();
- currentData=data;demoIssues=data.issues;demoEdges=data.edges;demo=initialDemo();graphCtx.state.projectId=data.repo;graphCtx.state.cameras={};
+ const showAtlas=demo.view==='atlas';
+ currentData=data;demoIssues=data.issues;demoEdges=data.edges;demo=initialDemo();if(showAtlas)demo.view='atlas';graphCtx.state.projectId=data.repo;graphCtx.state.cameras={};
  message=`已载入 ${data.issues.length} 个事项、${data.edges.length} 条关系；浏览状态已重置。`;renderDemo();
 }
 let loading=false;
@@ -11,6 +12,7 @@ async function loadDataset(){
  const source=$('p-platform').value,mode=$('p-mode').value;
  $('p-example-label').hidden=source!=='synthetic';$('p-mode').disabled=source==='synthetic';
  if(source==='synthetic')$('p-mode').value='snapshot';
+ const previousProject=issueProject();
  try{
   if(source==='synthetic')activateDataset(fixtureCatalog.cases.find(c=>c.id===$('p-example').value).dataset);
   else if(source==='github'&&mode==='snapshot')activateDataset(githubSnapshot,githubEvidence);
@@ -20,6 +22,7 @@ async function loadDataset(){
    const response=await fetch('/api/dataset?'+new URLSearchParams({platform:source,mode}),{signal:AbortSignal.timeout(180000)});
    const payload=await response.json();if(!response.ok)throw Error(payload.error||`HTTP ${response.status}`);activateDataset(payload.dataset??payload,payload.evidence??null);
   }
+  if(!applyingAddress&&(previousProject!==issueProject()||addressParams().get('mode')!==currentData.mode))history.replaceState(null,'',issueAddress());
  }catch(error){$('p-message').textContent=`读取失败：${error.message} 当前数据仍为 ${currentData.repo}。`;}
  finally{loading=false;$('p-load').disabled=false;$('p-platform').disabled=false;$('p-example').disabled=false;syncDataControls();}
 }
@@ -36,3 +39,5 @@ for(const [label,keep] of [['常用阅读场景',c=>common.includes(c.family)],[
  group.replaceChildren(...fixtureCatalog.cases.filter(keep).map(c=>{const option=document.createElement('option');option.value=c.id;option.textContent=fixtureName(c);return option;}));$('p-example').append(group);
 }
 $('p-example').value='github-filtered-journey';activateDataset(githubSnapshot,githubEvidence);
+
+restoreIssueAddress();

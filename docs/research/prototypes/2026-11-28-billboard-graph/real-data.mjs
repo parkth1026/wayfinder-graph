@@ -19,6 +19,17 @@ async function api(platform,path){
 }
 async function pages(platform,path){const all=[];for(let page=1;;page++){const rows=await api(platform,`${path}${path.includes('?')?'&':'?'}per_page=100&page=${page}`);if(!Array.isArray(rows))throw Error('Expected paginated array');all.push(...rows);if(rows.length<100)return all;}}
 async function pool(rows,fn){let cursor=0;await Promise.all(Array.from({length:6},async()=>{while(cursor<rows.length){const row=rows[cursor++];await fn(row);}}));}
+export async function readDiscussion(platform,id,page){
+ const github=platform==='github';
+ const base=github?`repos/${repo}`:`projects/${project}`;
+ const endpoint=github?'comments':'notes';
+ const sort=github?'':'&sort=asc&order_by=created_at';
+ const rows=await api(platform,`${base}/issues/${id}/${endpoint}?per_page=30&page=${page}${sort}`);
+ return {items:rows.map(note=>({
+  author:(github?note.user?.login:note.author?.username)??'未知作者',
+  body:note.body??'',createdAt:note.created_at,system:Boolean(note.system)
+ })),more:rows.length===30};
+}
 export async function collect(platform){
  if(!['github','gitlab'].includes(platform))throw Error('Unknown platform');
  const start=new Date().toISOString(),base=platform==='github'?`repos/${repo}`:`projects/${project}`;

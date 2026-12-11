@@ -1,0 +1,17 @@
+@layer theme, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@theme inline {
+  --color-background: var(--bg);
+  --color-foreground: var(--text);
+  --color-primary: var(--blue);
+  --color-primary-foreground: #fff;
+  --color-card: var(--surface);
+  --color-card-foreground: var(--text);
+  --color-accent: var(--hover);
+  --color-accent-foreground: var(--text);
+  --color-muted-foreground: var(--muted);
+  --color-input: var(--line);
+  --color-ring: var(--blue);
+  --color-destructive: #cf222e;
+}

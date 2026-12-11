@@ -1,13 +1,23 @@
 // Optional preview server. The generated index.html also opens directly offline.
 import http from 'node:http';
 import {readFileSync} from 'node:fs';
-import {collect,evidenceFor} from './real-data.mjs';
+import {collect,evidenceFor,readDiscussion} from './real-data.mjs';
 import {loadIssueFixture,loadIssueFixtureEvidence} from '../../../../fixtures/index.mjs';
 const file=new URL('./index.html',import.meta.url);
 let busy=false;
 http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://127.0.0.1:4318');
  if(req.headers.host!=='127.0.0.1:4318'||(req.headers.origin&&req.headers.origin!=='http://127.0.0.1:4318')){res.writeHead(403);res.end();return;}
+ if(url.pathname==='/api/discussion'){
+  const platform=url.searchParams.get('platform'),id=Number(url.searchParams.get('id')),page=Number(url.searchParams.get('page'));
+  res.setHeader('Content-Type','application/json; charset=utf-8');res.setHeader('Cache-Control','no-store');
+  if(req.method!=='GET'||!['github','gitlab'].includes(platform)||![id,page].every(n=>Number.isSafeInteger(n)&&n>0)){
+   res.writeHead(400);res.end('{}');return;
+  }
+  try{res.end(JSON.stringify(await readDiscussion(platform,id,page)));}
+  catch{res.writeHead(502);res.end(JSON.stringify({error:'读取讨论失败，请检查平台连接和本机登录状态。'}));}
+  return;
+ }
  if(url.pathname==='/api/dataset'){
   res.setHeader('Content-Type','application/json; charset=utf-8');res.setHeader('Cache-Control','no-store');
   const platform=url.searchParams.get('platform'),mode=url.searchParams.get('mode');

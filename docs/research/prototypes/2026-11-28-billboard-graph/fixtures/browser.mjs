@@ -16,16 +16,22 @@ try{
  await page.goto(pathToFileURL(resolve(base,'index.html')).href);
  for(const c of cases){
   await page.selectOption('#p-platform','synthetic');await page.selectOption('#p-example',c.id);
-  assert.match(await page.locator('#p-source').innerText(),/^人工构造/);
+  assert.match(await page.locator('#p-source').textContent(),/^人工构造/);
   assert.match(await page.locator('.p-lab').innerText(),/合成数据/);
-  assert.equal(await page.locator('[data-open]').count(),c.dataset.issues.filter(i=>i.parent==null).length,c.id+'/roots');
+  await page.locator('#p-status').selectOption('all');
+  assert.equal(await page.locator('[data-read]').count(),c.dataset.issues.filter(i=>i.parent==null).length,c.id+'/roots');
   if(c.focus!=null){
-   if(c.filter){await page.locator('[data-tag="red"]').click();await page.locator('#p-status').selectOption('open');await page.locator('#p-reveal').click();}
+   if(c.filter){await page.locator('.p-label-filter > summary').click();await page.locator('[data-tag="red"]').click();await page.locator('.p-label-filter > summary').click();await page.locator('#p-status').selectOption('open');await page.locator('#p-reveal').click();}
    if(c.id.endsWith('wide-120'))await page.locator('#p-reveal').click();
    await page.locator('#p-board').evaluate(el=>el.scrollTop=170);
    const scroll=await page.locator('#p-board').evaluate(el=>el.scrollTop);
-   // page.click scrolls the selected root into view; dispatch captures the resulting real position.
-   await page.locator('[data-open="1"]').click();
+   await page.locator('[data-read="1"]').click();
+   assert(await page.locator('#p-reader .issue-map-nav').isVisible());
+   assert.equal(await page.locator('#p-reader-graph,[data-open]').count(),0);
+   await page.locator('#p-close-reader').click();
+   // Exercise the frozen local graph renderer independently of product navigation.
+   await page.evaluate(()=>dispatch({type:'OPEN',id:1}));
+   await page.locator('[data-graph-mode="all"]').click();
    assert.equal(await page.locator('.graph-node').count(),c.expected.known.length,c.id+'/known nodes');
    if(c.filter){assert.equal(await page.locator('.graph-node.hit').count(),2);assert.equal(await page.locator('.graph-node.context').count(),4);}
    if(c.expected.unknown.length)assert.match(await page.locator('.notice').innerText(),/#99/);
@@ -38,7 +44,7 @@ try{
    if(c.filter)await page.keyboard.press('Alt+ArrowLeft');else await page.locator('#p-return').click();
    if(c.filter){assert.equal(await page.locator('#p-status').inputValue(),'open');assert.equal(await page.locator('[data-tag="red"]').getAttribute('aria-pressed'),'true');}
    if(scroll===0)assert.equal(await page.locator('#p-board').evaluate(el=>el.scrollTop),0);
-   await page.locator('[data-open="1"]').click();assert.equal(await page.locator('#graphZoom').innerText(),zoom,c.id+'/camera restored');
+   await page.evaluate(()=>dispatch({type:'OPEN',id:1}));assert.equal(await page.locator('#graphZoom').innerText(),zoom,c.id+'/camera restored');
    if(c.expanded){await page.locator('#p-extra').click();assert.equal(await page.locator('.graph-node').count(),c.expanded.known.length);}
    if(c.id.endsWith('display-literals')||c.id.endsWith('dependency-cycle'))await page.screenshot({path:resolve(output,c.id+'-graph.png'),fullPage:true});
    await page.locator('#p-return').click();
@@ -50,8 +56,8 @@ try{
  for(const c of invalid){await page.locator('#p-import').setInputFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(c.data))});await page.waitForFunction(()=>document.querySelector('#p-import').value==='');assert.match(await page.locator('#p-message').innerText(),/导入失败/,c.id);assert.equal(await page.locator('.p-repo').innerText(),'单个独立事项 · GitHub');}
  // Multi-step filter/reader/back restores actual scroll and expanded paths.
  await page.selectOption('#p-platform','synthetic');await page.selectOption('#p-example','github-wide-120');await page.locator('#p-status').selectOption('closed');await page.locator('#p-reveal').click();
- await page.locator('[data-open="70"]').scrollIntoViewIfNeeded();const scroll=await page.locator('#p-board').evaluate(el=>el.scrollTop);assert(scroll>0);
- await page.locator('[data-open="70"]').click();await page.locator('#p-return').click();assert.equal(await page.locator('#p-status').inputValue(),'closed');assert(Math.abs(await page.locator('#p-board').evaluate(el=>el.scrollTop)-scroll)<2);
+ await page.locator('[data-read="70"]').scrollIntoViewIfNeeded();const scroll=await page.locator('#p-board').evaluate(el=>el.scrollTop);assert(scroll>0);
+ await page.locator('[data-read="70"]').click();await page.locator('#p-reader [data-list-link]').click();assert.equal(await page.locator('#p-status').inputValue(),'closed');assert(Math.abs(await page.locator('#p-board').evaluate(el=>el.scrollTop)-scroll)<2);
  await page.setViewportSize({width:760,height:900});await page.screenshot({path:resolve(output,'wide-filter-return-narrow.png'),fullPage:true});
  assert.deepEqual(errors,[]);
  const receipt={status:'PASS',htmlSha256:createHash('sha256').update(readFileSync(resolve(base,'index.html'))).digest('hex'),browser:'Chromium headless',viewport:[1440,1100],caseCount:results.length,invalidImports:invalid.length,additional:['literal HTML never executes','camera round-trip','filtered scroll round-trip','760px screenshot'],pageErrors:errors,results};
