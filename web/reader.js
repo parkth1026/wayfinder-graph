@@ -122,9 +122,11 @@ export async function openReader(ctx, iid, options = {}) {
             updatePending: current.updatePending,
         });
         current.id = iid;
-        current.target = iid;
         current.mode = targetMode;
         current.scrollTop = 0;
+        current.bodySnapshot = null;
+        current.syncKey = null;
+        current.updatePending = false;
         current.nav = defaultNavState(options.preferredNavGroup ?? null);
     }
     else {
@@ -167,7 +169,6 @@ export async function popOrCloseReader(ctx) {
     if (reader.trail.length > 0) {
         const prev = reader.trail.pop();
         reader.id = prev.id;
-        reader.target = prev.id;
         reader.tab = prev.tab;
         reader.scrollTop = prev.scrollTop;
         reader.nav = cloneNavState(prev.nav);
@@ -694,6 +695,127 @@ function capabilityBadgeText(decl) {
             return "权限待核验";
     }
 }
+async function buildPromptSection(ctx, reader, currentData) {
+    const panel = document.createElement("section");
+    panel.className = "reader-prompt-panel";
+    panel.dataset.testid = "reader-prompt-panel";
+    let targetData = currentData;
+    if (reader.target !== currentData.issue.iid && ctx.state.projectId != null) {
+        try {
+            const env = await fetchReaderEnvelope(ctx, reader.target);
+            targetData = env.data;
+        }
+        catch {
+            targetData = currentData;
+        }
+    }
+    const heading = document.createElement("h3");
+    heading.textContent = `交接目标：#${targetData.issue.iid} ${targetData.issue.title}`;
+    panel.append(heading);
+    if (reader.id !== targetData.issue.iid) {
+        const notice = document.createElement("div");
+        notice.className = "notice wf-alert wf-alert-amber row between";
+        const txt = document.createElement("span");
+        txt.textContent = `当前浏览 #${reader.id}，但 Agent 交接目标固定为 #${targetData.issue.iid}（浏览上下游不会静默篡改交接目标）。`;
+        const retargetBtn = document.createElement("button");
+        retargetBtn.type = "button";
+        retargetBtn.dataset.slot = "button";
+        retargetBtn.className = "small";
+        retargetBtn.textContent = `改为当前 Issue #${reader.id}`;
+        retargetBtn.onclick = () => {
+            reader.target = reader.id;
+            ctx.save();
+            void renderReader(ctx, { autoSelectInitialGroup: false });
+        };
+        notice.append(txt, retargetBtn);
+        panel.append(notice);
+    }
+    const optLabel = document.createElement("label");
+    optLabel.className = "row small";
+    const optCheck = document.createElement("input");
+    optCheck.type = "checkbox";
+    optCheck.id = "promptIncludeComments";
+    optCheck.checked = Boolean(reader.includeComments);
+    optCheck.onchange = () => {
+        reader.includeComments = optCheck.checked;
+        ctx.save();
+        void renderReader(ctx, { autoSelectInitialGroup: false });
+    };
+    optLabel.append(optCheck, document.createTextNode(" 包含当前 Issue 讨论"));
+    panel.append(optLabel);
+    const proj = ctx.projects.find((p) => String(p.id) === String(ctx.state.projectId)) ?? null;
+    const syncWaterline = ctx.syncedAt ?? targetData.subResources.body.lastCheckedAt ?? "未同步";
+    const lines = [
+        `项目：${proj?.path ?? String(ctx.state.projectId ?? "")}`,
+        `目标：#${targetData.issue.iid} ${targetData.issue.title}`,
+        `状态：${targetData.issue.status}`,
+        `来源：${targetData.issue.webUrl || proj?.webUrl || "快照"}`,
+        `同步时间：${syncWaterline}`,
+        "",
+        "## 正文",
+        targetData.issue.body || "（无正文）",
+        "",
+        "## 直接关系",
+    ];
+    if (targetData.navigation.parent) {
+        lines.push(`所属Map：#${targetData.navigation.parent.iid} ${targetData.navigation.parent.title}`);
+    }
+    const blockers = [
+        ...targetData.navigation.blockedBy.open.map((p) => `#${p.iid}`),
+        ...targetData.navigation.blockedBy.closed.map((p) => `#${p.iid} (closed)`),
+        ...targetData.navigation.blockedBy.unknown.map((u) => `#${u.displayNumber} (状态未知)`),
+    ];
+    for (const b of blockers) {
+        lines.push(`被以下Issue阻塞：${b}`);
+    }
+    const downstream = [
+        ...targetData.navigation.blocks.open.map((p) => `#${p.iid}`),
+        ...targetData.navigation.blocks.closed.map((p) => `#${p.iid} (closed)`),
+    ];
+    for (const d of downstream) {
+        lines.push(`阻塞下游Issue：${d}`);
+    }
+    lines.push("关系来源：阻塞来自平台原生依赖或正文 Blocked by 声明；普通关联来自原生 links（无向，不等于阻塞）。");
+    if (reader.includeComments) {
+        lines.push("", "## 当前Issue讨论");
+        if (targetData.comments.length === 0) {
+            lines.push("（暂无讨论）");
+        }
+        else {
+            for (const c of targetData.comments) {
+                lines.push(`- ${c.author || "匿名"} (${c.createdAt}): ${c.body}`);
+            }
+        }
+    }
+    const payload = lines.join("\n");
+    const textarea = document.createElement("textarea");
+    textarea.className = "prompt-text";
+    textarea.readOnly = true;
+    textarea.rows = 12;
+    textarea.value = payload;
+    panel.append(textarea);
+    const actionRow = document.createElement("div");
+    actionRow.className = "row";
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.dataset.slot = "button";
+    copyBtn.className = "primary small";
+    copyBtn.textContent = "复制 prompt";
+    copyBtn.onclick = async () => {
+        try {
+            await navigator.clipboard.writeText(payload);
+            const statusEl = maybeById("readerStatus");
+            if (statusEl)
+                statusEl.textContent = "prompt 已复制";
+        }
+        catch (err) {
+            ctx.reportError(err);
+        }
+    };
+    actionRow.append(copyBtn);
+    panel.append(actionRow);
+    return panel;
+}
 function buildWritebackSection(ctx, data, operations) {
     const wrap = document.createElement("section");
     wrap.className = "reader-writeback";
@@ -1043,6 +1165,24 @@ export async function renderReader(ctx, options = {}) {
     }
     titleEl.innerHTML = `<span class="reader-title-text">${safe(data.issue.title)}</span> <span class="reader-title-iid">#${safe(data.issue.iid)}</span>`;
     // 状态行 + 首屏直接可见可点的 blocked by / blocks 单号条
+    let preservedFocusSelector = null;
+    const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+    if (activeEl && activeEl.closest("#reader")) {
+        for (const attr of [
+            "data-header-blocker",
+            "data-header-blocks",
+            "data-nav-open",
+            "data-nav-blocker",
+            "data-md-issue",
+            "data-reader-tab",
+        ]) {
+            const val = activeEl.getAttribute(attr);
+            if (val) {
+                preservedFocusSelector = `#reader [${attr}="${CSS.escape(val)}"]`;
+                break;
+            }
+        }
+    }
     metaEl.replaceChildren();
     const statusPill = document.createElement("span");
     statusPill.className = `wf-status-pill is-${data.issue.status}`;
@@ -1064,7 +1204,119 @@ export async function renderReader(ctx, options = {}) {
     const originalLink = byId("gitlabOriginal");
     originalLink.href = data.issue.webUrl || "#";
     originalLink.textContent = `在 ${labelPlatform(ctx.backendInfo)} 打开原页`;
-    // 主体装配：顶部 Issue 导航 + GitHub 风格双栏（正文与讨论 + 右侧属性卡 / 窄屏折叠属性）
+    if (!reader.updatePending && reader.bodySnapshot === null) {
+        reader.bodySnapshot = data.issue.body;
+    }
+    if (!ctx.syncedAt && data.subResources.body.lastCheckedAt) {
+        ctx.syncedAt = data.subResources.body.lastCheckedAt;
+    }
+    if (envelope.refreshHandle !== null ||
+        data.subResources.comments.refreshState === "refreshing" ||
+        data.subResources.relations.refreshState === "refreshing") {
+        const activeProjectId = ctx.state.projectId;
+        const activeIssueIid = reader.id;
+        setTimeout(() => {
+            if (ctx.state.projectId === activeProjectId &&
+                ctx.state.reader &&
+                ctx.state.reader.id === activeIssueIid) {
+                ctx.readerEnvelopeCache.delete(`${activeProjectId}:${activeIssueIid}`);
+                void renderReader(ctx, { autoSelectInitialGroup: false });
+            }
+        }, 160);
+    }
+    const updateEl = maybeById("readerUpdate");
+    if (updateEl) {
+        updateEl.replaceChildren();
+        if (reader.updatePending) {
+            updateEl.classList.remove("hidden");
+            const msg = document.createElement("span");
+            msg.textContent = "外部有新版本已同步，当前仍保留你正在阅读的版本 ";
+            const reloadBtn = document.createElement("button");
+            reloadBtn.type = "button";
+            reloadBtn.dataset.slot = "button";
+            reloadBtn.className = "small primary";
+            reloadBtn.textContent = "查看新版本";
+            reloadBtn.onclick = () => {
+                reader.updatePending = false;
+                reader.bodySnapshot = data.issue.body;
+                ctx.save();
+                void renderReader(ctx, { autoSelectInitialGroup: false, forceRefresh: true });
+            };
+            updateEl.append(msg, reloadBtn);
+        }
+        else {
+            updateEl.classList.add("hidden");
+        }
+    }
+    const tabsEl = maybeById("readerTabs");
+    if (tabsEl) {
+        tabsEl.replaceChildren();
+        const tabDefs = [
+            { key: "body", label: "阅读与导航" },
+            { key: "comments", label: `讨论 · ${data.commentsCount}` },
+            { key: "prompt", label: "复制 prompt" },
+        ];
+        for (const def of tabDefs) {
+            const tBtn = document.createElement("button");
+            tBtn.type = "button";
+            tBtn.dataset.slot = "button";
+            tBtn.className = "small quiet";
+            tBtn.setAttribute("role", "tab");
+            tBtn.dataset.readerTab = def.key;
+            tBtn.setAttribute("aria-selected", reader.tab === def.key ? "true" : "false");
+            tBtn.textContent = def.label;
+            tBtn.onclick = () => {
+                const tabScroll = (reader.tabScroll ??= {});
+                const scrollEl = maybeById("readerScroll");
+                if (scrollEl) {
+                    tabScroll[reader.tab] = scrollEl.scrollTop;
+                }
+                const prevWasPrompt = reader.tab === "prompt";
+                reader.tab = def.key;
+                ctx.save();
+                if (def.key === "prompt" || prevWasPrompt) {
+                    void renderReader(ctx, { autoSelectInitialGroup: false }).then(() => {
+                        const s = maybeById("readerScroll");
+                        if (!s)
+                            return;
+                        if (def.key === "comments") {
+                            const cSec = document.querySelector('[data-testid="issue-comments"]');
+                            if (cSec)
+                                cSec.scrollIntoView({ block: "start" });
+                        }
+                        else {
+                            s.scrollTop = tabScroll[def.key] ?? 0;
+                        }
+                    });
+                }
+                else {
+                    tabsEl
+                        .querySelectorAll("[data-reader-tab]")
+                        .forEach((b) => b.setAttribute("aria-selected", b.dataset.readerTab === def.key ? "true" : "false"));
+                    if (scrollEl) {
+                        if (def.key === "comments") {
+                            const cSec = document.querySelector('[data-testid="issue-comments"]');
+                            if (cSec)
+                                cSec.scrollIntoView({ block: "start" });
+                        }
+                        else {
+                            scrollEl.scrollTop = tabScroll.body ?? 0;
+                        }
+                    }
+                }
+            };
+            tabsEl.append(tBtn);
+        }
+    }
+    // 主体装配：复制 prompt 视图 或 统一阅读视图（顶部 Issue 导航 + 正文与讨论 + 属性侧栏）
+    const scrollContainer = maybeById("readerScroll");
+    const preservedScrollTop = scrollContainer?.scrollTop ?? 0;
+    const preservedWinScrollY = typeof window !== "undefined" ? window.scrollY : 0;
+    if (reader.tab === "prompt") {
+        const promptSection = await buildPromptSection(ctx, reader, data);
+        bodyEl.replaceChildren(promptSection);
+        return;
+    }
     bodyEl.replaceChildren();
     if (options.conflictDiffs && options.conflictDiffs.length > 0) {
         const diffAlert = document.createElement("div");
@@ -1106,9 +1358,10 @@ export async function renderReader(ctx, options = {}) {
     const avatarChar = authorName.slice(0, 1).toUpperCase();
     const bodyHeader = document.createElement("header");
     bodyHeader.innerHTML = `<span class="p-avatar" aria-hidden="true">${safe(avatarChar)}</span><strong>${safe(authorName)}</strong><span>更新于 ${safe(timeOrRaw(data.issue.updatedAt) || "快照")}</span><span class="p-owner-badge">${safe(labelPlatform(ctx.backendInfo))}</span>`;
+    const displayedBody = reader.updatePending && reader.bodySnapshot !== null ? reader.bodySnapshot : data.issue.body;
     const mdCopy = document.createElement("div");
     mdCopy.className = "p-reader-copy";
-    mdCopy.innerHTML = renderSafeMarkdown(data.issue.body, ctx.knownIids);
+    mdCopy.innerHTML = renderSafeMarkdown(displayedBody, ctx.knownIids);
     mdCopy.querySelectorAll("[data-md-issue]").forEach((btn) => {
         btn.onclick = () => {
             const targetIid = Number(btn.dataset.mdIssue);
@@ -1123,7 +1376,7 @@ export async function renderReader(ctx, options = {}) {
     });
     const rawDetails = document.createElement("details");
     rawDetails.className = "p-body-source";
-    rawDetails.innerHTML = `<summary>查看原始 Markdown 源码</summary><pre class="md-raw">${safe(data.issue.body)}</pre>`;
+    rawDetails.innerHTML = `<summary>查看原始 Markdown 源码</summary><pre class="md-raw">${safe(displayedBody)}</pre>`;
     bodyCard.append(bodyHeader, mdCopy, rawDetails);
     mainCol.append(bodyCard);
     // 讨论区
@@ -1237,6 +1490,17 @@ export async function renderReader(ctx, options = {}) {
     asideDetails.append(asideSummary, asideContent);
     layoutGrid.append(mainCol, asideDetails);
     bodyEl.append(layoutGrid);
+    if (!options.autoSelectInitialGroup) {
+        if (scrollContainer && preservedScrollTop > 0) {
+            scrollContainer.scrollTop = preservedScrollTop;
+        }
+        if (typeof window !== "undefined" && preservedWinScrollY > 0) {
+            window.scrollTo(0, preservedWinScrollY);
+        }
+        if (preservedFocusSelector) {
+            document.querySelector(preservedFocusSelector)?.focus({ preventScroll: true });
+        }
+    }
 }
 /** 兼容旧调用签名 */
 export function readerBack(ctx) {

@@ -18,7 +18,6 @@ import { ProjectStore } from "./store.ts";
 import { SyncEngine, SyncLog } from "./sync.ts";
 import { searchResponse, toRow, filterIssues } from "./search.ts";
 import type { SearchParams } from "./search.ts";
-import { graphScope } from "./graph.ts";
 import { kindOfLabels, deriveIssue } from "./model.ts";
 import { serveStatic } from "./static.ts";
 import { blockingEdges } from "./relations.ts";
@@ -29,7 +28,7 @@ import { generateDiagnosticsPackage } from "./diagnose.ts";
 import type { FileLogger } from "./logger.ts";
 import { registerRuntimeRedaction } from "./logger.ts";
 import { EtagStore, setUpstreamContext, upstreamStats, withUpstreamScope } from "./outlet.ts";
-import { LinksReconciler, STALE_IIDS_CAP, staleIidsOf } from "./reconcile.ts";
+import { LinksReconciler, staleIidsOf } from "./reconcile.ts";
 import { statSync } from "node:fs";
 import type { Identity, Platform, ProjectRecord, SyncChanges } from "../../shared/types.ts";
 import {
@@ -1313,48 +1312,6 @@ export class Backend {
           .map((entry) => ({ iid: entry.iid, title: entry.title, state: entry.state }))
           .sort((a, b) => a.iid - b.iid);
         return this.sendJson(response, 200, { ...this.identityEcho(projectId), maps });
-      }
-      if ((match = path.match(/^\/api\/projects\/([^/]+)\/graph$/)) && method === "GET") {
-        const projectId = decodeURIComponent(match[1]);
-        if (this.authError) throw this.authError;
-        const store = this.store(projectId);
-        const focus = Number(url.searchParams.get("focus"));
-        // 快照优先（B1）：本地快照即返，不等上游；过期 links 转后台补齐队列（C1：批量补齐=background）。
-        const result = graphScope(store, focus);
-        if (!result.target) throw errors.notFound(`#${focus} 不在当前快照`);
-        const stale = staleIidsOf(
-          store,
-          result.nodes.map((n) => n.iid),
-        );
-        const queueState = this.linksReconciler.enqueue(projectId, stale);
-        const project = this.findProject(projectId);
-        return this.sendJson(response, 200, {
-          ...this.identityEcho(projectId),
-          project: project
-            ? { path: project.path, name: project.name, webUrl: project.webUrl }
-            : null,
-          snapshot: {
-            revision: store.revision,
-            lastSuccessAt: store.lastSuccessAt,
-            syncState: store.data.syncState,
-          },
-          scope: result.scope,
-          focus: {
-            iid: result.target.iid,
-            title: result.target.title,
-            state: result.target.state,
-            isMap: result.isMap,
-            mapIid: result.target.mapIid,
-          },
-          nodes: result.nodes,
-          edges: result.edges,
-          links: {
-            staleCount: stale.length,
-            staleIids: stale.slice(0, STALE_IIDS_CAP),
-            truncated: stale.length > STALE_IIDS_CAP,
-            reconciling: queueState.pendingCount > 0 || queueState.draining,
-          },
-        });
       }
       if ((match = path.match(/^\/api\/v2\/projects\/([^/]+)\/billboard$/)) && method === "GET") {
         const projectId = decodeURIComponent(match[1]);

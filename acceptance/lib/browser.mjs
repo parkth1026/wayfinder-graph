@@ -60,7 +60,7 @@ export async function waitForRecords(page, { min = 1, timeout = 20000 } = {}) {
 
 export async function waitForGraphNodes(page, { min = 1, timeout = 30000 } = {}) {
   await page.waitForFunction(
-    (count) => document.querySelectorAll(".graph-node").length >= count,
+    (count) => document.querySelectorAll(".star-node, .graph-node").length >= count,
     min,
     { timeout },
   );

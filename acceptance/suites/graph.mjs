@@ -1,415 +1,264 @@
-// AC-004 图与画布：closed 前置保留、外部 blocker 可见、relates 无向、归属不画阻塞箭头、
-// 鼠标锚点滚轮、平移/适配/100%、整体界面缩放与画布状态独立。真实浏览器输入链路 + 截图/尺寸记录。
-import { caseWrap, setupSuite, addAndSync, openApp } from "../lib/harness.mjs";
-import { waitForProject } from "../lib/browser.mjs";
-
-async function openGraph(page, backend, focus, project = 101) {
-  await openApp(page.browser ? page : page, backend, {});
-}
+// AC-004 图与画布（ADR-0001 项目级星图契约）：
+// 1. 项目星图与 Billboard 同级并共享筛选条件（默认 open、切换 all 显式包含 closed 前置）；
+// 2. wayfinder:map 渲染为独占金色菱形（diamond），归属不画阻塞箭头，普通 relates 无向虚线无箭头，blocks 有向实线带箭头；
+// 3. 跨 Map 阻塞（#21 -> #15）与外部/未收录阻塞源（#9999 -> 状态未知）均显式保留，绝不静默当成已解除；
+// 4. 鼠标锚点滚轮缩放、拖拽平移、适配重置、视图切换与节点预览关闭后精确恢复相机与焦点；
+// 5. 旧单焦点 /api/projects/:id/graph 路由已彻底退役。
+import { caseWrap, setupSuite, addAndSync, openApp, control } from "../lib/harness.mjs";
+import { waitForProject, waitForGraphNodes } from "../lib/browser.mjs";
 
 export async function run({ run, fixtures }) {
   const expect = fixtures.expectations;
   const { mock, backend, browser, cleanup } = await setupSuite(run);
   const cases = [];
 
-  const graphWindow = async (focus, project = 101, viewport) => {
+  const starWindow = async (path = "/?project=101&view=graph", viewport) => {
     const win = await openApp(browser, backend, {
-      path: `/?project=${project}&view=graph&issue=${focus}`,
-      viewport,
+      path,
+      ...(viewport ? { viewport } : {}),
     });
-    await waitForProject(win.page, project);
-    await win.page.waitForSelector(".graph-node", { timeout: 30000 });
+    await waitForProject(win.page, 101);
+    await waitForGraphNodes(win.page, { min: 1 });
     return win;
   };
-
-  const blankPoint = (page) =>
-    page.evaluate(() => {
-      const scroll = document.querySelector(".graph-scroll");
-      const rect = scroll.getBoundingClientRect();
-      for (let y = rect.top + 20; y < rect.bottom - 20; y += 20) {
-        for (let x = rect.left + 20; x < rect.right - 20; x += 20) {
-          if (document.elementFromPoint(x, y) === scroll) return { x, y };
-        }
-      }
-      return null;
-    });
 
   try {
     await addAndSync(backend, mock, "team/alpha");
 
     cases.push(
-      await caseWrap(run, "closed-prerequisite-retained", async () => {
-        const win = await graphWindow(10);
-        const page = win.page;
-        const nodes = await page.evaluate(() =>
-          [...document.querySelectorAll(".graph-node")].map((n) => ({
-            iid: Number(n.dataset.iid),
-            state: n.querySelector(".small.muted").textContent.includes("已关闭")
-              ? "closed"
-              : "open",
-          })),
-        );
-        const byIid = Object.fromEntries(nodes.map((n) => [n.iid, n.state]));
-        if (nodes.length !== expect.alpha.graphMap10Nodes.length)
-          throw new Error(`node count ${nodes.length} != ${expect.alpha.graphMap10Nodes.length}`);
-        if (byIid[11] !== "closed")
-          throw new Error("closed prerequisite #11 dropped or mislabeled");
-        if (byIid[16] !== "closed")
-          throw new Error("closed prerequisite #16 dropped or mislabeled");
-        // issue 焦点图同样保留 closed blocker
-        const w2 = await graphWindow(15);
-        const n2 = await w2.page.evaluate(() =>
-          [...document.querySelectorAll(".graph-node")].map((n) => n.dataset.iid),
-        );
-        if (!n2.includes("11")) throw new Error(`closure dropped closed blocker #11: ${n2}`);
-        await run.screenshot(page, "map10-closed-retained.png");
-        await win.context.close();
-        await w2.context.close();
-        return { nodes, closure: n2 };
+      await caseWrap(run, "legacy-single-focus-route-retired", async () => {
+        const res = await backend.api("/api/projects/101/graph?focus=15");
+        if (res.status !== 404) {
+          throw new Error(`legacy /api/projects/101/graph must return 404, got ${res.status}`);
+        }
+        return { retiredStatus: res.status };
       }),
     );
 
     cases.push(
-      await caseWrap(run, "external-blocker-visible", async () => {
-        const win = await graphWindow(10);
+      await caseWrap(run, "shared-filter-open-default-and-closed-prereqs", async () => {
+        const win = await starWindow();
         const page = win.page;
-        const external = await page.evaluate(() =>
-          [...document.querySelectorAll(".graph-node[data-external='true']")].map((n) => ({
-            iid: Number(n.dataset.iid),
-            label: n.textContent,
-          })),
-        );
-        if (
-          JSON.stringify(external.map((e) => e.iid)) !==
-          JSON.stringify(expect.alpha.graphMap10External)
-        ) {
+
+        const openIids = await page
+          .locator(".star-node")
+          .evaluateAll((els) => els.map((e) => Number(e.dataset.iid)).sort((a, b) => a - b));
+        if (openIids.includes(11) || openIids.includes(16)) {
+          throw new Error(`default status=open must hide closed issues: ${openIids}`);
+        }
+        if (!openIids.includes(10) || !openIids.includes(15) || !openIids.includes(21)) {
+          throw new Error(`open map #10, #15 and cross-map blocker #21 must appear: ${openIids}`);
+        }
+
+        // wayfinder:map (#10, #20) 独占金色菱形
+        const map10Shape = await page.locator('.star-node[data-iid="10"]').getAttribute("data-shape");
+        const map10Diamond = await page
+          .locator('.star-node[data-iid="10"]')
+          .evaluate((el) => el.classList.contains("is-map-diamond"));
+        if (map10Shape !== "diamond" || !map10Diamond) {
+          throw new Error(`wayfinder:map #10 must be golden diamond, got shape=${map10Shape}`);
+        }
+
+        // 切换到「全部」后，closed 前置 #11 与 #16 出现在星图，且与切去 Billboard 的集合逐一相等
+        await page.locator('[data-filter-status="all"]').click();
+        await page.waitForSelector('.star-node[data-iid="11"]');
+        const allStarIids = await page
+          .locator(".star-node")
+          .evaluateAll((els) => els.map((e) => Number(e.dataset.iid)).sort((a, b) => a - b));
+        for (const closedId of [11, 16]) {
+          if (!allStarIids.includes(closedId)) {
+            throw new Error(`status=all must include closed prerequisite #${closedId}`);
+          }
+        }
+
+        await page.locator('[data-view="billboard"]').click();
+        await page.waitForSelector(".record");
+        const allBillboardIids = await page
+          .locator(".record")
+          .evaluateAll((els) => els.map((e) => Number(e.dataset.iid)).sort((a, b) => a - b));
+        if (JSON.stringify(allStarIids) !== JSON.stringify(allBillboardIids)) {
           throw new Error(
-            `externals ${JSON.stringify(external)} != ${JSON.stringify(expect.alpha.graphMap10External)}`,
+            `Star-Map (${allStarIids}) and Billboard (${allBillboardIids}) must share exact filter domain`,
           );
         }
-        if (!external[0]?.label.includes("外部依赖"))
-          throw new Error(`external label missing: ${external[0]?.label}`);
-        const heading = await page.locator(".graph-heading").textContent();
-        if (!heading.includes("未因筛选删掉依赖"))
-          throw new Error(`scope honesty line missing: ${heading}`);
-        // 关系页签给出外部依赖与来源
-        await page.locator(".graph-node[data-iid='15']").click();
-        await page.waitForSelector("#reader[open]");
-        await page.locator('[data-reader-tab="relations"]').click();
-        const text = await page.locator("#readerBody").textContent();
-        if (!text.includes("#21") || !text.includes("外部依赖"))
-          throw new Error(`external blocker evidence missing: ${text.slice(0, 300)}`);
-        await run.screenshot(page, "external-blocker.png");
+
+        await run.screenshot(page, "star-map-shared-filter.png");
         await win.context.close();
-        return { external: external.map((e) => e.iid) };
+        return { openCount: openIids.length, allCount: allStarIids.length };
       }),
     );
 
     cases.push(
-      await caseWrap(run, "relates-undirected", async () => {
-        const win = await graphWindow(15);
-        const page = win.page;
-        const edgeInfo = await page.evaluate(() => {
-          const svg = document.querySelector(".graph-inner svg");
-          const lines = [...svg.querySelectorAll("line")].map((l) => ({
-            stroke: l.getAttribute("stroke"),
-            dash: l.getAttribute("stroke-dasharray"),
-          }));
-          const arrowPaths = [...svg.querySelectorAll("path[marker-end]")].length;
-          return { lines, arrowPaths };
+      await caseWrap(run, "directed-blocks-undirected-relates-and-unknown-blocker", async () => {
+        // 先打开一次 #13 / #15 以触发其原生 relates links 后台拉取落库，确保无向 relates 边已在快照中
+        await backend.api("/api/v2/projects/101/issues/13");
+        await backend.api("/api/v2/projects/101/issues/15");
+        await new Promise((r) => setTimeout(r, 120));
+
+        // 为 #30 注入一条未收录阻塞源 Blocked by: #9999，验证未收录阻塞源显式呈现为「状态未知」
+        await control(mock, "updateIssue", {
+          project: 101,
+          iid: 30,
+          patch: { description: "Blocked by: #9999\n\n本 Issue 含未收录外部阻塞源。" },
         });
-        const greenDash = edgeInfo.lines.filter((l) => l.stroke === "#8edaba" && l.dash);
-        if (!greenDash.length) throw new Error("no undirected dashed green edge");
-        if (greenDash.some(() => false)) throw new Error("unreachable");
-        const totalRelates = expect.alpha.relatesPairs.filter(
-          ([a, b]) =>
-            expect.alpha.graphIssue15Nodes.includes(a) &&
-            expect.alpha.graphIssue15Nodes.includes(b),
-        );
-        if (greenDash.length !== totalRelates.length)
-          throw new Error(`relates edges ${greenDash.length} != ${totalRelates.length}`);
-        // 无向：line 无 marker-end；阻塞箭头只在 path 上
-        const lineHasArrow = await page.evaluate(() =>
-          [...document.querySelectorAll(".graph-inner svg line")].some((l) =>
-            l.getAttribute("marker-end"),
-          ),
-        );
-        if (lineHasArrow) throw new Error("relates line must not carry direction marker");
-        await page.locator(".graph-node[data-iid='13']").click();
-        await page.waitForSelector("#reader[open]");
-        await page.locator('[data-reader-tab="relations"]').click();
-        const text = await page.locator("#readerBody").textContent();
-        if (!text.includes("无向") || !text.includes("#15"))
-          throw new Error("undirected evidence missing in relations tab");
-        await win.context.close();
-        return { greenDash: greenDash.length, arrowPaths: edgeInfo.arrowPaths };
-      }),
-    );
+        await backend.api("/api/projects/101/sync", {
+          method: "POST",
+          body: JSON.stringify({ reason: "manual" }),
+        });
 
-    cases.push(
-      await caseWrap(run, "membership-not-blocking", async () => {
-        const win = await graphWindow(10);
+        const win = await starWindow();
         const page = win.page;
-        const iids = await page.evaluate(() =>
-          [...document.querySelectorAll(".graph-node")].map((n) => Number(n.dataset.iid)),
-        );
-        if (iids.includes(10))
-          throw new Error("map node rendered as graph node (membership must be label, not arrow)");
-        const membershipLabels = await page.evaluate(() =>
-          [...document.querySelectorAll(".graph-node")]
-            .filter((n) => n.textContent.includes("Map #10"))
-            .map((n) => Number(n.dataset.iid)),
-        );
-        const children = expect.alpha.graphMap10Nodes.filter(
-          (iid) => !expect.alpha.graphMap10External.includes(iid),
-        );
-        if (
-          JSON.stringify([...membershipLabels].sort((a, b) => a - b)) !== JSON.stringify(children)
-        ) {
-          throw new Error(`membership labels ${membershipLabels} != children ${children}`);
-        }
-        // 阻塞箭头数量与期望 blocker 边一致（不含归属边）
-        const arrows = await page.evaluate(
-          () => document.querySelectorAll(".graph-inner svg path[marker-end]").length,
-        );
-        const expectedArrows = (() => {
-          const scope = new Set(expect.alpha.graphMap10Nodes);
-          const blockersOf = (issue) => {
-            const m = (issue.description ?? "").match(/^Blocked by:?\s*(.+)$/m);
-            return m ? [...m[1].matchAll(/#(\d+)/g)].map((h) => Number(h[1])) : [];
-          };
-          let count = 0;
-          for (const issue of fixtures.datasets.issues[101]) {
-            if (!scope.has(issue.iid)) continue;
-            for (const b of blockersOf(issue)) if (scope.has(b)) count += 1;
-          }
-          return count;
-        })();
-        if (arrows !== expectedArrows)
-          throw new Error(`block arrows ${arrows} != ${expectedArrows}`);
-        await run.screenshot(page, "membership-labels.png");
-        await win.context.close();
-        return { iids, arrows, expectedArrows };
-      }),
-    );
+        await page.locator('[data-filter-status="all"]').click();
+        await page.waitForSelector('.star-node[data-iid="11"]');
 
-    cases.push(
-      await caseWrap(run, "wheel-cursor-anchor", async () => {
-        const win = await graphWindow(10);
-        const page = win.page;
-        await page.evaluate(() => document.querySelector(".graph-scroll").focus());
-        const node = page.locator(".graph-node[data-iid='13']");
-        await node.scrollIntoViewIfNeeded();
-        const center = await node.boundingBox();
-        const point = { x: center.x + center.width / 2, y: center.y + center.height / 2 };
-        const before = await node.boundingBox();
-        await page.mouse.move(point.x, point.y);
-        await page.mouse.wheel(0, -200);
-        await page.waitForTimeout(250);
-        const after = await node.boundingBox();
-        const label = await page.locator("#graphZoom").textContent();
-        if (label === "画布 100%") throw new Error("wheel did not zoom");
-        const dx = Math.abs(before.x + before.width / 2 - (after.x + after.width / 2));
-        const dy = Math.abs(before.y + before.height / 2 - (after.y + after.height / 2));
-        if (dx > 2 || dy > 2)
-          throw new Error(`cursor anchor broken: node center moved (${dx}, ${dy})`);
-        await run.screenshot(page, "wheel-anchor.png");
-        // 尺寸记录
-        run.addJson("wheel-anchor-sizes.json", { before, after, point, label });
-        await win.context.close();
-        return { label, dx, dy };
-      }),
-    );
-
-    cases.push(
-      await caseWrap(run, "pan-and-reset", async () => {
-        const win = await graphWindow(10);
-        const page = win.page;
-        const readTransform = () =>
-          page.evaluate(() => document.querySelector(".graph-inner").style.transform);
-        // 空白左键拖动
-        const p1 = await blankPoint(page);
-        const beforeDrag = await readTransform();
-        await page.mouse.move(p1.x, p1.y);
-        await page.mouse.down();
-        await page.mouse.move(p1.x + 90, p1.y + 60, { steps: 4 });
-        await page.mouse.up();
-        await page.waitForTimeout(150);
-        const afterDrag = await readTransform();
-        if (beforeDrag === afterDrag) throw new Error("left button pan did nothing");
-        // 中键拖动
-        const p2 = await blankPoint(page);
-        await page.mouse.move(p2.x, p2.y);
-        await page.mouse.down({ button: "middle" });
-        await page.mouse.move(p2.x - 50, p2.y - 30, { steps: 4 });
-        await page.mouse.up({ button: "middle" });
-        await page.waitForTimeout(150);
-        const afterMiddle = await readTransform();
-        if (afterMiddle === afterDrag) throw new Error("middle-button pan did nothing");
-        // 空格 + 左键拖动
-        await page.keyboard.down("Space");
-        const p3 = await blankPoint(page);
-        await page.mouse.move(p3.x, p3.y);
-        await page.mouse.down();
-        await page.mouse.move(p3.x + 40, p3.y + 40, { steps: 3 });
-        await page.mouse.up();
-        await page.keyboard.up("Space");
-        await page.waitForTimeout(150);
-        const afterSpace = await readTransform();
-        if (afterSpace === afterMiddle) throw new Error("space+drag pan did nothing");
-        // 键盘箭头平移
-        await page.keyboard.press("ArrowLeft");
-        await page.keyboard.press("ArrowDown");
-        await page.waitForTimeout(150);
-        const afterArrows = await readTransform();
-        if (afterArrows === afterSpace) throw new Error("arrow pan did nothing");
-        // 0 适配
-        await page.keyboard.press("0");
-        await page.waitForTimeout(150);
-        const fitLabel = await page.locator("#graphZoom").textContent();
-        const fitTransform = await readTransform();
-        // 100% 重置
-        await page.locator("#graphPlus").click();
-        await page.waitForTimeout(120);
-        const resetButton = page.locator(".graph-tools button", { hasText: "100%" });
-        await resetButton.click();
-        await page.waitForTimeout(150);
-        const resetLabel = await page.locator("#graphZoom").textContent();
-        if (resetLabel !== "画布 100%") throw new Error(`reset label: ${resetLabel}`);
-        const centered = await page.evaluate(() => {
-          const outer = document.querySelector(".graph-scroll").getBoundingClientRect();
-          const inner = document.querySelector(".graph-inner").getBoundingClientRect();
+        const edgeStats = await page.evaluate(() => {
+          const blocksLines = [...document.querySelectorAll("svg .star-edge-blocks")];
+          const relatesLines = [...document.querySelectorAll("svg .star-edge-relates")];
           return {
-            dx: Math.abs(outer.x + outer.width / 2 - inner.x - inner.width / 2),
-            dy: Math.abs(outer.y + outer.height / 2 - inner.y - inner.height / 2),
+            blocksCount: blocksLines.length,
+            blocksAllHaveArrow: blocksLines.every((l) =>
+              (l.getAttribute("marker-end") || "").includes("starArrowBlocks"),
+            ),
+            relatesCount: relatesLines.length,
+            relatesAnyArrow: relatesLines.some((l) => Boolean(l.getAttribute("marker-end"))),
           };
         });
-        if (centered.dx > 2 || centered.dy > 2)
-          throw new Error(`reset not centered: ${JSON.stringify(centered)}`);
-        // 切走再切回，相机保持
-        await page.locator('[data-view="list"]').click();
+        if (edgeStats.blocksCount < 4 || !edgeStats.blocksAllHaveArrow) {
+          throw new Error(`directed blocks edges missing arrow markers: ${JSON.stringify(edgeStats)}`);
+        }
+        if (edgeStats.relatesCount < 1 || edgeStats.relatesAnyArrow) {
+          throw new Error(
+            `undirected relates edges (expected from ${JSON.stringify(expect.alpha.relatesPairs)}) must have zero arrowheads: ${JSON.stringify(edgeStats)}`,
+          );
+        }
+
+        // #30 有未收录 blocker (#9999)：聚焦 #30 时星图 HUD 与阅读预览均须显式标注「状态未知」而非静默消除
+        await page.locator('.star-node[data-iid="30"]').focus();
+        const hudText = await page.locator("#starHud").textContent();
+        if (!hudText.includes("#30") || !hudText.includes("未收录/状态未知")) {
+          throw new Error(`unresolved blocker must appear in star-map HUD: ${hudText}`);
+        }
+        await page.locator('.star-node[data-iid="30"]').click();
+        await page.waitForSelector("#reader[open]");
+        const metaText = await page.locator("#readerMeta").textContent();
+        if (
+          !metaText.includes("blocked by") ||
+          !metaText.includes("#9999") ||
+          !metaText.includes("未收录 / 状态未知")
+        ) {
+          throw new Error(`unresolved blocker #9999 missing in reader header: ${metaText}`);
+        }
+
+        await win.context.close();
+        return edgeStats;
+      }),
+    );
+
+    cases.push(
+      await caseWrap(run, "cursor-anchored-wheel-zoom-pan-and-preview-return", async () => {
+        const win = await starWindow("/?project=101&view=graph", { width: 760, height: 850 });
+        const page = win.page;
+
+        const initialFitZoom = await page.locator("#starZoomLabel").textContent();
+        const targetNode = page.locator('.star-node[data-iid="13"]');
+        const beforeBox = await targetNode.boundingBox();
+        const anchorX = beforeBox.x + beforeBox.width / 2;
+        const anchorY = beforeBox.y + beforeBox.height / 2;
+
+        await page.mouse.move(anchorX, anchorY);
+        await page.mouse.wheel(0, -240);
+
+        const zoomLabelAfterWheel = await page.locator("#starZoomLabel").textContent();
+        if (zoomLabelAfterWheel === initialFitZoom) {
+          throw new Error(`wheel zoom did not change scale: ${zoomLabelAfterWheel}`);
+        }
+        const afterWheelBox = await targetNode.boundingBox();
+        const driftX = Math.abs(afterWheelBox.x + afterWheelBox.width / 2 - anchorX);
+        const driftY = Math.abs(afterWheelBox.y + afterWheelBox.height / 2 - anchorY);
+        if (driftX > 4 || driftY > 4) {
+          throw new Error(`cursor-anchored zoom drifted (${driftX.toFixed(2)}, ${driftY.toFixed(2)})`);
+        }
+
+        // 画布空白拖拽平移
+        const skyBox = await page.locator("#starSky").boundingBox();
+        await page.mouse.move(skyBox.x + 24, skyBox.y + 24);
+        await page.mouse.down();
+        await page.mouse.move(skyBox.x + 115, skyBox.y + 85, { steps: 5 });
+        await page.mouse.up();
+
+        const cameraBeforePreview = await page.locator("#starStage").getAttribute("style");
+        const skyBeforePreview = await page.locator("#starSky").boundingBox();
+        const node15BoxBefore = await page.locator('.star-node[data-iid="15"]').boundingBox();
+        const node15Before = {
+          x: node15BoxBefore.x - skyBeforePreview.x,
+          y: node15BoxBefore.y - skyBeforePreview.y,
+        };
+
+        // 点击 #15 打开右侧预览（URL 不变）-> 沿 blocked by #12 深入一层 -> 逐层按 Esc / × 返回 -> 相机与高亮完整保留
+        const urlBefore = page.url();
+        await page.locator('.star-node[data-iid="15"]').click();
+        await page.waitForSelector("#reader[open]");
+        if (page.url() !== urlBefore) {
+          throw new Error(`preview from star-map mutated URL: ${urlBefore} -> ${page.url()}`);
+        }
+        await page.locator('[data-header-blocker="12"]').click();
+        await page.waitForFunction(() =>
+          document.querySelector("#readerTitle")?.textContent?.includes("#12"),
+        );
+
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() =>
+          document.querySelector("#readerTitle")?.textContent?.includes("#15"),
+        );
+        await page.locator("#readerClose").click();
+        await page.waitForSelector("#reader:not([open])", { state: "attached" });
+        await page.waitForFunction(
+          () => document.activeElement?.getAttribute("data-iid") === "15",
+        );
+
+        const cameraAfterPreview = await page.locator("#starStage").getAttribute("style");
+        const skyAfterPreview = await page.locator("#starSky").boundingBox();
+        const node15BoxAfter = await page.locator('.star-node[data-iid="15"]').boundingBox();
+        const node15After = {
+          x: node15BoxAfter.x - skyAfterPreview.x,
+          y: node15BoxAfter.y - skyAfterPreview.y,
+        };
+        if (cameraAfterPreview !== cameraBeforePreview) {
+          throw new Error(
+            `star-map camera mutated across preview: ${cameraBeforePreview} != ${cameraAfterPreview}`,
+          );
+        }
+        if (
+          Math.abs(node15After.x - node15Before.x) > 1 ||
+          Math.abs(node15After.y - node15Before.y) > 1
+        ) {
+          throw new Error(
+            `star-map node #15 position shifted: (${node15Before.x},${node15Before.y}) -> (${node15After.x},${node15After.y})`,
+          );
+        }
+
+        // 切换到 Billboard 再切回 Graph：相机依然保持；点击「适配视图」恢复初始适配缩放
+        await page.locator('[data-view="billboard"]').click();
         await page.waitForSelector(".record");
         await page.locator('[data-view="graph"]').click();
-        await page.waitForSelector(".graph-node");
-        await page.waitForTimeout(400);
-        const restoredLabel = await page.locator("#graphZoom").textContent();
-        if (restoredLabel !== resetLabel)
-          throw new Error(`camera not preserved: ${restoredLabel} != ${resetLabel}`);
-        run.addJson("pan-transforms.json", {
-          afterDrag,
-          afterMiddle,
-          afterSpace,
-          afterArrows,
-          fitLabel,
-          fitTransform,
-          resetLabel,
-        });
-        await run.screenshot(page, "pan-reset.png");
-        await win.context.close();
-        return { afterDrag, fitLabel, resetLabel };
-      }),
-    );
-
-    cases.push(
-      await caseWrap(run, "ui-scale-independent", async () => {
-        const win = await graphWindow(10);
-        const page = win.page;
-        const canvasBefore = await page.locator("#graphZoom").textContent();
-        await page.locator("#settingsButton").click();
-        await page.waitForSelector("#displayDialog[open]");
-        await page.locator("#scaleOptions button", { hasText: "125%" }).click();
-        await page.waitForFunction(
-          () => getComputedStyle(document.querySelector(".app")).zoom === "1.25",
-        );
-        await page.locator('[data-close="displayDialog"]').click();
-        await page.waitForSelector("#displayDialog[open]", { state: "detached" });
-        await page.waitForTimeout(200);
-        const canvasAfterScale = await page.locator("#graphZoom").textContent();
-        if (canvasAfterScale !== canvasBefore)
-          throw new Error(`UI scale changed canvas zoom: ${canvasBefore} -> ${canvasAfterScale}`);
-        // 界面缩放下画布输入仍有效；画布缩放不改变界面比例
-        const p = await blankPoint(page);
-        await page.mouse.move(p.x, p.y);
-        await page.mouse.wheel(0, -200);
-        await page.waitForTimeout(250);
-        const canvasZoomed = await page.locator("#graphZoom").textContent();
-        if (canvasZoomed === canvasBefore)
-          throw new Error("canvas wheel ignored under 125% UI scale");
-        const appZoom = await page.evaluate(
-          () => getComputedStyle(document.querySelector(".app")).zoom,
-        );
-        if (appZoom !== "1.25") throw new Error(`canvas zoom leaked into UI scale: ${appZoom}`);
-        await run.screenshot(page, "ui-125-canvas-zoomed.png");
-        await win.context.close();
-        return { canvasBefore, canvasZoomed, appZoom };
-      }),
-    );
-
-    cases.push(
-      await caseWrap(run, "viewport-layout-sweep", async () => {
-        const dimensions = [];
-        for (const viewport of [
-          { width: 480, height: 900 },
-          { width: 640, height: 900 },
-          { width: 930, height: 1066 },
-        ]) {
-          for (const scale of [100, 85, 125]) {
-            const win = await graphWindow(10, 101, viewport);
-            const page = win.page;
-            if (scale !== 100) {
-              await page.locator("#settingsButton").click();
-              await page.locator("#scaleOptions button", { hasText: scale + "%" }).click();
-              await page.locator('[data-close="displayDialog"]').click();
-            }
-            const prefix = "visual-" + viewport.width + "x" + viewport.height + "-" + scale;
-            for (const view of ["graph", "list", "reader"]) {
-              if (view === "list") {
-                await page.locator('[data-view="list"]').click();
-                await page.waitForSelector(".record");
-              }
-              if (view === "reader") {
-                await page.locator(".record .title").first().click();
-                await page.waitForSelector("#reader[open]");
-                await page.waitForFunction(
-                  () => document.querySelector("#readerBody").textContent.length > 10,
-                );
-              }
-              const sizes = await page.evaluate((view) => {
-                const el = document.querySelector(
-                  view === "reader"
-                    ? "#reader"
-                    : view === "graph"
-                      ? ".graph-scroll"
-                      : "#mainContent",
-                );
-                const box = el.getBoundingClientRect();
-                return {
-                  x: box.x,
-                  y: box.y,
-                  width: box.width,
-                  height: box.height,
-                  viewportWidth: innerWidth,
-                  viewportHeight: innerHeight,
-                };
-              }, view);
-              if (
-                sizes.x < -1 ||
-                sizes.y < -1 ||
-                sizes.x + sizes.width > viewport.width + 1 ||
-                sizes.y + sizes.height > viewport.height + 1 ||
-                sizes.height < 100
-              )
-                throw new Error("content inaccessible: " + JSON.stringify({ view, scale, sizes }));
-              if (view === "reader" && Math.abs(sizes.x + sizes.width / 2 - viewport.width / 2) > 2)
-                throw new Error("reader not centered");
-              dimensions.push({ view, scale, ...sizes });
-              await run.screenshot(page, prefix + "-" + view + ".png");
-            }
-            await win.context.close();
-          }
+        await waitForGraphNodes(page, { min: 1 });
+        const cameraAfterViewSwitch = await page.locator("#starStage").getAttribute("style");
+        if (cameraAfterViewSwitch !== cameraBeforePreview) {
+          throw new Error(`camera lost across Billboard/Graph view switch: ${cameraAfterViewSwitch}`);
         }
-        run.addJson("viewport-dimensions.json", dimensions);
-        return { states: dimensions.length };
+
+        await page.locator('[data-star-zoom="reset"]').click();
+        const resetZoom = await page.locator("#starZoomLabel").textContent();
+        if (
+          Math.abs(parseFloat(resetZoom) - parseFloat(initialFitZoom)) > 1 ||
+          resetZoom === zoomLabelAfterWheel
+        ) {
+          throw new Error(`reset did not restore fit zoom (${initialFitZoom}): got ${resetZoom}`);
+        }
+
+        await run.screenshot(page, "star-map-760-halfscreen.png");
+        await win.context.close();
+        return { initialFitZoom, zoomLabelAfterWheel, driftX, driftY, resetZoom };
       }),
     );
   } finally {

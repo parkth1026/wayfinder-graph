@@ -226,10 +226,28 @@ a:hover {
 }
 
 .toolbar-top {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 8px;
+  min-width: 0;
 }
 
+.brand-heading {
+  min-width: 0;
+  overflow: hidden;
+}
+
+#resultSummary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#syncButton {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .brand-heading h1 {
   margin: 0;
   font-size: 18px;
@@ -845,7 +863,7 @@ body.mode-fullpage #readerTitle {
 .star-sky {
   flex: 1;
   position: relative;
-  overflow: hidden;
+  overflow: clip;
   cursor: grab;
   touch-action: none;
   background:
@@ -949,6 +967,9 @@ body.mode-fullpage #readerTitle {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-height: 60px;
+  position: relative;
+  z-index: 6;
 }
 
 .star-hud-open {
@@ -1638,6 +1659,44 @@ body.mode-fullpage .p-issue-layout {
   color: var(--muted);
   border-top: 1px solid var(--line);
   background: var(--subtle);
+}
+
+.reader-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.reader-tabs button[aria-selected="true"] {
+  background: var(--accent-soft, rgba(9, 105, 218, 0.12));
+  border-color: var(--accent, #0969da);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.reader-prompt-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel, var(--bg));
+}
+
+.prompt-text {
+  width: 100%;
+  min-height: 220px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--subtle);
+  color: var(--fg);
+  resize: vertical;
 }
 
 @media (max-width: 760px) {

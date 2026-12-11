@@ -1,14 +1,17 @@
-// AC-005 阅读与交接：正文/讨论完整可读、来源可追溯、A→B→返回A、关闭恢复、
-// prompt 目标稳定/显式改目标/来源与讨论开关/真实剪贴板一致。
+// AC-005 阅读与交接（ADR-0001 统一阅读器 + 顶部 Issue 导航契约）：
+// 1. 正文与讨论在同一连续视图完整可读，外部新版本不强行打断当前阅读滚动条；
+// 2. 顶部 Issue 导航承载子单 / blocked by / blocks / 普通关联，支持多跳 A -> B -> 返回 A 焦点与滚动精确恢复；
+// 3. 从列表或项目星图打开预览，关闭后精确恢复列表滚动与星图相机；「完整页面」支持独立 URL 刷新与后退；
+// 4. Agent 交接 prompt 目标在关系跳转中保持稳定，支持显式改目标、讨论可选开关与真实剪贴板写入。
 import { caseWrap, setupSuite, addAndSync, openApp, control } from "../lib/harness.mjs";
-import { waitForProject, waitForRecords } from "../lib/browser.mjs";
+import { waitForProject, waitForRecords, waitForGraphNodes } from "../lib/browser.mjs";
 
-export async function run({ run, fixtures }) {
+export async function run({ run }) {
   const { mock, backend, browser, cleanup } = await setupSuite(run);
   const cases = [];
 
-  const openReader = async (iid, tab = "body") => {
-    const win = await openApp(browser, backend, { path: `/?project=101&view=list&issue=${iid}` });
+  const openFullReader = async (iid) => {
+    const win = await openApp(browser, backend, { path: `/?project=101&issue=${iid}` });
     await waitForProject(win.page, 101);
     await win.page.waitForSelector("#reader[open]", { timeout: 20000 });
     return win;
@@ -18,274 +21,218 @@ export async function run({ run, fixtures }) {
     await addAndSync(backend, mock, "team/alpha");
 
     cases.push(
-      await caseWrap(run, "full-body-and-discussion", async () => {
-        const win = await openReader(13);
+      await caseWrap(run, "unified-body-discussion-and-non-disruptive-update", async () => {
+        const win = await openFullReader(13);
         const page = win.page;
-        const fixture = fixtures.datasets.issues[101].find((i) => i.iid === 13);
+        // 等待后台非阻塞讨论补齐完成并无损刷入同一连续视图
+        await page.waitForFunction(
+          () => document.querySelector("#readerBody")?.textContent?.includes("已有 clone 不是 API 权限证明。"),
+          null,
+          { timeout: 10000 },
+        );
         const bodyText = await page.locator("#readerBody").textContent();
-        for (const marker of ["检查绑定实例", "不在产品中登录或录入 token"]) {
-          if (!bodyText.includes(marker)) throw new Error(`body part missing: ${marker}`);
+        for (const marker of [
+          "检查绑定实例",
+          "不在产品中登录或录入 token",
+          "讨论 · 4",
+          "已有 clone 不是 API 权限证明。",
+          "检测入口需要可重试。",
+        ]) {
+          if (!bodyText.includes(marker)) {
+            throw new Error(`unified reader missing expected body/comment marker: ${marker}`);
+          }
         }
-        if (!bodyText.includes("Part of #10"))
-          throw new Error("body not from source (header lines dropped)");
-        await page.locator('[data-reader-tab="comments"]').click();
-        await page.waitForFunction(() =>
-          document.querySelector("#readerBody").textContent.includes("讨论 · 4"),
-        );
-        const commentsText = await page.locator("#readerBody").textContent();
-        for (const note of fixtures.datasets.notes["101:13"]) {
-          if (!commentsText.includes(note.body)) throw new Error(`note missing: ${note.body}`);
-          if (!commentsText.includes(note.author))
-            throw new Error(`note author missing: ${note.author}`);
-        }
-        const sourceLine = await page.evaluate(
-          () => document.querySelector("#readerBody").textContent,
-        );
-        await page.locator('[data-reader-tab="body"]').click();
-        const originHref = await page.locator("#gitlabOriginal").getAttribute("href");
-        if (!originHref.includes("/team/alpha/-/issues/13"))
-          throw new Error(`origin link wrong: ${originHref}`);
-        await run.screenshot(page, "reader-discussion.png");
-        await win.context.close();
-        return { notes: 4, originHref };
-      }),
-    );
 
-    cases.push(
-      await caseWrap(run, "a-b-a-scroll-restore", async () => {
-        const win = await openApp(browser, backend, {
-          path: "/?project=101&view=list&issue=11",
-          clock: true,
-        });
-        await waitForProject(win.page, 101);
-        await win.page.waitForSelector("#reader[open]", { timeout: 20000 });
-        const page = win.page;
-        await page.waitForFunction(() => document.querySelectorAll("#readerBody p").length > 10);
-        await page.evaluate(() => {
-          document.querySelector("#readerScroll").scrollTop = 600;
-        });
-        // 跟随关系到 #12（#11 的关系页签：阻塞此项）
-        await page.locator('[data-reader-tab="relations"]').click();
-        await page.locator("#readerBody button", { hasText: "阻塞此项 #12" }).click();
-        await page.waitForFunction(() =>
-          document.querySelector("#readerTitle").textContent.includes("#12"),
+        // 外部更新已打开的 #11 时，保留正在阅读的旧正文快照与滚动条，显式点击「查看新版本」才切换
+        const win11 = await openFullReader(11);
+        await win11.page.waitForFunction(
+          () => document.querySelector("#readerBody")?.textContent?.includes("协议调研"),
+          null,
+          { timeout: 10000 },
         );
-        // 阅读期间外部更新了 #11 正文；调度已归后端，直接触发一轮（受控刷新）并等 SSE revision 推到页面
+        const bodyTopBefore = await win11.page.evaluate(() => {
+          window.scrollTo(0, 180);
+          document.querySelector("#readerScroll").scrollTop = 180;
+          return document.querySelector(".p-body-card").getBoundingClientRect().top;
+        });
         await control(mock, "updateIssue", {
           project: 101,
           iid: 11,
-          patch: { description: "Part of #10\n\n外部更新后的新正文版本：用于验证正文版本提示。" },
+          patch: { description: "Part of #10\n\n外部同步后的新正文段落。" },
         });
         await backend.api("/api/projects/101/sync", {
           method: "POST",
           body: JSON.stringify({ reason: "manual" }),
         });
-        await page.waitForTimeout(1200);
-        await page.locator("#readerBack").click();
-        // 返回 #11：恢复滚动位置与打开时的正文快照，并提示新版本
-        await page.waitForFunction(() =>
-          document.querySelector("#readerTitle").textContent.includes("#11"),
-        );
-        // 返回恢复离开时的页签（关系）；切回正文后阅读位置应恢复
-        await page.locator('[data-reader-tab="body"]').click();
-        await page.waitForTimeout(300);
-        const state = await page.evaluate(() => ({
-          scrollTop: Math.round(document.querySelector("#readerScroll").scrollTop),
-          updateNotice: !document.querySelector("#readerUpdate").classList.contains("hidden"),
-          body: document.querySelector("#readerBody").textContent,
+        await win11.page.waitForSelector("#readerUpdate:not(.hidden)", { timeout: 15000 });
+        const midText = await win11.page.locator("#readerBody").textContent();
+        const { midScroll, bodyTopAfter } = await win11.page.evaluate(() => ({
+          midScroll: Math.max(window.scrollY, document.querySelector("#readerScroll").scrollTop),
+          bodyTopAfter: document.querySelector(".p-body-card").getBoundingClientRect().top,
         }));
-        if (Math.abs(state.scrollTop - 600) > 80)
-          throw new Error(`scroll not restored: ${state.scrollTop}`);
-        if (!state.updateNotice) throw new Error("new version notice missing");
-        if (!state.body.includes("协议调研")) throw new Error("opened-time body snapshot lost");
-        // 查看新版本
-        await page.locator("#readerUpdate button", { hasText: "查看新版本" }).click();
-        await page.waitForFunction(() =>
-          document.querySelector("#readerBody").textContent.includes("外部更新后的新正文版本"),
+        if (midText.includes("外部同步后的新正文段落。")) {
+          throw new Error("external update yanked active reader body before user consent");
+        }
+        if (midScroll < 150 || Math.abs(bodyTopAfter - bodyTopBefore) > 45) {
+          throw new Error(
+            `external update disrupted reading viewport: scroll=${midScroll}, topDelta=${bodyTopAfter - bodyTopBefore}`,
+          );
+        }
+        await win11.page.locator("#readerUpdate button", { hasText: "查看新版本" }).click();
+        await win11.page.waitForFunction(() =>
+          document.querySelector("#readerBody")?.textContent?.includes("外部同步后的新正文段落。"),
         );
-        await run.screenshot(page, "reader-new-version.png");
+
+        await win11.context.close();
         await win.context.close();
-        return { scrollTop: state.scrollTop, updateNotice: state.updateNotice };
+        return { midScroll };
       }),
     );
 
     cases.push(
-      await caseWrap(run, "reader-close-restores-origin", async () => {
-        // 从列表打开 → 关闭 → 恢复列表滚动与选中
-        const list = await openApp(browser, backend, { path: "/?project=101&view=list" });
+      await caseWrap(run, "issue-navigation-trail-and-origin-restore", async () => {
+        // 1. 从 Billboard 滚动后点开 #15 预览（网址不变）-> 顶部 Issue 导航点 blocked by #12 -> 返回 #15 -> 关闭回列表原行
+        const list = await openApp(browser, backend, {
+          path: "/?project=101",
+          viewport: { width: 760, height: 850 },
+        });
         await waitForProject(list.page, 101);
         await waitForRecords(list.page, { min: 10 });
+        const listUrl = list.page.url();
         await list.page.evaluate(() => {
-          document.querySelector("#mainContent").scrollTop = 150;
+          document.querySelector("#mainContent").scrollTop = 140;
         });
-        await list.page.locator(".record .title", { hasText: "#12" }).click();
+
+        await list.page.locator('.record[data-iid="15"] [data-row-open="15"]').click();
         await list.page.waitForSelector("#reader[open]");
-        await list.page.locator('[data-close="reader"]').click();
-        await list.page.waitForSelector("#reader[open]", { state: "detached" });
-        await list.page.waitForTimeout(200);
-        const listState = await list.page.evaluate(() => ({
-          scrollTop: document.querySelector("#mainContent").scrollTop,
-          selected: document.querySelector(".record.selected")?.dataset.iid,
-        }));
-        if (listState.selected !== "12")
-          throw new Error(`selection lost: ${JSON.stringify(listState)}`);
-        if (Math.abs(listState.scrollTop - 150) > 40)
-          throw new Error(`list scroll lost: ${listState.scrollTop}`);
-        // 从图打开节点 → 关闭 → 相机不变
-        const g = await openApp(browser, backend, { path: "/?project=101&view=graph&issue=15" });
-        await waitForProject(g.page, 101);
-        await g.page.waitForSelector(".graph-node");
-        const before = await g.page.evaluate(
-          () => document.querySelector(".graph-inner").style.transform,
+        if (list.page.url() !== listUrl) {
+          throw new Error(`preview mutated list URL: ${listUrl} -> ${list.page.url()}`);
+        }
+
+        // #15 首屏展示 blocked by #12, #21，且顶部 Issue 导航存在（无单票局部图）
+        const hasLocalGraph = await list.page.locator("#readerGraph").count();
+        if (hasLocalGraph !== 0) {
+          throw new Error("retired single-issue #readerGraph must not exist");
+        }
+        await list.page.locator('[data-header-blocker="12"]').click();
+        await list.page.waitForFunction(() =>
+          document.querySelector("#readerTitle")?.textContent?.includes("#12"),
         );
-        await g.page.locator(".graph-node[data-iid='12']").click();
+        const trailText = await list.page.locator("#trail").textContent();
+        if (!trailText.includes("#15") || !trailText.includes("#12")) {
+          throw new Error(`unexpected reading trail: ${trailText}`);
+        }
+        // #12 首屏反向展示 blocks #13, #15
+        const meta12 = await list.page.locator("#readerMeta").textContent();
+        if (!meta12.includes("blocks") || !meta12.includes("#15")) {
+          throw new Error(`#12 must surface reverse blocks #15: ${meta12}`);
+        }
+
+        // 返回 #15，焦点回到刚点过的 [data-header-blocker="12"]
+        await list.page.locator("#readerBack").click();
+        await list.page.waitForFunction(() =>
+          document.querySelector("#readerTitle")?.textContent?.includes("#15"),
+        );
+        const backFocusAttr = await list.page.evaluate(
+          () => document.activeElement?.getAttribute("data-header-blocker") ?? null,
+        );
+        if (backFocusAttr !== "12") {
+          throw new Error(`back from #12 did not restore focus to #12 pill (got ${backFocusAttr})`);
+        }
+
+        // 关闭预览回到列表原滚动位置与 #15 行
+        await list.page.locator('[data-close="reader"]').click();
+        await list.page.waitForSelector("#reader:not([open])", { state: "attached" });
+        const listAfter = await list.page.evaluate(() => ({
+          scrollTop: document.querySelector("#mainContent").scrollTop,
+          focusedRow: document.activeElement?.getAttribute("data-row-open") ?? null,
+        }));
+        if (listAfter.focusedRow !== "15" || Math.abs(listAfter.scrollTop - 140) > 40) {
+          throw new Error(`list origin restore mismatch: ${JSON.stringify(listAfter)}`);
+        }
+        await list.context.close();
+
+        // 2. 从项目星图打开节点预览 -> 关闭 -> 星图相机不变
+        const g = await openApp(browser, backend, { path: "/?project=101&view=graph" });
+        await waitForProject(g.page, 101);
+        await waitForGraphNodes(g.page, { min: 10 });
+        const camBefore = await g.page.locator("#starStage").getAttribute("style");
+        await g.page.locator('.star-node[data-iid="13"]').click();
         await g.page.waitForSelector("#reader[open]");
         await g.page.locator('[data-close="reader"]').click();
-        await g.page.waitForSelector("#reader[open]", { state: "detached" });
-        await g.page.waitForTimeout(200);
-        const after = await g.page.evaluate(
-          () => document.querySelector(".graph-inner").style.transform,
-        );
-        if (before !== after) throw new Error(`camera changed by reader: ${before} -> ${after}`);
-        await list.context.close();
-        await g.context.close();
-        return { listState };
-      }),
-    );
-
-    cases.push(
-      await caseWrap(run, "prompt-target-stable", async () => {
-        const win = await openReader(13);
-        const page = win.page;
-        await page.locator('[data-reader-tab="relations"]').click();
-        await page
-          .locator("#readerBody button", { hasText: "所属 Map" })
-          .first()
-          .click()
-          .catch(async () => {
-            await page.locator("#readerBody button", { hasText: "被其阻塞 #12" }).click();
-          });
-        await page.waitForFunction(
-          () => !document.querySelector("#readerTitle").textContent.includes("#13"),
-        );
-        await page.locator('[data-reader-tab="prompt"]').click();
-        const heading = await page.locator("#readerBody h3").first().textContent();
-        if (!heading.includes("交接目标：#13")) throw new Error(`target drifted: ${heading}`);
-        const text = await page.locator(".prompt-text").inputValue();
-        if (!text.includes("目标：#13")) throw new Error("payload target drifted");
-        const notice = await page.locator("#readerBody .notice").first().textContent();
-        if (!notice.includes("复制目标仍为 #13"))
-          throw new Error(`stability notice missing: ${notice}`);
-        await win.context.close();
-        return { heading };
-      }),
-    );
-
-    cases.push(
-      await caseWrap(run, "prompt-explicit-retarget", async () => {
-        const win = await openReader(13);
-        const page = win.page;
-        await page.locator('[data-reader-tab="relations"]').click();
-        await page.locator("#readerBody button", { hasText: "被其阻塞 #12" }).first().click();
-        await page.waitForFunction(() =>
-          document.querySelector("#readerTitle").textContent.includes("#12"),
-        );
-        await page.locator('[data-reader-tab="prompt"]').click();
-        await page.locator("#readerBody button", { hasText: "改为当前 Issue #12" }).click();
-        await page.waitForFunction(() =>
-          document.querySelector(".prompt-text").value.includes("目标：#12"),
-        );
-        const text = await page.locator(".prompt-text").inputValue();
-        if (!text.includes("目标：#12 主通道选型与边界裁决"))
-          throw new Error(`retarget payload wrong: ${text.split("\n")[1]}`);
-        if (!text.includes("team/alpha")) throw new Error("project identity missing in payload");
-        await run.screenshot(page, "prompt-retarget.png");
-        await win.context.close();
-        return { firstLines: text.split("\n").slice(0, 4) };
-      }),
-    );
-
-    cases.push(
-      await caseWrap(run, "prompt-sources-and-comments", async () => {
-        const win = await openReader(15);
-        const page = win.page;
-        await page.locator('[data-reader-tab="prompt"]').click();
-        let text = await page.locator(".prompt-text").inputValue();
-        for (const part of [
-          "来源：",
-          "/team/alpha/-/issues/15",
-          "同步时间：",
-          "## 正文",
-          "## 直接关系",
-          "所属Map：#10",
-          "被以下Issue阻塞：#11",
-          "被以下Issue阻塞：#12",
-          "被以下Issue阻塞：#21",
-          "关系来源：阻塞来自 Issue 正文 Blocked by 或 GitLab 原生阻塞；普通关联来自原生 links（无向，不等于阻塞）。",
-        ]) {
-          if (!text.includes(part)) throw new Error(`prompt part missing: ${part}`);
+        await g.page.waitForSelector("#reader:not([open])", { state: "attached" });
+        const camAfter = await g.page.locator("#starStage").getAttribute("style");
+        if (camBefore !== camAfter) {
+          throw new Error(`star-map camera shifted after preview close: ${camBefore} != ${camAfter}`);
         }
-        if (text.includes("## 当前Issue讨论")) throw new Error("discussion must be opt-in");
-        const checkbox = page.locator('#readerBody input[type="checkbox"]');
-        await checkbox.check();
-        await page.waitForTimeout(200);
-        text = await page.locator(".prompt-text").inputValue();
-        if (!text.includes("## 当前Issue讨论") || !text.includes("正式包不依赖主仓源码"))
-          throw new Error("discussion toggle not reflected");
-        await checkbox.uncheck();
-        await page.waitForTimeout(200);
-        text = await page.locator(".prompt-text").inputValue();
-        if (text.includes("## 当前Issue讨论"))
-          throw new Error("discussion not removed after uncheck");
-        await win.context.close();
-        return { length: text.length };
+        await g.context.close();
+        return { trailText, listAfter };
       }),
     );
 
     cases.push(
-      await caseWrap(run, "clipboard-payload", async () => {
-        const win = await openReader(13);
+      await caseWrap(run, "prompt-target-stable-until-retargeted-and-clipboard", async () => {
+        const win = await openFullReader(15);
         const page = win.page;
+
+        // 沿阻塞关系跳到 #12 -> 再点下游 blocks #13：交接目标仍锁定为 #15，直到显式点击「改为当前 Issue #13」
+        await page.locator('[data-header-blocker="12"]').click();
+        await page.waitForFunction(() =>
+          document.querySelector("#readerTitle")?.textContent?.includes("#12"),
+        );
+        await page.locator('[data-header-blocks="13"]').click();
+        await page.waitForFunction(() =>
+          document.querySelector("#readerTitle")?.textContent?.includes("#13"),
+        );
+        await page.waitForFunction(() =>
+          document.querySelector("#readerBody")?.textContent?.includes("已有 clone 不是 API 权限证明。"),
+        );
+
         await page.locator('[data-reader-tab="prompt"]').click();
-        const expected = await page.locator(".prompt-text").inputValue();
+        const promptBefore = await page.locator(".prompt-text").inputValue();
+        if (!promptBefore.includes("目标：#15 ")) {
+          throw new Error(`handoff target drifted during relation browse: ${promptBefore}`);
+        }
+        if (promptBefore.includes("## 当前Issue讨论")) {
+          throw new Error("comments must be excluded from prompt by default");
+        }
+
+        await page.locator("#readerBody button", { hasText: "改为当前 Issue #13" }).click();
+        await page.waitForFunction(() =>
+          document.querySelector(".prompt-text")?.value?.includes("目标：#13 "),
+        );
+
+        await page.locator("#promptIncludeComments").check();
+        await page.waitForFunction(() =>
+          document.querySelector(".prompt-text")?.value?.includes("已有 clone 不是 API 权限证明。"),
+        );
+
         await page.locator("#readerBody button", { hasText: "复制 prompt" }).click();
         await page.waitForFunction(() =>
-          document.querySelector("#readerStatus").textContent.includes("已复制"),
+          document.querySelector("#readerStatus")?.textContent?.includes("prompt 已复制"),
         );
-        const clipboard = await page.evaluate(() => navigator.clipboard.readText());
-        // Windows 系统剪贴板会把部分换行规范为 CRLF；按规范化换行比较内容一致。
-        const normalize = (t) => t.split("\r\n").join("\n");
-        if (normalize(clipboard) !== normalize(expected)) {
-          run.addText(
-            "clipboard-mismatch.txt",
-            `CLIPBOARD:
-${clipboard}
-
-EXPECTED:
-${expected}`,
-          );
-          throw new Error(
-            `clipboard payload mismatch (${clipboard.length} vs ${expected.length} chars)`,
-          );
+        const expectedPayload = await page.locator(".prompt-text").inputValue();
+        const clipPrompt = await page.evaluate(() => navigator.clipboard.readText());
+        if (clipPrompt.replace(/\r\n/g, "\n") !== expectedPayload.replace(/\r\n/g, "\n")) {
+          throw new Error(`clipboard prompt mismatch (${clipPrompt.length} vs ${expectedPayload.length})`);
         }
-        // 复制链接
+
         await page.locator("#copyLink").click();
         await page.waitForFunction(() =>
-          document.querySelector("#readerStatus").textContent.includes("链接已复制"),
+          document.querySelector("#readerStatus")?.textContent?.includes("链接已复制"),
         );
         const link = await page.evaluate(() => navigator.clipboard.readText());
         const parsed = new URL(link);
         if (
           parsed.searchParams.get("project") !== "101" ||
           parsed.searchParams.get("issue") !== "13"
-        )
-          throw new Error(`share link wrong: ${link}`);
-        run.addJson("clipboard-sample.json", {
-          payloadHead: expected.split("\n").slice(0, 8),
-          link,
-        });
+        ) {
+          throw new Error(`copied deep link mismatch: ${link}`);
+        }
+
+        await run.screenshot(page, "reader-handoff-prompt.png");
         await win.context.close();
-        return { link, payloadChars: expected.length };
+        return { link, promptChars: expectedPayload.length };
       }),
     );
   } finally {

@@ -245,8 +245,8 @@ function fitStarMapCamera(
 ): Camera {
   const contentW = Math.max(240, bounds.maxX - bounds.minX);
   const contentH = Math.max(200, bounds.maxY - bounds.minY);
-  const vw = Math.max(320, viewportWidth - 36);
-  const vh = Math.max(260, viewportHeight - 36);
+  const vw = Math.max(180, viewportWidth - 84);
+  const vh = Math.max(140, viewportHeight - 84);
   const z = clampZoom(Math.min(1.25, Math.min(vw / contentW, vh / contentH)));
   const cx = (bounds.minX + bounds.maxX) / 2;
   const cy = (bounds.minY + bounds.maxY) / 2;
@@ -541,6 +541,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     }
   });
 
+  updateHudAndHighlight(activeIid);
   const rect = sky.getBoundingClientRect();
   const vw = rect.width || root.clientWidth || 760;
   const vh = rect.height || Math.max(420, window.innerHeight - 250);
@@ -558,8 +559,8 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     sky.dataset.zoom = String(camera.z);
     sky.dataset.panX = String(camera.x);
     sky.dataset.panY = String(camera.y);
-    ctx.state.cameras[camKey] = { ...camera };
     if (persist) {
+      ctx.state.cameras[camKey] = { ...camera };
       ctx.save();
       ctx.persistHistory();
     }
@@ -583,9 +584,12 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     zoomAround(1 / 1.35, r.width / 2, r.height / 2);
   };
   resetBtn.onclick = () => {
+    delete ctx.state.cameras[camKey];
     const r = sky.getBoundingClientRect();
     camera = fitStarMapCamera(layout.bounds, r.width || vw, r.height || vh);
-    applyCamera(true);
+    applyCamera(false);
+    ctx.save();
+    ctx.persistHistory();
   };
 
   sky.addEventListener(
@@ -634,5 +638,4 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
   sky.addEventListener("pointercancel", endDrag);
 
   applyCamera(false);
-  updateHudAndHighlight(activeIid);
 }

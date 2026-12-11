@@ -99,8 +99,9 @@ export async function run({ run, fixtures }) {
       await caseWrap(run, "windows-closed-no-consumer-idle", async () => {
         // A5：全部窗口关闭 → 消费者归零 → no-consumer idle，不轮询。
         const win = await openClockWindow();
-        await resetCounts(mock);
         await win.context.close();
+        await new Promise((r) => setTimeout(r, 80));
+        await resetCounts(mock);
         await new Promise((r) => setTimeout(r, 1500));
         const counts = (await requestCounts(mock)).counts;
         const alphaTraffic = Object.entries(counts)
@@ -254,48 +255,62 @@ export async function run({ run, fixtures }) {
 
     cases.push(
       await caseWrap(run, "failure-retains-snapshot", async () => {
-        const win = await openClockWindow();
+        const win = await openApp(browser, backend, {
+          path: "/?project=101&view=list",
+          clock: true,
+          viewport: { width: 760, height: 640 },
+        });
+        await waitForProject(win.page, 101);
+        await waitForRecords(win.page, { min: 10 });
         const page = win.page;
-        await page.evaluate(() => {
-          document.querySelector("#mainContent").scrollTop = 130;
-        });
-        await control(mock, "fail", {
-          mode: "network",
-          match: { path: "projects/101" },
-          times: 50,
-        });
-        await page.clock.fastForward(30000);
-        await page.waitForFunction(
-          () => document.querySelector("#syncButton").textContent.includes("离线快照"),
-          null,
-          { timeout: 15000 },
-        );
-        const barText = await page.locator("#updateBar").textContent();
-        if (!barText.includes("连接失败") || !barText.includes("保留最后同步的快照"))
-          throw new Error(`offline bar: ${barText}`);
-        await page.waitForTimeout(400);
-        const state = await page.evaluate(() => ({
-          records: document.querySelectorAll(".record").length,
-          scrollTop: Math.round(document.querySelector("#mainContent").scrollTop),
-        }));
-        if (state.records < 17)
-          throw new Error(`snapshot lost on failure: ${state.records} records`);
-        if (Math.abs(state.scrollTop - 130) > 40)
-          throw new Error(`viewport reset on failure: ${state.scrollTop}`);
-        await run.screenshot(page, "offline-snapshot-retained.png");
-        // 恢复：上游恢复后要么下一轮成功自动解除（heartbeat），要么手动重试成功——两条路都必须回到已同步。
-        await control(mock, "clearFailures");
-        await page
-          .locator("#updateBar button", { hasText: "重试" })
-          .click({ timeout: 3000 })
-          .catch(() => {});
-        await page.waitForFunction(
-          () => document.querySelector("#syncButton").textContent.includes("已同步"),
-          null,
-          { timeout: 15000 },
-        );
-        await win.context.close();
-        return { barText, state };
+        try {
+          await page.locator('[data-filter-status="all"]').click();
+          await waitForRecords(page, { min: 17 });
+          const beforeRecords = await page.locator(".record").count();
+          await page.evaluate(() => {
+            document.querySelector("#mainContent").scrollTop = 130;
+          });
+          await control(mock, "fail", {
+            mode: "network",
+            match: { path: "projects/101" },
+            times: 50,
+          });
+          await page.clock.fastForward(30000);
+          await page.waitForFunction(
+            () => document.querySelector("#syncButton").textContent.includes("离线快照"),
+            null,
+            { timeout: 15000 },
+          );
+          const barText = await page.locator("#updateBar").textContent();
+          if (!barText.includes("连接失败") || !barText.includes("保留最后同步的快照"))
+            throw new Error(`offline bar: ${barText}`);
+          await page.waitForTimeout(400);
+          const state = await page.evaluate(() => ({
+            records: document.querySelectorAll(".record").length,
+            scrollTop: Math.round(document.querySelector("#mainContent").scrollTop),
+          }));
+          if (beforeRecords < 17 || state.records !== beforeRecords)
+            throw new Error(
+              `snapshot lost on failure: ${state.records} != ${beforeRecords} records`,
+            );
+          if (Math.abs(state.scrollTop - 130) > 40)
+            throw new Error(`viewport reset on failure: ${state.scrollTop}`);
+          await run.screenshot(page, "offline-snapshot-retained.png");
+          await control(mock, "clearFailures");
+          await page
+            .locator("#updateBar button", { hasText: "重试" })
+            .click({ timeout: 3000 })
+            .catch(() => {});
+          await page.waitForFunction(
+            () => document.querySelector("#syncButton").textContent.includes("已同步"),
+            null,
+            { timeout: 15000 },
+          );
+          return { barText, state };
+        } finally {
+          await control(mock, "clearFailures").catch(() => {});
+          await win.context.close().catch(() => {});
+        }
       }),
     );
 
@@ -319,6 +334,8 @@ export async function run({ run, fixtures }) {
         );
         await run.screenshot(page, "pending-changes.png");
         // prompt 的同步时间随批次加载更新为新水位
+        await page.locator('[data-filter-status="all"]').click();
+        await page.waitForSelector('.record[data-iid="12"]');
         await page.locator(".record .title", { hasText: "#12" }).first().click();
         await page.waitForSelector("#reader[open]");
         await page.locator('[data-reader-tab="prompt"]').click();
@@ -329,7 +346,7 @@ export async function run({ run, fixtures }) {
         if (before.includes(afterTime.slice(0, 5)))
           throw new Error(`sync time not advanced: ${before} -> ${syncLine}`);
         if (!promptText.includes("阅读版本的正文更新载荷。"))
-          throw new Error("updated body not in payload");
+          throw new Error(`updated body not in payload: ${promptText}`);
         await win.context.close();
         return { syncLine };
       }),

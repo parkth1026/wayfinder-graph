@@ -701,12 +701,16 @@ function buildBillboardRow(
   iidSpan.className = "record-iid";
   iidSpan.textContent = `#${node.iid}`;
 
+  const titleTextSpan = document.createElement("span");
+  titleTextSpan.className = "record-title-copy";
+  titleTextSpan.textContent = node.title;
+
   const titleBtn = document.createElement("button");
   titleBtn.type = "button";
   titleBtn.dataset.slot = "button";
   titleBtn.className = "record-open-btn title";
   titleBtn.dataset.rowOpen = String(node.iid);
-  titleBtn.textContent = node.title;
+  titleBtn.append(iidSpan, document.createTextNode(" "), titleTextSpan);
   titleBtn.onclick = (ev) => {
     ev.stopPropagation();
     void openReader(ctx, node.iid, {
@@ -715,7 +719,7 @@ function buildBillboardRow(
     });
   };
 
-  head.append(iidSpan, titleBtn);
+  head.append(titleBtn);
 
   if (node.isAncestorContext && !node.isHit) {
     const ctxBadge = document.createElement("span");
@@ -1116,10 +1120,21 @@ function applyDetectedChanges(changes: NonNullable<AppContext["pendingChanges"]>
   }
   ctx.pendingChanges = changes;
   const updatedIds = new Set(changes.updated);
-  if (state.reader && updatedIds.has(state.reader.id)) {
-    state.reader.updatePending = true;
-    ctx.readerEnvelopeCache.delete(`${state.projectId}:${state.reader.id}`);
-    void renderReader(ctx, { autoSelectInitialGroup: false });
+  for (const id of updatedIds) {
+    ctx.readerEnvelopeCache.delete(`${state.projectId}:${id}`);
+  }
+  if (state.reader) {
+    for (const item of state.reader.trail) {
+      if (updatedIds.has(item.id)) {
+        item.updatePending = true;
+        ctx.readerEnvelopeCache.delete(`${state.projectId}:${item.id}`);
+      }
+    }
+    if (updatedIds.has(state.reader.id)) {
+      state.reader.updatePending = true;
+      ctx.readerEnvelopeCache.delete(`${state.projectId}:${state.reader.id}`);
+      void renderReader(ctx, { autoSelectInitialGroup: false });
+    }
   }
   renderUpdates();
 }
@@ -1201,7 +1216,7 @@ function renderUpdates(): void {
     const code = ctx.lastSyncError?.code ?? "";
     bar.append(
       document.createTextNode(
-        `上游暂不可达${code ? `（${code}）` : ""} · 已保留本地快照，草稿不会自动提交。 `,
+        `连接失败${code ? `（${code}）` : ""} · 保留最后同步的快照，阅读位置不变；草稿不会自动提交。 `,
       ),
       createButton("重试同步", () => void syncNow("manual"), "small"),
     );
