@@ -1,0 +1,402 @@
+<!-- 确认版·锁定 | 用户确认：2026-12-11T00:15:00Z | 执行 Agent 改的是产品，不是这份对照物 -->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wayfinder 产品体验确认版对照 Mock (v1)</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --subtle: #f6f8fa;
+    --border: #d0d7de;
+    --ink: #1f2328;
+    --muted: #656d76;
+    --accent: #eb6c36;
+    --accent-tint: #fdf1ec;
+    --blue: #0969da;
+    --danger: #cf222e;
+    --danger-bg: #ffebe9;
+    --open: #1a7f37;
+    --closed: #8250df;
+    --font-ui: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--font-ui); background: #eef1f5; color: var(--ink); font-size: 13px; line-height: 1.45; }
+  .banner { background: #24292f; color: #fff; padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+  .banner strong { font-size: 14px; }
+  .banner .controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .banner button { background: #32383f; color: #fff; border: 1px solid #57606a; border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
+  .banner button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); font-weight: 600; }
+  .legend { background: var(--accent-tint); border-bottom: 1px solid #f2b79c; padding: 6px 16px; font-size: 12px; color: #6e2b0e; display: flex; gap: 16px; flex-wrap: wrap; }
+  .changed { outline: 2px solid var(--accent); outline-offset: 2px; background: var(--accent-tint) !important; position: relative; }
+  .changed-badge { display: inline-block; background: var(--accent); color: #fff; font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 99px; margin-left: 6px; vertical-align: middle; }
+  .frame { margin: 14px auto; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; box-shadow: 0 6px 24px rgba(31,35,40,.08); transition: width .15s ease; }
+  .frame.half { width: 760px; max-width: calc(100vw - 16px); }
+  .frame.wide { width: 1220px; max-width: calc(100vw - 16px); }
+  .topbar { padding: 10px 14px; background: var(--subtle); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .tabs { display: inline-flex; gap: 4px; background: #eaeef2; padding: 3px; border-radius: 6px; }
+  .tabs button { border: 0; background: transparent; padding: 4px 10px; border-radius: 5px; cursor: pointer; font-size: 12px; color: var(--ink); }
+  .tabs button[aria-pressed="true"] { background: #fff; font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .filters { padding: 10px 14px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
+  .filter-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  input[type="search"], select { border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font-size: 12px; background: #fff; }
+  input[type="search"] { flex: 1; min-width: 180px; }
+  .btn { border: 1px solid var(--border); background: #fff; color: var(--ink); border-radius: 6px; padding: 4px 9px; font-size: 12px; cursor: pointer; }
+  .btn:hover { background: var(--subtle); }
+  .presets { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; font-size: 12px; color: var(--muted); }
+  .tag { display: inline-flex; align-items: center; gap: 3px; border-radius: 99px; padding: 1px 8px; font-size: 11px; font-weight: 600; border: 1px solid transparent; cursor: pointer; }
+  .tag[aria-pressed="true"] { box-shadow: 0 0 0 2px #1f2328; }
+  .t-map { background: #fef3c7; color: #78350f; border-color: #f59e0b; }
+  .t-task { background: #f3e8ff; color: #581c87; border-color: #c084fc; }
+  .t-grilling { background: #fce7f3; color: #831843; border-color: #f472b6; }
+  .t-research { background: #ccfbf1; color: #134e4a; border-color: #2dd4bf; }
+  .t-proto { background: #e0f2fe; color: #0c4a6e; border-color: #38bdf8; }
+  .t-rfa { background: #dcfce7; color: #14532d; border-color: #4ade80; }
+  .t-triage { background: #ffedd5; color: #7c2d12; border-color: #fb923c; }
+  .t-wontfix { background: #f3f4f6; color: #374151; border-color: #9ca3af; }
+  .workspace { display: flex; min-height: 500px; position: relative; }
+  .main-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .summary-bar { padding: 8px 14px; background: var(--subtle); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted); }
+  .board { flex: 1; overflow-y: auto; }
+  .row { padding: 9px 14px; border-bottom: 1px solid #eaeef2; display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+  .row:hover { background: #f6f8fa; }
+  .row.path-only { background: #fafbfc; opacity: .88; }
+  .row.selected { background: #ddf4ff; }
+  .indent-1 { padding-left: 34px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 4px; flex-shrink: 0; border: 2px solid var(--open); }
+  .dot.closed { border-color: var(--closed); background: var(--closed); }
+  .row-body { flex: 1; min-width: 0; }
+  .row-title { font-weight: 600; color: var(--ink); font-size: 13px; margin-bottom: 3px; }
+  .row-meta { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; font-size: 11px; color: var(--muted); }
+  .pill-path { background: #eaeef2; color: #57606a; border-radius: 4px; padding: 0 5px; font-size: 10px; }
+  .pill-hit { background: #ddf4ff; color: #0969da; border-radius: 4px; padding: 0 5px; font-size: 10px; font-weight: 600; }
+  .dep-btn { border: 1px solid #ff8182; background: var(--danger-bg); color: var(--danger); border-radius: 99px; padding: 0 7px; font-size: 11px; font-family: var(--font-mono); cursor: pointer; }
+  .dep-btn.out { border-color: #d4a72c; background: #fff8c5; color: #7d4e00; }
+  .toggle-btn { border: 1px solid var(--border); background: #fff; border-radius: 4px; padding: 0 6px; font-size: 11px; cursor: pointer; color: var(--ink); }
+  .drawer { width: 440px; max-width: 100%; border-left: 1px solid var(--border); background: #fff; display: flex; flex-direction: column; }
+  .frame.half .drawer { position: absolute; inset: 0 0 0 88px; width: auto; box-shadow: -8px 0 24px rgba(0,0,0,.15); z-index: 5; }
+  .drawer.full { position: absolute; inset: 0; width: 100%; border-left: 0; z-index: 6; background: #0d1117; color: #e6edf3; }
+  .drawer.full .drawer-head, .drawer.full .issue-nav { background: #161b22; border-color: #30363d; color: #e6edf3; }
+  .drawer.full .btn { background: #21262d; color: #e6edf3; border-color: #30363d; }
+  .drawer-head { padding: 10px 14px; background: var(--subtle); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .drawer-body { padding: 14px; overflow-y: auto; flex: 1; }
+  .issue-nav { border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin-bottom: 12px; background: var(--subtle); }
+  .issue-nav-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 5px 6px; border-radius: 5px; cursor: pointer; }
+  .issue-nav-row:hover { background: rgba(9,105,218,.08); }
+  .star-box { flex: 1; background: #0f172a; color: #e2e8f0; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .star-canvas { flex: 1; min-height: 360px; width: 100%; border: 1px solid #334155; border-radius: 8px; background: radial-gradient(circle at 30% 30%, #1e293b, #0f172a); }
+  .empty { padding: 32px 16px; text-align: center; color: var(--muted); }
+  .mono { font-family: var(--font-mono); }
+</style>
+</head>
+<body>
+<div class="banner">
+  <strong>Wayfinder 只读阅读原型 — 确认版对照 Mock (v1)</strong>
+  <div class="controls">
+    <button id="v-half" aria-pressed="true">760px 半屏</button>
+    <button id="v-wide" aria-pressed="false">1220px 宽屏</button>
+    <button id="p-gh" aria-pressed="true">GitHub 样本</button>
+    <button id="p-gl" aria-pressed="false">GitLab 样本</button>
+  </div>
+</div>
+<div class="legend">
+  <span><strong>橙框标注 (.changed)</strong>：1) Q4=A 有搜索或标签筛选时自动展开命中路径，清除条件恢复筛选前折叠态；2) C1 取消单 Issue 局部 Graph，一级入口仅留 Billboard + 项目星图，单 Issue 关系归顶部 Issue 导航。</span>
+</div>
+
+<div class="frame half" id="frame">
+  <div class="topbar">
+    <div><strong id="repo-name">parkth1026/parking-agents</strong> <span class="mono" style="color:var(--muted);font-size:11px">只读快照 · 讨论按需在线</span></div>
+    <div class="tabs changed" title="C1：仅保留 Billboard 与项目级星图，取消单 Issue 局部 Graph">
+      <button id="tab-board" aria-pressed="true">Billboard</button>
+      <button id="tab-graph" aria-pressed="false">Graph (项目星图)</button>
+      <span class="changed-badge">C1 无单单小图</span>
+    </div>
+  </div>
+
+  <div class="filters">
+    <div class="filter-row">
+      <input id="q" type="search" placeholder="试试输入 lease 看 Q4 自动展开，再点清除条件恢复…">
+      <select id="status">
+        <option value="open" selected>未关闭</option>
+        <option value="closed">已关闭</option>
+        <option value="all">状态：全部</option>
+      </select>
+      <select id="workflow" title="C3：仅 GitHub 有原生工作流时显示，GitLab 隐藏">
+        <option value="all">原生工作流：全部</option>
+        <option value="Todo">Todo</option>
+        <option value="In progress">In progress</option>
+      </select>
+      <select id="tagMatch" title="多标签默认 OR">
+        <option value="any" selected>标签：OR（满足任一）</option>
+        <option value="all">标签：AND（满足全部）</option>
+      </select>
+      <button class="btn" id="clear">清除条件</button>
+    </div>
+    <div class="presets">
+      <span>Wayfinder 快捷标签</span>
+      <button class="tag t-map" data-tag="wayfinder:map" aria-pressed="false">◆ map</button>
+      <button class="tag t-task" data-tag="wayfinder:task" aria-pressed="false">task</button>
+      <button class="tag t-grilling" data-tag="wayfinder:grilling" aria-pressed="false">grilling</button>
+      <button class="tag t-research" data-tag="wayfinder:research" aria-pressed="false">research</button>
+      <button class="tag t-proto" data-tag="wayfinder:prototype" aria-pressed="false">prototype</button>
+      <button class="tag t-rfa" data-tag="ready-for-agent" aria-pressed="false">ready-for-agent</button>
+    </div>
+  </div>
+
+  <div class="workspace">
+    <div class="main-pane" id="main"></div>
+    <aside class="drawer" id="drawer" hidden></aside>
+  </div>
+</div>
+
+<script>
+const DATA = {
+  github: {
+    repo: 'parkth1026/parking-agents',
+    hasWorkflow: true,
+    issues: [
+      { id: 100, parent: null, status: 'open', workflow: 'In progress', title: 'AES Worktree Board 协同编排总图', tags: ['wayfinder:map'], blockedBy: [], blocks: [], source: 'GitHub 原生父子', body: '总图记录工单编排、租约与出站队列。子单包含 #119、#126、#141。' },
+      { id: 119, parent: 100, status: 'open', workflow: 'Todo', title: 'worker lease 心跳续租与超时回收', tags: ['wayfinder:task', 'ready-for-agent'], blockedBy: [], blocks: [], source: 'GitHub 原生父项 #100', body: '验证输入 lease 搜索时自动展开 #100 并直接命中 #119。' },
+      { id: 126, parent: 100, status: 'open', workflow: 'In progress', title: '通用出站事件与确认回执契约', tags: ['wayfinder:task', 'needs-triage'], blockedBy: [], blocks: [141, 134], source: 'GitHub 原生依赖', body: '本单阻塞 #141 与 #134；点击下方 blocks 单号可继续多层预览。' },
+      { id: 141, parent: 100, status: 'open', workflow: 'Todo', title: 'Board 出站队列失败重试与状态落盘', tags: ['wayfinder:task', 'ready-for-agent'], blockedBy: [126], blocks: [], source: 'GitHub 原生 blocked-by #126（若正文冲突则同时提示来源差异）', body: '当前受阻于 #126。点击顶部 blocked by #126 可直接预览上游。' },
+      { id: 134, parent: 100, status: 'closed', workflow: 'Done', title: '旧版直连写回清理', tags: ['wayfinder:task'], blockedBy: [126], blocks: [], source: 'GitHub 原生依赖', body: '已关闭下游示例。' },
+      { id: 27, parent: null, status: 'open', workflow: 'Todo', title: '跨仓契约边界与权限核查', tags: ['wayfinder:grilling'], blockedBy: [999], blocks: [], source: 'GitHub 原生依赖（#999 跨仓未收录）', body: '演示不可读外部前置：#999 · 未收录（状态未知），不计为无阻塞。' }
+    ]
+  },
+  gitlab: {
+    repo: 'neon/TWE/aes-agent',
+    hasWorkflow: false,
+    issues: [
+      { id: 66, parent: null, status: 'closed', workflow: null, title: 'Wayfinder Map: 首期工作流基线', tags: ['wayfinder:map'], blockedBy: [], blocks: [], source: '正文 Part of 归属', body: '已关闭 Map，默认在未关闭视图隐藏，切到「已关闭」或直链可见。' },
+      { id: 125, parent: null, status: 'open', workflow: null, title: '发布门禁汇总与状态回传', tags: ['wayfinder:task', 'ready-for-agent'], blockedBy: [128], blocks: [126], source: 'GitLab relation + 正文 Blocked by #128', body: 'GitLab 无原生工作流字段，不伪造 Todo。点 blocked by #128 连续追踪。' },
+      { id: 128, parent: 125, status: 'open', workflow: null, title: '回执签名校验与重试退避', tags: ['wayfinder:task'], blockedBy: [], blocks: [125, 120], source: '正文 Part of #125 / Blocked by', body: '本单阻塞 #125 与 #120。' },
+      { id: 120, parent: 125, status: 'open', workflow: null, title: '看板摘要增量刷新', tags: ['wayfinder:research'], blockedBy: [128], blocks: [], source: '正文 Part of #125 / Blocked by #128', body: '演示多层预览 #125 → #128 → #120 后逐层返回。' }
+    ]
+  }
+};
+
+const TAG_CLASS = {
+  'wayfinder:map': 't-map', 'wayfinder:task': 't-task', 'wayfinder:grilling': 't-grilling',
+  'wayfinder:research': 't-research', 'wayfinder:prototype': 't-proto',
+  'ready-for-agent': 't-rfa', 'needs-triage': 't-triage', 'wontfix': 't-wontfix'
+};
+
+let state = {
+  platform: 'github',
+  view: 'billboard',
+  q: '', status: 'open', workflow: 'all', tags: [], tagMatch: 'any',
+  manualExpanded: new Set(),
+  autoExpanded: null, // Q4=A: active auto-expand snapshot; null when no deep filter active
+  drawerStack: [],
+  fullPage: false
+};
+
+const byId = id => DATA[state.platform].issues.find(i => i.id === id);
+const childrenOf = id => DATA[state.platform].issues.filter(i => i.parent === id);
+const ancestorsOf = id => { const res = []; let cur = byId(id); while (cur && cur.parent != null) { res.push(cur.parent); cur = byId(cur.parent); } return res; };
+const hasDeepFilter = () => Boolean(state.q.trim() || state.tags.length || (DATA[state.platform].hasWorkflow && state.workflow !== 'all'));
+
+function matches(i) {
+  const q = state.q.trim().toLowerCase().replace(/^#/, '');
+  if (q && !`${i.id} ${i.title} ${i.tags.join(' ')}`.toLowerCase().includes(q)) return false;
+  if (state.status !== 'all' && i.status !== state.status) return false;
+  if (DATA[state.platform].hasWorkflow && state.workflow !== 'all' && i.workflow !== state.workflow) return false;
+  if (state.tags.length) {
+    const ok = state.tagMatch === 'all' ? state.tags.every(t => i.tags.includes(t)) : state.tags.some(t => i.tags.includes(t));
+    if (!ok) return false;
+  }
+  return true;
+}
+
+function effectiveExpanded(hits) {
+  // Q4=A: deep filter auto-expands ancestor paths without polluting manualExpanded
+  if (!hasDeepFilter()) return state.manualExpanded;
+  const set = new Set(state.manualExpanded);
+  for (const id of hits) for (const a of ancestorsOf(id)) set.add(a);
+  if (state.autoExpanded) for (const collapsed of state.autoExpanded.collapsedDuringFilter) set.delete(collapsed);
+  return set;
+}
+
+function renderTag(t) { return `<span class="tag ${TAG_CLASS[t] || 't-wontfix'}">${t === 'wayfinder:map' ? '◆ ' : ''}${t}</span>`; }
+
+function render() {
+  const ds = DATA[state.platform];
+  document.getElementById('repo-name').textContent = ds.repo;
+  const wf = document.getElementById('workflow');
+  wf.hidden = !ds.hasWorkflow;
+  document.getElementById('tab-board').setAttribute('aria-pressed', String(state.view === 'billboard'));
+  document.getElementById('tab-graph').setAttribute('aria-pressed', String(state.view === 'graph'));
+  document.querySelectorAll('[data-tag]').forEach(b => b.setAttribute('aria-pressed', String(state.tags.includes(b.dataset.tag))));
+
+  const hits = new Set(ds.issues.filter(matches).map(i => i.id));
+  const retained = new Set(hits);
+  if (hasDeepFilter() || state.status !== 'all') {
+    for (const id of hits) for (const a of ancestorsOf(id)) retained.add(a);
+  }
+  const expanded = effectiveExpanded(hits);
+
+  const main = document.getElementById('main');
+  if (state.view === 'billboard') {
+    const roots = ds.issues.filter(i => i.parent == null && retained.has(i.id));
+    const autoOn = hasDeepFilter();
+    const renderRow = (i, depth) => {
+      const kids = childrenOf(i.id).filter(c => retained.has(c.id));
+      const isExp = expanded.has(i.id);
+      const isHit = hits.has(i.id);
+      const isSelected = state.drawerStack.at(-1) === i.id;
+      const depHtml = i.blockedBy.map(b => `<button class="dep-btn" data-dep="${b}">blocked by #${b}${byId(b) ? '' : ' (未知)'}</button>`).join('') +
+                      i.blocks.map(b => `<button class="dep-btn out" data-dep="${b}">blocks #${b}</button>`).join('');
+      const row = `<div class="row ${depth ? 'indent-1' : ''} ${!isHit ? 'path-only' : ''} ${isSelected ? 'selected' : ''}" data-open="${i.id}">
+        <span class="dot ${i.status === 'closed' ? 'closed' : ''}"></span>
+        <div class="row-body">
+          <div class="row-title">${i.title}</div>
+          <div class="row-meta">
+            <span class="mono">#${i.id}</span>
+            ${kids.length ? `<button class="toggle-btn" data-toggle="${i.id}">${isExp ? '▾' : '▸'} ${kids.length} 个子项</button>` : ''}
+            ${autoOn ? (isHit ? '<span class="pill-hit">筛选命中</span>' : '<span class="pill-path">祖先路径</span>') : ''}
+            ${i.workflow ? `<span class="pill-path">${i.workflow}</span>` : ''}
+            ${depHtml}
+            ${i.tags.map(renderTag).join('')}
+          </div>
+        </div>
+      </div>`;
+      return row + (isExp ? kids.map(c => renderRow(c, depth + 1)).join('') : '');
+    };
+    main.innerHTML = `<div class="summary-bar ${autoOn ? 'changed' : ''}">
+      <span>${autoOn ? `${hits.size} 个事项命中 · 另保留 ${retained.size - hits.size} 个祖先路径节点（已自动展开，清除后恢复原折叠态）` : `${hits.size} 个匹配 · ${roots.length} 个根事项（仅切状态保持根项折叠）`}</span>
+      ${autoOn ? '<span class="changed-badge">Q4 自动展开生效</span>' : ''}
+    </div>
+    <div class="board">${roots.length ? roots.map(r => renderRow(r, 0)).join('') : '<div class="empty"><strong>没有匹配的事项</strong><br>隐藏不代表事项不存在，可清除条件恢复筛选前折叠态。</div>'}</div>`;
+  } else {
+    const visible = ds.issues.filter(matches);
+    const pos = visible.map((i, idx) => ({ i, x: 110 + (idx % 3) * 200, y: 95 + Math.floor(idx / 3) * 140 }));
+    const pById = new Map(pos.map(p => [p.i.id, p]));
+    const lines = [];
+    for (const p of pos) {
+      if (p.i.parent && pById.has(p.i.parent)) {
+        const a = pById.get(p.i.parent);
+        lines.push(`<line x1="${a.x}" y1="${a.y}" x2="${p.x}" y2="${p.y}" stroke="#64748b" stroke-width="1.5"/>`);
+      }
+      for (const b of p.i.blockedBy) if (pById.has(b)) {
+        const a = pById.get(b);
+        lines.push(`<line x1="${a.x}" y1="${a.y}" x2="${p.x}" y2="${p.y}" stroke="#f87171" stroke-width="1.75" stroke-dasharray="4 2"/>`);
+      }
+    }
+    const nodes = pos.map(({ i, x, y }) => {
+      const isMap = i.tags.includes('wayfinder:map');
+      const fill = isMap ? '#f59e0b' : i.tags.includes('wayfinder:task') ? '#c084fc' : '#38bdf8';
+      return `<g data-open="${i.id}" style="cursor:pointer" transform="translate(${x},${y})">
+        ${isMap ? `<polygon points="0,-12 12,0 0,12 -12,0" fill="${fill}" stroke="#fff" stroke-width="1.5"/>` : `<circle r="8" fill="${fill}" stroke="#fff" stroke-width="1.5"/>`}
+        <text y="24" text-anchor="middle" fill="#e2e8f0" font-size="11" font-family="ui-monospace,Consolas,monospace">#${i.id} ${i.title.slice(0, 10)}…</text>
+      </g>`;
+    }).join('');
+    main.innerHTML = `<div class="star-box">
+      <div style="display:flex;justify-content:space-between;font-size:12px"><span><strong>项目级星图 Graph</strong>（与 Billboard 共用筛选条件）</span><span>${visible.length} 个 Issue</span></div>
+      <svg class="star-canvas" viewBox="0 0 640 340">${lines.join('')}${nodes}</svg>
+      <div style="font-size:11px;color:#94a3b8">◆ wayfinder:map 金色菱形 · 实线父子 · 红虚线 blocks · 点星打开右侧预览</div>
+    </div>`;
+  }
+
+  const drawer = document.getElementById('drawer');
+  const curId = state.drawerStack.at(-1);
+  if (!curId) {
+    drawer.hidden = true;
+    drawer.classList.remove('full');
+  } else {
+    const item = byId(curId);
+    const prevId = state.drawerStack.length > 1 ? state.drawerStack.at(-2) : null;
+    const kids = childrenOf(curId);
+    drawer.hidden = false;
+    drawer.classList.toggle('full', state.fullPage);
+    drawer.innerHTML = `<div class="drawer-head">
+      <div style="display:flex;gap:6px;align-items:center">
+        <button class="btn" id="back-list">← Issue 列表</button>
+        ${prevId ? `<button class="btn" id="back-prev">返回 #${prevId}</button>` : ''}
+      </div>
+      <div style="display:flex;gap:6px">
+        <button class="btn" id="toggle-full">${state.fullPage ? '返回预览' : '完整页面'}</button>
+        <button class="btn" id="close-drawer">×</button>
+      </div>
+    </div>
+    <div class="drawer-body">
+      <div class="mono" style="font-size:12px;color:var(--muted)">#${item.id} · ${item.status === 'closed' ? '已关闭' : '未关闭'}${item.workflow ? ' · ' + item.workflow : ''}</div>
+      <h3 style="margin:6px 0 8px;font-size:18px">${item.title}</h3>
+      <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:10px">
+        ${item.tags.map(renderTag).join('')}
+        ${item.blockedBy.map(b => `<button class="dep-btn" data-dep="${b}">blocked by #${b}${byId(b) ? '' : ' · 未收录'}</button>`).join('')}
+        ${item.blocks.map(b => `<button class="dep-btn out" data-dep="${b}">blocks #${b}</button>`).join('')}
+      </div>
+      <div class="issue-nav">
+        <div style="font-weight:600;margin-bottom:6px">Issue 导航（取代单 Issue 小 Graph）</div>
+        <div style="font-size:11px;color:var(--muted);margin-bottom:6px">关系来源：${item.source}</div>
+        ${item.parent ? `<div class="issue-nav-row" data-dep="${item.parent}"><span>↑ 父单 <strong class="mono">#${item.parent}</strong> ${byId(item.parent)?.title || ''}</span></div>` : ''}
+        ${kids.map(k => `<div class="issue-nav-row" data-dep="${k.id}"><span>子单 <strong class="mono">#${k.id}</strong> ${k.title}</span><span>${k.status}</span></div>`).join('')}
+        ${!item.parent && !kids.length && !item.blockedBy.length && !item.blocks.length ? '<div style="font-size:12px;color:var(--muted)">暂无已记录的关系</div>' : ''}
+      </div>
+      <p>${item.body}</p>
+      <div style="margin-top:14px;padding:10px;border:1px dashed var(--border);border-radius:6px;font-size:12px;color:var(--muted)">
+        讨论区（D3）：离线快照不含评论 · 可按需在线读取并标注同步时间。
+      </div>
+    </div>`;
+  }
+}
+
+document.getElementById('v-half').onclick = () => { document.getElementById('frame').className = 'frame half'; document.getElementById('v-half').setAttribute('aria-pressed','true'); document.getElementById('v-wide').setAttribute('aria-pressed','false'); };
+document.getElementById('v-wide').onclick = () => { document.getElementById('frame').className = 'frame wide'; document.getElementById('v-wide').setAttribute('aria-pressed','true'); document.getElementById('v-half').setAttribute('aria-pressed','false'); };
+document.getElementById('p-gh').onclick = () => { state.platform = 'github'; state.drawerStack = []; state.manualExpanded = new Set(); state.autoExpanded = null; document.getElementById('p-gh').setAttribute('aria-pressed','true'); document.getElementById('p-gl').setAttribute('aria-pressed','false'); render(); };
+document.getElementById('p-gl').onclick = () => { state.platform = 'gitlab'; state.drawerStack = []; state.manualExpanded = new Set(); state.autoExpanded = null; document.getElementById('p-gl').setAttribute('aria-pressed','true'); document.getElementById('p-gh').setAttribute('aria-pressed','false'); render(); };
+document.getElementById('tab-board').onclick = () => { state.view = 'billboard'; render(); };
+document.getElementById('tab-graph').onclick = () => { state.view = 'graph'; render(); };
+document.getElementById('q').oninput = e => { state.q = e.target.value; state.autoExpanded = hasDeepFilter() ? { collapsedDuringFilter: new Set() } : null; render(); };
+document.getElementById('status').onchange = e => { state.status = e.target.value; render(); };
+document.getElementById('workflow').onchange = e => { state.workflow = e.target.value; state.autoExpanded = hasDeepFilter() ? { collapsedDuringFilter: new Set() } : null; render(); };
+document.getElementById('tagMatch').onchange = e => { state.tagMatch = e.target.value; render(); };
+document.getElementById('clear').onclick = () => {
+  state.q = ''; state.tags = []; state.tagMatch = 'any'; state.workflow = 'all'; state.status = 'open'; state.autoExpanded = null;
+  document.getElementById('q').value = ''; document.getElementById('status').value = 'open'; document.getElementById('workflow').value = 'all'; document.getElementById('tagMatch').value = 'any';
+  render();
+};
+document.querySelectorAll('[data-tag]').forEach(b => b.onclick = () => {
+  const t = b.dataset.tag;
+  state.tags = state.tags.includes(t) ? state.tags.filter(x => x !== t) : [...state.tags, t];
+  state.autoExpanded = hasDeepFilter() ? { collapsedDuringFilter: new Set() } : null;
+  render();
+});
+document.addEventListener('click', e => {
+  const tog = e.target.closest('[data-toggle]');
+  if (tog) {
+    e.stopPropagation();
+    const id = Number(tog.dataset.toggle);
+    if (hasDeepFilter() && state.autoExpanded) {
+      if (state.autoExpanded.collapsedDuringFilter.has(id)) state.autoExpanded.collapsedDuringFilter.delete(id);
+      else state.autoExpanded.collapsedDuringFilter.add(id);
+    } else {
+      if (state.manualExpanded.has(id)) state.manualExpanded.delete(id); else state.manualExpanded.add(id);
+    }
+    render(); return;
+  }
+  const dep = e.target.closest('[data-dep]');
+  if (dep) {
+    e.stopPropagation();
+    const id = Number(dep.dataset.dep);
+    if (byId(id)) { state.drawerStack.push(id); render(); }
+    return;
+  }
+  const open = e.target.closest('[data-open]');
+  if (open) { state.drawerStack = [Number(open.dataset.open)]; state.fullPage = false; render(); return; }
+  if (e.target.id === 'close-drawer' || e.target.id === 'back-prev') { state.drawerStack.pop(); if (!state.drawerStack.length) state.fullPage = false; render(); }
+  if (e.target.id === 'back-list') { state.drawerStack = []; state.fullPage = false; state.view = 'billboard'; render(); }
+  if (e.target.id === 'toggle-full') { state.fullPage = !state.fullPage; render(); }
+});
+render();
+</script>
+<!--
+本次改动摘要：
+- 新增：Q4=A 搜索词/标签/工作流筛选时自动展开通向命中子项的祖先路径，清除条件后恢复筛选前手动折叠态（不污染 manualExpanded）。
+- 移除：C1 取消单 Issue 局部 Graph 入口，一级视图只留 Billboard 与项目级星图 Graph，单 Issue 关系收归顶部 Issue 导航。
+- 不变：GitHub 视觉风格 + GitLab 右侧浮窗/完整页/一键回列表交互；5 个 Matt 分诊标签与 wayfinder:* 固定色卡（map 金色菱形）；英文 blocked by / blocks 多层点击预览；共享筛选栏默认 open 与 OR；双平台关系来源与不可读外部单显式提示；不新增写回 UI、自定义命名视图与 Hub 外壳。
+-->
+</body>
+</html>

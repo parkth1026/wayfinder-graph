@@ -1,0 +1,148 @@
+{
+  "schema_version": 1,
+  "slug": "2026-12-11-product-experience-and-prototype",
+  "created_at": "2026-12-11T15:20:28Z",
+  "updated_at": "2026-12-11T17:28:09Z",
+  "original_request": "把不确定的赶紧收敛， 同时 快速确定 原型？",
+  "goal_oneline": "定版只读产品体验原型（补齐筛选自动展开与清理单 Issue 局部 Graph），修订 GLOSSARY.md，并按依赖顺序回写关闭 Map #1 全部 6 张决策票",
+  "target": null,
+  "stage": "3-contract",
+  "next_action": "产品体验契约与 Map #1 已全绿结案（4/4 PASS），转入正式产品实施契约阶段",
+  "stage_gates": {
+    "1-interview": {
+      "status": "done",
+      "closed_at": "2026-12-11T15:37:31Z",
+      "self_assessment": {
+        "意图": "已定",
+        "结果": "已定",
+        "边界": "已定",
+        "约束": "已定",
+        "现状": "已定"
+      }
+    },
+    "2-prototype": {
+      "status": "done",
+      "closed_at": "2026-12-11T15:41:39Z",
+      "artifacts_confirmed": [
+        "mock",
+        "behavior",
+        "diagram"
+      ]
+    },
+    "3-contract": {
+      "status": "done",
+      "closed_at": "2026-12-11T17:28:09Z"
+    }
+  },
+  "validation": {
+    "status": "valid",
+    "ac_count": 4,
+    "warnings": [],
+    "ran_at": "2026-12-11T17:27:55Z",
+    "verify_tiers": {
+      "A": 4,
+      "B": 0,
+      "C": 0,
+      "D": 0
+    }
+  },
+  "blocked": [],
+  "residual_risk": null,
+  "status": "ready",
+  "delivery": {
+    "schema_version": 1,
+    "files": [
+      {
+        "path": "1-interview/context.md",
+        "role": "requirement",
+        "sha256": "2754f8e9e961db44a95822f6bcbe092fcd54c9de7cfdc533b99504a24094e62a"
+      },
+      {
+        "path": "1-interview/rounds.jsonl",
+        "role": "decision",
+        "sha256": "239172e0a751c03889644ce3fa1a41ce59facdea12bfc2d04b4a16f3db64835d"
+      },
+      {
+        "path": "2-prototype/behavior.md",
+        "role": "prototype",
+        "sha256": "89b3ef29eb1a97d55b6d8d0210c02e7c7a94afdf2cc7e042bb63a92bbe202680"
+      },
+      {
+        "path": "2-prototype/diagram.html",
+        "role": "prototype",
+        "sha256": "363f4183ad0aad27fe1b09a24c2963c26076a2bde55bc338729cd9b511e5393b"
+      },
+      {
+        "path": "2-prototype/impact-surface.md",
+        "role": "prototype",
+        "sha256": "5986d3cea12f203671507409c91408ae32193aba67ff9b5fa34f50abb5b8d837"
+      },
+      {
+        "path": "2-prototype/mock.html",
+        "role": "prototype",
+        "sha256": "93c3c7472a115f6376b1921d0827cb40a846189b5606f49bdc22b1e17cad15f3"
+      },
+      {
+        "path": "3-contract/contract.md",
+        "role": "contract",
+        "sha256": "a2a905b1b4a3a897248adc1d40ad0baf51cfb65ffca52fe5e8f264893b210d66"
+      },
+      {
+        "path": "3-contract/verify-prototype.mjs",
+        "role": "verification",
+        "sha256": "336659e51bdd701212482624ff3084700637dfd8361fcfa2848b4c58de42807e"
+      },
+      {
+        "path": "dossier.html",
+        "role": "derived"
+      },
+      {
+        "path": "manifest.json",
+        "role": "state"
+      }
+    ],
+    "excluded": [
+      {
+        "path": "2-prototype/drafts/v1-behavior.md",
+        "reason": "已被确认版 2-prototype/behavior.md 替代，原件保留"
+      },
+      {
+        "path": "2-prototype/drafts/v1-diagram.html",
+        "reason": "已被确认版 2-prototype/diagram.html 替代，原件保留"
+      },
+      {
+        "path": "2-prototype/drafts/v1-mock.html",
+        "reason": "已被确认版 2-prototype/mock.html 替代，原件保留"
+      }
+    ],
+    "repository_inputs": [
+      {
+        "source": "3-contract/contract.md",
+        "path": "docs/agents/domain.md",
+        "sha256": "f7bdccd82e21da5b74662c765f3c0c31f7d416cfd0bca06525157e4f49733449",
+        "commit": "7a684ab495bcab8950db29a96b022b3a32d3941c",
+        "gitPath": "docs/agents/domain.md",
+        "blob_sha256": "f7bdccd82e21da5b74662c765f3c0c31f7d416cfd0bca06525157e4f49733449",
+        "checkout_eol": "identity"
+      },
+      {
+        "source": "3-contract/contract.md",
+        "path": "docs/agents/fixtures.md",
+        "sha256": "34c077602a82ca9c459e3308119618dba4a0e889c132fd22f279ea677bbe9a76",
+        "commit": "7a684ab495bcab8950db29a96b022b3a32d3941c",
+        "gitPath": "docs/agents/fixtures.md",
+        "blob_sha256": "34c077602a82ca9c459e3308119618dba4a0e889c132fd22f279ea677bbe9a76",
+        "checkout_eol": "identity"
+      },
+      {
+        "source": "3-contract/contract.md",
+        "path": "docs/agents/triage-labels.md",
+        "sha256": "ae512af838c78b8750471c42cd2b20fa32319553e61d84c9a23d171b40ce14aa",
+        "commit": "7a684ab495bcab8950db29a96b022b3a32d3941c",
+        "gitPath": "docs/agents/triage-labels.md",
+        "blob_sha256": "ae512af838c78b8750471c42cd2b20fa32319553e61d84c9a23d171b40ce14aa",
+        "checkout_eol": "identity"
+      }
+    ]
+  }
+}
