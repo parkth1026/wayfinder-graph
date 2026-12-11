@@ -1,0 +1,540 @@
+// v2 缓存优先 Query 应用服务与系统边界映射（ADR-0001 / ADR-0002）。
+// 铁律：Query 只读本地已提交快照并立即返回，绝不在读请求内阻塞等待上游网络。
+import type {
+  AccessContextRef,
+  ApiErrorPayload,
+  BillboardQueryData,
+  CommentItemDto,
+  IssueReaderQueryData,
+  Platform,
+  ProjectRecord,
+  ProjectStarMapData,
+  QueryEnvelope,
+  RefreshHandle,
+  ResourcePermissionState,
+  ResourceRefreshState,
+  ResourceState,
+  UnresolvedLocator,
+} from "../../shared/types.ts";
+import {
+  buildDomainGraph,
+  deriveCapabilityMatrix,
+  DomainValidationError,
+  queryBillboard,
+  queryIssueNavigation,
+  queryProjectStarMap,
+} from "../domain/kernel.ts";
+import type { DomainEdgeInput, DomainIssueInput, DomainProjectInput } from "../domain/kernel.ts";
+import { errors } from "./errors.ts";
+import type { ApiError } from "./errors.ts";
+import type { ExternalLink, IssueEntry } from "./model.ts";
+import type { ProjectStore } from "./store.ts";
+
+export function toBoundaryApiError(err: unknown): ApiError {
+  if (err instanceof DomainValidationError) {
+    return errors.badRequest(err.message);
+  }
+  if (err instanceof Error && "status" in err && "code" in err) {
+    return err as ApiError;
+  }
+  throw err;
+}
+
+function normalizeHost(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).host.toLowerCase();
+  } catch {
+    return baseUrl.replace(/^https?:\/\//i, "").replace(/\/.*$/, "").toLowerCase();
+  }
+}
+
+export function buildAccessContextRef(params: {
+  backendId: string;
+  platform: Platform;
+  baseUrl: string;
+  principalId: string | number | null;
+  authGeneration?: number;
+}): AccessContextRef {
+  return {
+    bindingId: params.backendId,
+    platform: params.platform,
+    host: normalizeHost(params.baseUrl),
+    principalId: params.principalId != null ? String(params.principalId) : null,
+    authGeneration: params.authGeneration ?? 1,
+  };
+}
+
+function classifyExternalLinks(
+  platform: Platform,
+  links: readonly ExternalLink[],
+): {
+  unknownBlockers: UnresolvedLocator[];
+  unknownBlocks: UnresolvedLocator[];
+  unknownRelates: UnresolvedLocator[];
+} {
+  const unknownBlockers: UnresolvedLocator[] = [];
+  const unknownBlocks: UnresolvedLocator[] = [];
+  const unknownRelates: UnresolvedLocator[] = [];
+
+  for (const link of links) {
+    if (link.state === "closed") continue;
+    const displayNumber = Number(link.number ?? link.iid ?? 0);
+    if (!Number.isSafeInteger(displayNumber) || displayNumber <= 0) continue;
+    const projectLocator =
+      link.repoUrl ?? (link.projectId != null ? String(link.projectId) : "external");
+    const webUrl = link.htmlUrl ?? link.sourceUrl ?? null;
+
+    if (platform === "github") {
+      if (link.kind === "blocked-by") {
+        unknownBlockers.push({
+          platform,
+          projectLocator,
+          displayNumber,
+          webUrl,
+          reason: "cross-project",
+          evidence: `GitHub 跨仓库阻塞 ${projectLocator}#${displayNumber}`,
+        });
+      } else if (link.kind === "blocking") {
+        unknownBlocks.push({
+          platform,
+          projectLocator,
+          displayNumber,
+          webUrl,
+          reason: "cross-project",
+          evidence: `GitHub 跨仓库下游 ${projectLocator}#${displayNumber}`,
+        });
+      }
+    } else {
+      const lt = link.linkType ?? "relates_to";
+      if (lt === "is_blocked_by" || lt === "blocked_by") {
+        unknownBlockers.push({
+          platform,
+          projectLocator,
+          displayNumber,
+          webUrl,
+          reason: "cross-project",
+          evidence: `GitLab 跨项目阻塞 ${projectLocator}#${displayNumber}`,
+        });
+      } else if (lt === "blocks") {
+        unknownBlocks.push({
+          platform,
+          projectLocator,
+          displayNumber,
+          webUrl,
+          reason: "cross-project",
+          evidence: `GitLab 跨项目下游 ${projectLocator}#${displayNumber}`,
+        });
+      } else {
+        unknownRelates.push({
+          platform,
+          projectLocator,
+          displayNumber,
+          webUrl,
+          reason: "cross-project",
+          evidence: `GitLab 跨项目关联 ${projectLocator}#${displayNumber}`,
+        });
+      }
+    }
+  }
+
+  return { unknownBlockers, unknownBlocks, unknownRelates };
+}
+
+/** 将 ProjectStore 已提交快照无损映射为纯领域输入。 */
+export function fromProjectStore(
+  store: ProjectStore,
+  project: ProjectRecord | null,
+  platform: Platform,
+): DomainProjectInput {
+  const entries = store.issues();
+  const entryById = new Map<number, IssueEntry>(entries.map((e) => [e.iid, e]));
+  const edges: DomainEdgeInput[] = [];
+
+  // 反推 nativeChildren -> nativeParent（防止父项已采 sub-issues 而子项尚未单独回填 nativeParent）
+  const inferredNativeParent = new Map<number, number>();
+  for (const entry of entries) {
+    for (const childIid of entry.nativeChildren ?? []) {
+      if (entryById.has(childIid) && !inferredNativeParent.has(childIid)) {
+        inferredNativeParent.set(childIid, entry.iid);
+      }
+    }
+  }
+
+  for (const [a, b] of store.relatesPairs()) {
+    if (entryById.has(a) && entryById.has(b)) {
+      edges.push({
+        from: a,
+        to: b,
+        kind: "relates",
+        source: "native-links",
+        evidence:
+          platform === "github"
+            ? "GitHub 原生关联（relates）"
+            : "GitLab 原生关联（relates_to）",
+      });
+    }
+  }
+
+  const domainIssues: DomainIssueInput[] = entries.map((entry) => {
+    const nativeBlockedBy: DomainIssueInput["nativeBlockedBy"] = [];
+    const unknownFromTypedLinks: UnresolvedLocator[] = [];
+    const unknownBlocksFromTypedLinks: UnresolvedLocator[] = [];
+
+    for (const link of entry.nativeLinks ?? []) {
+      if (link.linkType === "is_blocked_by" || link.linkType === "blocked_by") {
+        const ev =
+          platform === "github"
+            ? `GitHub 原生依赖 blocked by #${link.iid}`
+            : `GitLab 原生阻塞 blocked by #${link.iid}`;
+        if (entryById.has(link.iid)) {
+          nativeBlockedBy.push({
+            blockerIid: link.iid,
+            source: platform === "github" ? "native-dependencies" : "native-links",
+            evidence: ev,
+          });
+        } else {
+          unknownFromTypedLinks.push({
+            platform,
+            projectLocator: project?.path ?? store.projectId,
+            displayNumber: link.iid,
+            reason: "not-loaded",
+            evidence: ev,
+          });
+        }
+      } else if (link.linkType === "blocks") {
+        const ev =
+          platform === "github"
+            ? `GitHub 原生依赖 #${entry.iid} blocks #${link.iid}`
+            : `GitLab 原生阻塞 #${entry.iid} blocks #${link.iid}`;
+        if (entryById.has(link.iid)) {
+          edges.push({
+            from: entry.iid,
+            to: link.iid,
+            kind: "blocks",
+            source: platform === "github" ? "native-dependencies" : "native-links",
+            evidence: ev,
+          });
+        } else {
+          unknownBlocksFromTypedLinks.push({
+            platform,
+            projectLocator: project?.path ?? store.projectId,
+            displayNumber: link.iid,
+            reason: "not-loaded",
+            evidence: ev,
+          });
+        }
+      }
+    }
+
+    const ext = classifyExternalLinks(platform, entry.externalLinks ?? []);
+    const nativeParent = entry.nativeParent ?? inferredNativeParent.get(entry.iid) ?? null;
+    const webUrl =
+      entry.webUrl ||
+      (project?.webUrl
+        ? platform === "github"
+          ? `${project.webUrl.replace(/\/$/, "")}/issues/${entry.iid}`
+          : `${project.webUrl.replace(/\/$/, "")}/-/issues/${entry.iid}`
+        : "");
+
+    return {
+      iid: entry.iid,
+      title: entry.title,
+      status: entry.state === "closed" ? "closed" : "open",
+      workflowStatus: null,
+      tags: [...entry.labels],
+      owner: entry.assignee ?? "",
+      body: entry.description ?? "",
+      updatedAt: entry.updatedAt ?? null,
+      createdAt: entry.createdAt ?? null,
+      webUrl,
+      nativeParentIid: nativeParent,
+      nativeParentEvidence:
+        nativeParent !== null ? `GitHub 原生 sub-issues 父事项 #${nativeParent}` : null,
+      bodyPartOfIid: entry.mapIid,
+      nativeBlockedBy,
+      bodyBlockedBy: (entry.blockers ?? []).map((blockerIid) => ({
+        blockerIid,
+        source: "body-blocked-by" as const,
+        evidence: `#${entry.iid} 正文 Blocked by #${blockerIid}`,
+      })),
+      unknownBlockers: [...ext.unknownBlockers, ...unknownFromTypedLinks],
+      unknownBlocks: [...ext.unknownBlocks, ...unknownBlocksFromTypedLinks],
+      unknownRelates: ext.unknownRelates,
+    };
+  });
+
+  return {
+    platform,
+    repo: project?.path ?? store.projectId,
+    issues: domainIssues,
+    edges,
+  };
+}
+
+export function deriveSnapshotResourceState(
+  store: ProjectStore,
+  options: { authExpired?: boolean; inflight?: boolean } = {},
+): ResourceState {
+  const hasSnapshot = store.syncCount > 0 || store.issueCount > 0;
+  const syncState = store.data.syncState;
+  const lastErr = store.data.lastError;
+
+  let permissionState: ResourcePermissionState = "verified";
+  if (options.authExpired) permissionState = "auth-expired";
+  else if (syncState === "forbidden") permissionState = "forbidden";
+  else if (syncState === "offline") permissionState = "offline-unknown";
+  else if (!hasSnapshot) permissionState = "unverified";
+
+  let refreshState: ResourceRefreshState = "idle";
+  let deferredReason: string | null = null;
+  if (options.inflight || syncState === "syncing") refreshState = "refreshing";
+  else if (syncState === "offline") {
+    refreshState = "offline";
+    deferredReason = lastErr?.message ?? "当前离线，展示最近一次已提交缓存";
+  } else if (lastErr?.code === "RATE_LIMITED") {
+    refreshState = "deferred";
+    deferredReason = lastErr.message;
+  } else if (lastErr) {
+    refreshState = "error";
+  }
+
+  const errorPayload: ApiErrorPayload | null = lastErr
+    ? { code: lastErr.code, message: lastErr.message }
+    : null;
+
+  return {
+    available: hasSnapshot,
+    coverage: hasSnapshot ? "complete" : "none",
+    lastCheckedAt: store.lastSuccessAt,
+    lastChangedAt: store.lastSuccessAt,
+    lastTraversalCompleteAt: store.syncCount > 0 ? store.lastSuccessAt : null,
+    refreshState,
+    permissionState,
+    deferredReason,
+    error: errorPayload,
+  };
+}
+
+/** 详情子资源（评论 + 单点关系）后台异步合并刷新器：相同 projectId:iid 只保留一份在途任务。 */
+export class IssueSubresourceRefresher {
+  private inflight = new Map<
+    string,
+    { handleId: string; enqueuedAt: string; promise: Promise<void> }
+  >();
+  private seq = 1;
+
+  isInflight(projectId: string, iid: number): RefreshHandle | null {
+    const cur = this.inflight.get(`${projectId}:${iid}`);
+    if (!cur) return null;
+    return {
+      handleId: cur.handleId,
+      status: "shared-inflight",
+      enqueuedAt: cur.enqueuedAt,
+    };
+  }
+
+  enqueueIfNeeded(params: {
+    projectId: string;
+    iid: number;
+    needsNotes: boolean;
+    needsLinks: boolean;
+    runRefresh: () => Promise<void>;
+  }): RefreshHandle | null {
+    if (!params.needsNotes && !params.needsLinks) return null;
+    const key = `${params.projectId}:${params.iid}`;
+    const existing = this.inflight.get(key);
+    if (existing) {
+      return {
+        handleId: existing.handleId,
+        status: "shared-inflight",
+        enqueuedAt: existing.enqueuedAt,
+      };
+    }
+    const handleId = `refresh:${key}:${this.seq++}`;
+    const enqueuedAt = new Date().toISOString();
+    const promise = Promise.resolve()
+      .then(() => params.runRefresh())
+      .catch(() => {})
+      .finally(() => {
+        this.inflight.delete(key);
+      });
+    this.inflight.set(key, { handleId, enqueuedAt, promise });
+    return {
+      handleId,
+      status: "queued",
+      enqueuedAt,
+    };
+  }
+}
+
+export function executeBillboardQuery(params: {
+  store: ProjectStore;
+  project: ProjectRecord | null;
+  platform: Platform;
+  accessContext: AccessContextRef;
+  serviceEpoch: number;
+  rawQuery: Record<string, string>;
+}): QueryEnvelope<BillboardQueryData> {
+  const domainInput = fromProjectStore(params.store, params.project, params.platform);
+  const graph = buildDomainGraph(domainInput);
+  const data = queryBillboard(graph, params.rawQuery);
+  const resourceState = deriveSnapshotResourceState(params.store);
+  const resourceKey = `project:${params.store.projectId}:billboard:${JSON.stringify(data.filters)}`;
+
+  return {
+    contractVersion: "v2",
+    accessContext: params.accessContext,
+    serviceEpoch: params.serviceEpoch,
+    revision: params.store.revision,
+    resourceKey,
+    resourceState,
+    refreshHandle: null,
+    data,
+  };
+}
+
+export function executeProjectStarMapQuery(params: {
+  store: ProjectStore;
+  project: ProjectRecord | null;
+  platform: Platform;
+  accessContext: AccessContextRef;
+  serviceEpoch: number;
+  rawQuery: Record<string, string>;
+}): QueryEnvelope<ProjectStarMapData> {
+  const domainInput = fromProjectStore(params.store, params.project, params.platform);
+  const graph = buildDomainGraph(domainInput);
+  const data = queryProjectStarMap(graph, params.rawQuery);
+  const resourceState = deriveSnapshotResourceState(params.store);
+  const resourceKey = `project:${params.store.projectId}:star-map:${JSON.stringify(data.filters)}`;
+
+  return {
+    contractVersion: "v2",
+    accessContext: params.accessContext,
+    serviceEpoch: params.serviceEpoch,
+    revision: params.store.revision,
+    resourceKey,
+    resourceState,
+    refreshHandle: null,
+    data,
+  };
+}
+
+export function executeIssueReaderQuery(params: {
+  store: ProjectStore;
+  project: ProjectRecord | null;
+  platform: Platform;
+  accessContext: AccessContextRef;
+  serviceEpoch: number;
+  iid: number;
+  navTag?: string | null;
+  refreshHandle: RefreshHandle | null;
+}): QueryEnvelope<IssueReaderQueryData> | null {
+  const entry = params.store.issue(params.iid);
+  if (!entry) return null;
+
+  const domainInput = fromProjectStore(params.store, params.project, params.platform);
+  const graph = buildDomainGraph(domainInput);
+  const resolved = graph.issuesById.get(params.iid)!;
+  const navigation = queryIssueNavigation(graph, params.iid, { tag: params.navTag ?? null })!;
+  const baseState = deriveSnapshotResourceState(params.store);
+
+  const notesFresh = entry.notes !== null && entry.notesFetchedAtKey === entry.updatedAt;
+  const notesAvailable = entry.notes !== null;
+  const linksFresh = entry.linksFetchedAtKey === entry.updatedAt;
+
+  const bodyState: ResourceState = {
+    ...baseState,
+    available: true,
+    coverage: "complete",
+    lastChangedAt: entry.updatedAt ?? baseState.lastChangedAt,
+  };
+
+  const commentsState: ResourceState = {
+    available: notesAvailable,
+    coverage: notesFresh ? "complete" : notesAvailable ? "partial" : "none",
+    lastCheckedAt: notesAvailable ? params.store.lastSuccessAt : null,
+    lastChangedAt: entry.updatedAt ?? null,
+    lastTraversalCompleteAt: notesFresh ? params.store.lastSuccessAt : null,
+    refreshState:
+      params.refreshHandle && !notesFresh
+        ? params.refreshHandle.status === "shared-inflight"
+          ? "refreshing"
+          : "queued"
+        : baseState.refreshState,
+    permissionState: baseState.permissionState,
+    deferredReason: baseState.deferredReason,
+    error: baseState.error,
+  };
+
+  const relationsState: ResourceState = {
+    available: true,
+    coverage: linksFresh ? "complete" : "partial",
+    lastCheckedAt: params.store.lastSuccessAt,
+    lastChangedAt: entry.updatedAt ?? null,
+    lastTraversalCompleteAt: linksFresh ? params.store.lastSuccessAt : null,
+    refreshState:
+      params.refreshHandle && !linksFresh
+        ? params.refreshHandle.status === "shared-inflight"
+          ? "refreshing"
+          : "queued"
+        : baseState.refreshState,
+    permissionState: baseState.permissionState,
+    deferredReason: baseState.deferredReason,
+    error: baseState.error,
+  };
+
+  const comments: CommentItemDto[] = (entry.notes ?? []).map((note, idx) => ({
+    id: `legacy:${params.iid}:${idx}`,
+    legacyUnmapped: true,
+    author: note.author,
+    createdAt: note.createdAt,
+    updatedAt: null,
+    body: note.body,
+  }));
+
+  const capabilities = deriveCapabilityMatrix({
+    platform: params.platform,
+    gitlabFreeTier: params.platform === "gitlab",
+    hasWritePermission: params.project?.membership ? true : "unknown",
+    hasDeletePermission: "unknown",
+    writebackImplemented: false,
+  });
+
+  return {
+    contractVersion: "v2",
+    accessContext: params.accessContext,
+    serviceEpoch: params.serviceEpoch,
+    revision: params.store.revision,
+    resourceKey: `project:${params.store.projectId}:issue:${params.iid}`,
+    resourceState: bodyState,
+    refreshHandle: params.refreshHandle,
+    data: {
+      issue: {
+        iid: resolved.input.iid,
+        title: resolved.input.title,
+        status: resolved.input.status,
+        workflowStatus: graph.hasNativeWorkflow ? resolved.input.workflowStatus : null,
+        tags: [...resolved.input.tags],
+        wayfinderKind: resolved.wayfinderKind,
+        triageLabels: [...resolved.triageLabels],
+        owner: resolved.input.owner,
+        createdAt: resolved.input.createdAt,
+        updatedAt: resolved.input.updatedAt,
+        body: resolved.input.body,
+        webUrl: resolved.input.webUrl,
+        openBlockerIids: [...resolved.openBlockerIids],
+        openBlockingIids: [...resolved.openBlockingIids],
+        unknownBlockers: [...resolved.unknownBlockers],
+      },
+      comments,
+      commentsCount: entry.notes !== null ? entry.notes.length : entry.notesCount,
+      navigation,
+      subResources: {
+        body: bodyState,
+        comments: commentsState,
+        relations: relationsState,
+      },
+      capabilities,
+    },
+  };
+}

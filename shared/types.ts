@@ -335,3 +335,345 @@ export interface SynclogResponse {
 }
 
 export type IssueQueryParams = Record<string, string | number | undefined>;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// v2 正式实施契约类型（ADR-0001 / ADR-0002；纯类型声明，编译期擦除零运行时代码）
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type PrimaryIssueStatus = "open" | "closed";
+
+export type WayfinderTicketKind =
+  | "map"
+  | "research"
+  | "prototype"
+  | "grilling"
+  | "task"
+  | "issue";
+
+export type TriageRoleLabel =
+  | "needs-triage"
+  | "needs-info"
+  | "ready-for-agent"
+  | "ready-for-human"
+  | "wontfix";
+
+export interface AccessContextRef {
+  bindingId: string;
+  platform: Platform;
+  host: string;
+  principalId: string | null;
+  authGeneration: number;
+}
+
+export interface RemoteRef {
+  platform: Platform;
+  host: string;
+  projectKey: string;
+  kind: "issue" | "comment";
+  stableId: string;
+  displayNumber?: number;
+  webUrl?: string;
+}
+
+export interface UnresolvedLocator {
+  platform: Platform;
+  host?: string;
+  projectLocator: string;
+  displayNumber: number;
+  webUrl?: string | null;
+  reason: "cross-project" | "not-loaded" | "inaccessible" | "unknown";
+  evidence: string;
+}
+
+export type RelationOriginKind =
+  | "native-sub-issues"
+  | "native-dependencies"
+  | "native-links"
+  | "body-part-of"
+  | "body-blocked-by"
+  | "fixture-canonical";
+
+export interface RelationConflictDiagnostic {
+  issueIid: number;
+  kind:
+    | "parent-mismatch"
+    | "blocking-source-divergence"
+    | "parent-cycle-ignored"
+    | "dangling-parent";
+  nativeTargets: number[];
+  bodyTargets: number[];
+  message: string;
+}
+
+export type ResourceCoverage = "complete" | "partial" | "bounded" | "none";
+
+export type ResourceRefreshState =
+  | "idle"
+  | "queued"
+  | "refreshing"
+  | "deferred"
+  | "offline"
+  | "error";
+
+export type ResourcePermissionState =
+  | "verified"
+  | "unverified"
+  | "offline-unknown"
+  | "auth-expired"
+  | "forbidden";
+
+export interface ResourceState {
+  available: boolean;
+  coverage: ResourceCoverage;
+  lastCheckedAt: string | null;
+  lastChangedAt: string | null;
+  lastTraversalCompleteAt: string | null;
+  refreshState: ResourceRefreshState;
+  permissionState: ResourcePermissionState;
+  deferredReason: string | null;
+  error: ApiErrorPayload | null;
+}
+
+export interface RefreshHandle {
+  handleId: string;
+  status: "queued" | "shared-inflight" | "idle" | "deferred";
+  enqueuedAt: string | null;
+}
+
+export interface QueryEnvelope<T> {
+  contractVersion: "v2";
+  accessContext: AccessContextRef;
+  serviceEpoch: number;
+  revision: number;
+  resourceKey: string;
+  resourceState: ResourceState;
+  refreshHandle: RefreshHandle | null;
+  data: T;
+}
+
+export interface SharedIssueFilterInput {
+  q?: string;
+  status?: "open" | "closed" | "all";
+  tags?: string[];
+  tagMatch?: "any" | "all";
+  untagged?: boolean;
+  workflow?: string | null;
+  owner?: string | null;
+}
+
+export interface NormalizedSharedFilter {
+  q: string;
+  status: "open" | "closed" | "all";
+  tags: string[];
+  tagMatch: "any" | "all";
+  untagged: boolean;
+  workflow: string | null;
+  owner: string | null;
+}
+
+export interface BillboardNodeDto {
+  iid: number;
+  title: string;
+  status: PrimaryIssueStatus;
+  workflowStatus: string | null;
+  tags: string[];
+  wayfinderKind: WayfinderTicketKind;
+  triageLabels: TriageRoleLabel[];
+  owner: string;
+  updatedAt: string | null;
+  webUrl: string;
+  parentIid: number | null;
+  parentSource: RelationOriginKind | null;
+  childIids: number[];
+  depth: number;
+  isHit: boolean;
+  isAncestorContext: boolean;
+  autoExpanded: boolean;
+  openBlockerIids: number[];
+  openBlockingIids: number[];
+  unknownBlockers: UnresolvedLocator[];
+  conflicts: RelationConflictDiagnostic[];
+}
+
+export interface BillboardQueryData {
+  filters: NormalizedSharedFilter;
+  hasDeepFilter: boolean;
+  hasNativeWorkflow: boolean;
+  availableWorkflows: string[];
+  availableTags: string[];
+  presetWayfinderTags: string[];
+  matchingIids: number[];
+  visibleIids: number[];
+  rootIids: number[];
+  hiddenCount: number;
+  totalCount: number;
+  nodes: BillboardNodeDto[];
+  diagnostics: RelationConflictDiagnostic[];
+}
+
+export interface StarMapNodeDto {
+  iid: number;
+  title: string;
+  status: PrimaryIssueStatus;
+  workflowStatus: string | null;
+  tags: string[];
+  wayfinderKind: WayfinderTicketKind;
+  triageLabels: TriageRoleLabel[];
+  isMapDiamond: boolean;
+  parentIid: number | null;
+  openBlockerIids: number[];
+  openBlockingIids: number[];
+  unknownBlockerCount: number;
+}
+
+export interface StarMapEdgeDto {
+  from: number;
+  to: number;
+  kind: "parent" | "blocks" | "relates";
+  directional: boolean;
+  source: RelationOriginKind;
+  evidence: string;
+}
+
+export interface ProjectStarMapData {
+  filters: NormalizedSharedFilter;
+  hasNativeWorkflow: boolean;
+  matchingIids: number[];
+  nodes: StarMapNodeDto[];
+  edges: StarMapEdgeDto[];
+  unknownEndpoints: UnresolvedLocator[];
+  diagnostics: RelationConflictDiagnostic[];
+}
+
+export interface IssueNavPeerDto {
+  iid: number;
+  title: string;
+  status: PrimaryIssueStatus;
+  workflowStatus: string | null;
+  tags: string[];
+  wayfinderKind: WayfinderTicketKind;
+  triageLabels: TriageRoleLabel[];
+  depth: number;
+  parentIid: number | null;
+  openBlockerIids: number[];
+  openBlockingIids: number[];
+  unknownBlockerCount: number;
+  source: RelationOriginKind;
+  evidence: string;
+}
+
+export interface IssueNavGroupDto {
+  total: number;
+  open: IssueNavPeerDto[];
+  closed: IssueNavPeerDto[];
+  unknown: UnresolvedLocator[];
+  tagCounts: Record<string, number>;
+}
+
+export interface IssueNavigationDto {
+  issueIid: number;
+  parent: IssueNavPeerDto | null;
+  parentConflict: RelationConflictDiagnostic | null;
+  children: IssueNavGroupDto;
+  blockedBy: IssueNavGroupDto;
+  blocks: IssueNavGroupDto;
+  relates: IssueNavGroupDto;
+  diagnostics: RelationConflictDiagnostic[];
+}
+
+export type CapabilityTierStatus =
+  | "supported"
+  | "unsupported_by_platform"
+  | "unsupported_by_plan"
+  | "forbidden"
+  | "unimplemented"
+  | "unknown";
+
+export interface CapabilityDeclaration {
+  officialApi: boolean;
+  instanceSupported: boolean | "unknown";
+  authorized: boolean | "unknown";
+  implemented: boolean;
+  status: CapabilityTierStatus;
+  reason: string | null;
+}
+
+export interface CapabilityMatrix {
+  createIssue: CapabilityDeclaration;
+  editIssue: CapabilityDeclaration;
+  closeReopenIssue: CapabilityDeclaration;
+  deleteIssue: CapabilityDeclaration;
+  commentCrud: CapabilityDeclaration;
+  labelsAssignees: CapabilityDeclaration;
+  nativeHierarchy: CapabilityDeclaration;
+  nativeBlocking: CapabilityDeclaration;
+  nativeRelates: CapabilityDeclaration;
+  nativeWorkflow: CapabilityDeclaration;
+  bodyConventionWriteback: CapabilityDeclaration;
+}
+
+export interface CommentItemDto {
+  id: string;
+  legacyUnmapped: boolean;
+  author: string;
+  createdAt: string;
+  updatedAt: string | null;
+  body: string;
+}
+
+export interface IssueReaderQueryData {
+  issue: {
+    iid: number;
+    title: string;
+    status: PrimaryIssueStatus;
+    workflowStatus: string | null;
+    tags: string[];
+    wayfinderKind: WayfinderTicketKind;
+    triageLabels: TriageRoleLabel[];
+    owner: string;
+    createdAt: string | null;
+    updatedAt: string | null;
+    body: string;
+    webUrl: string;
+    openBlockerIids: number[];
+    openBlockingIids: number[];
+    unknownBlockers: UnresolvedLocator[];
+  };
+  comments: CommentItemDto[];
+  commentsCount: number;
+  navigation: IssueNavigationDto;
+  subResources: {
+    body: ResourceState;
+    comments: ResourceState;
+    relations: ResourceState;
+  };
+  capabilities: CapabilityMatrix;
+}
+
+export type OperationActionKind =
+  | "create-issue"
+  | "edit-issue"
+  | "close-issue"
+  | "reopen-issue"
+  | "delete-issue"
+  | "create-comment"
+  | "edit-comment"
+  | "delete-comment"
+  | "update-relations";
+
+export interface OperationRecord {
+  clientRequestId: string;
+  operationId: string;
+  accessContext: AccessContextRef;
+  target: RemoteRef | { projectKey: string; kind: "new-issue" };
+  action: OperationActionKind;
+  baseVersion: string | null;
+  dispatchState: "draft" | "queued" | "dispatched" | "rejected";
+  remoteOutcome: "pending" | "succeeded" | "failed" | "unknown";
+  projectionState: "pending" | "applied" | "skipped";
+  verificationState: "not-needed" | "verifying" | "verified" | "verification-blocked";
+  blocksTargetWrites: boolean;
+  createdAt: string;
+  updatedAt: string;
+  error: ApiErrorPayload | null;
+}

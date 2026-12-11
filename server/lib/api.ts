@@ -32,6 +32,14 @@ import { EtagStore, setUpstreamContext, upstreamStats, withUpstreamScope } from 
 import { LinksReconciler, STALE_IIDS_CAP, staleIidsOf } from "./reconcile.ts";
 import { statSync } from "node:fs";
 import type { Identity, Platform, ProjectRecord, SyncChanges } from "../../shared/types.ts";
+import {
+  buildAccessContextRef,
+  executeBillboardQuery,
+  executeIssueReaderQuery,
+  executeProjectStarMapQuery,
+  IssueSubresourceRefresher,
+  toBoundaryApiError,
+} from "./query-service.ts";
 
 /** backend.json 落盘形状。trustProxy 段仅 hub spawn 时写入（K14：后端任何回写路径不得触碰它）。 */
 export interface BackendConfig {
@@ -137,6 +145,7 @@ export class Backend {
   private lastBroadcastRevision = new Map<string, number>();
   private etags: EtagStore | null = null;
   private onShutdown: ((reason: string) => void) | null;
+  private subresourceRefresher = new IssueSubresourceRefresher();
 
   logger: FileLogger | null;
 
@@ -497,7 +506,7 @@ export class Backend {
     // 端口先于认证绑定（G1）：health 与静态壳立刻可用；业务路由等首次认证完成，语义与后置启动一致。
     const ungated = path === "/api/health" || !path.startsWith("/api/");
     if (!ungated && this.authReady && !this.authSettled) await this.authReady.catch(() => {});
-    const projectRoute = path.match(/^\/api\/projects\/([^/]+)/);
+    const projectRoute = path.match(/^\/api\/(?:v2\/)?projects\/([^/]+)/);
     if (projectRoute) {
       if (this.authError) throw this.authError;
       const projectId = decodeURIComponent(projectRoute[1]);
@@ -1058,6 +1067,151 @@ export class Backend {
             reconciling: queueState.pendingCount > 0 || queueState.draining,
           },
         });
+      }
+      if ((match = path.match(/^\/api\/v2\/projects\/([^/]+)\/billboard$/)) && method === "GET") {
+        const projectId = decodeURIComponent(match[1]);
+        if (this.authError) throw this.authError;
+        const store = this.store(projectId);
+        const project = this.findProject(projectId);
+        try {
+          const envelope = executeBillboardQuery({
+            store,
+            project,
+            platform: this.platform,
+            accessContext: buildAccessContextRef({
+              backendId: this.backendId,
+              platform: this.platform,
+              baseUrl: this.config.source.baseUrl,
+              principalId: this.identity?.id ?? null,
+            }),
+            serviceEpoch: this.startedAt,
+            rawQuery: Object.fromEntries(url.searchParams),
+          });
+          return this.sendJson(response, 200, { ...this.identityEcho(projectId), ...envelope });
+        } catch (err) {
+          throw toBoundaryApiError(err);
+        }
+      }
+      if ((match = path.match(/^\/api\/v2\/projects\/([^/]+)\/star-map$/)) && method === "GET") {
+        const projectId = decodeURIComponent(match[1]);
+        if (this.authError) throw this.authError;
+        const store = this.store(projectId);
+        const project = this.findProject(projectId);
+        try {
+          const envelope = executeProjectStarMapQuery({
+            store,
+            project,
+            platform: this.platform,
+            accessContext: buildAccessContextRef({
+              backendId: this.backendId,
+              platform: this.platform,
+              baseUrl: this.config.source.baseUrl,
+              principalId: this.identity?.id ?? null,
+            }),
+            serviceEpoch: this.startedAt,
+            rawQuery: Object.fromEntries(url.searchParams),
+          });
+          return this.sendJson(response, 200, { ...this.identityEcho(projectId), ...envelope });
+        } catch (err) {
+          throw toBoundaryApiError(err);
+        }
+      }
+      if ((match = path.match(/^\/api\/v2\/projects\/([^/]+)\/issues\/(\d+)$/)) && method === "GET") {
+        const projectId = decodeURIComponent(match[1]);
+        const iid = Number(match[2]);
+        if (this.authError) throw this.authError;
+        const store = this.store(projectId);
+        const project = this.findProject(projectId);
+        const entry = store.issue(iid);
+        if (!entry) throw errors.notFound(`#${iid} 不在当前快照；可能尚未同步或已删除`);
+
+        const forceNotes = url.searchParams.get("refresh") === "notes";
+        const needsNotes =
+          forceNotes || entry.notes === null || entry.notesFetchedAtKey !== entry.updatedAt;
+        const needsLinks = entry.linksFetchedAtKey !== entry.updatedAt;
+        const canRefreshOnline =
+          !this.shuttingDown &&
+          Boolean(this.client) &&
+          store.data.syncState !== "offline" &&
+          store.data.syncState !== "forbidden";
+
+        const refreshHandle = canRefreshOnline
+          ? this.subresourceRefresher.enqueueIfNeeded({
+              projectId,
+              iid,
+              needsNotes,
+              needsLinks,
+              runRefresh: async () => {
+                await withUpstreamScope(
+                  projectId,
+                  async () => {
+                    const current = store.issue(iid);
+                    if (!current) return;
+                    let mutated = false;
+                    if (
+                      forceNotes ||
+                      current.notes === null ||
+                      current.notesFetchedAtKey !== current.updatedAt
+                    ) {
+                      const rawNotes = (await this.client.getNotes(projectId, iid)) as {
+                        system?: boolean;
+                        body: string | null;
+                        created_at: string;
+                        author?: { username?: string } | null;
+                      }[];
+                      current.notes = rawNotes
+                        .filter((n) => n.system !== true && n.body !== null)
+                        .map((n) => ({
+                          author: n.author?.username ?? "",
+                          createdAt: n.created_at,
+                          body: n.body ?? "",
+                        }));
+                      current.notesCount = current.notes.length;
+                      current.notesFetchedAtKey = current.updatedAt;
+                      mutated = true;
+                    }
+                    if (current.linksFetchedAtKey !== current.updatedAt) {
+                      await this.syncEngine.ensureLinksForScope(projectId, store, [iid]);
+                      mutated = true;
+                    }
+                    if (mutated) {
+                      store.data.revision += 1;
+                      store.persist();
+                      this.broadcastSse(
+                        "revision",
+                        {
+                          projectId,
+                          revision: store.revision,
+                          issueIid: iid,
+                          at: new Date().toISOString(),
+                        },
+                        projectId,
+                      );
+                    }
+                  },
+                  { quotaClass: "interactive" },
+                );
+              },
+            })
+          : this.subresourceRefresher.isInflight(projectId, iid);
+
+        const envelope = executeIssueReaderQuery({
+          store,
+          project,
+          platform: this.platform,
+          accessContext: buildAccessContextRef({
+            backendId: this.backendId,
+            platform: this.platform,
+            baseUrl: this.config.source.baseUrl,
+            principalId: this.identity?.id ?? null,
+          }),
+          serviceEpoch: this.startedAt,
+          iid,
+          navTag: url.searchParams.get("navTag"),
+          refreshHandle,
+        });
+        if (!envelope) throw errors.notFound(`#${iid} 不在当前快照`);
+        return this.sendJson(response, 200, { ...this.identityEcho(projectId), ...envelope });
       }
       if (!path.startsWith("/api/")) {
         return serveStatic(this.webRoot, request, response, path);
