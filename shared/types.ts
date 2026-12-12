@@ -455,7 +455,7 @@ export interface QueryEnvelope<T> {
   resourceKey: string;
   resourceState: ResourceState;
   refreshHandle: RefreshHandle | null;
-  data: T;
+  data: T & { projectId: string };
 }
 
 export type DecisionView = "ready" | "impact" | "human" | "recent" | "cycle" | "uncertain" | "blocked";
@@ -712,6 +712,7 @@ export interface IssueReaderQueryData {
     cycle: boolean;
   };
   issue: {
+    projectId: string;
     iid: number;
     title: string;
     status: PrimaryIssueStatus;

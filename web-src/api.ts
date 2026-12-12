@@ -224,12 +224,30 @@ export function accessKey(access?: AccessContextRef): string | null {
   return JSON.stringify([access.bindingId, access.platform, access.host, access.principalId, access.authGeneration]);
 }
 
+type ProjectQuery = QueryEnvelope<BillboardQueryData | ProjectStarMapData | IssueReaderQueryData>;
+type QueryTarget = "billboard" | "star-map" | number;
+
+function matchesIdentity(result: object, id: ProjectRef, access: AccessContextRef): boolean {
+  return "projectId" in result && result.projectId === String(id) &&
+    "backendId" in result && result.backendId === access.bindingId &&
+    "platform" in result && result.platform === access.platform &&
+    "identityId" in result && result.identityId === access.principalId;
+}
+
+function matchesQuery(result: ProjectQuery, id: ProjectRef, target: QueryTarget): boolean {
+  const { data, resourceKey } = result;
+  if (data?.projectId !== String(id) || typeof resourceKey !== "string") return false;
+  if (typeof target === "string") return resourceKey.startsWith(`project:${id}:${target}:`);
+  return resourceKey === `project:${id}:issue:${target}` && "issue" in data &&
+    data.issue?.projectId === String(id) && data.issue.iid === target && data.navigation?.issueIid === target;
+}
+
 export function createApi(
   current: () => { epoch: number; access?: AccessContextRef },
   denied: (error: ApiError) => void,
 ): Api {
-  async function checked<T extends { accessContext: AccessContextRef }>(
-    projectId: ProjectRef, request: Promise<T>, iid?: number,
+  async function checked<T extends ProjectQuery | OperationsListResponse>(
+    projectId: ProjectRef, request: Promise<T>, target?: QueryTarget,
   ): Promise<T> {
     const { epoch, access } = current();
     let result: T;
@@ -237,17 +255,21 @@ export function createApi(
       result = await request;
     } catch (error) {
       if (current().epoch === epoch && error instanceof ApiError &&
-          (error.status === 401 || error.status === 403 || (iid == null && error.status === 404))) denied(error);
+          (error.status === 401 || error.status === 403 || (typeof target !== "number" && error.status === 404))) denied(error);
       throw error;
     }
     if (current().epoch !== epoch) throw new DOMException("项目已切换", "AbortError");
     const key = accessKey(access);
     if (!key || key !== accessKey(result?.accessContext) ||
-        !("projectId" in result) || String(result.projectId) !== String(projectId) ||
-        (iid != null && (!("resourceKey" in result) || result.resourceKey !== `project:${projectId}:issue:${iid}`))) {
-      const error = new ApiError(403, {
-        error: { code: "IDENTITY_CHANGED", message: "项目或授权已变化，请重新加载页面核对身份。" },
-      });
+        !matchesIdentity(result, projectId, result.accessContext) ||
+        (target != null && (!("data" in result) || !matchesQuery(result, projectId, target)))) {
+      const data = result && typeof result === "object" && "data" in result ? result.data : null;
+      const missingProject = target != null && (!data?.projectId ||
+        (typeof target === "number" && (!("issue" in data) || !data.issue?.projectId)));
+      const message = missingProject
+        ? "后端未返回项目标识。请更新本机服务并重启连接，然后重新加载页面。"
+        : "项目、Issue 编号或授权不符，请重新加载页面核对身份。";
+      const error = new ApiError(403, { error: { code: "IDENTITY_CHANGED", message } });
       denied(error);
       throw error;
     }
@@ -275,8 +297,8 @@ export function createApi(
   }
   return {
     ...transport,
-    billboard: (id, filters, signal) => checked(id, transport.billboard(id, filters, signal)),
-    starMap: (id, filters, signal) => checked(id, transport.starMap(id, filters, signal)),
+    billboard: (id, filters, signal) => checked(id, transport.billboard(id, filters, signal), "billboard"),
+    starMap: (id, filters, signal) => checked(id, transport.starMap(id, filters, signal), "star-map"),
     issueReader: (id, iid, options) => checked(id, transport.issueReader(id, iid, options), iid),
     operations: (id, signal) => checked(id, transport.operations(id, signal)),
     submitCommand: (id, input, extra) =>

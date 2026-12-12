@@ -67,10 +67,18 @@ function statusLine(card) {
   return parts.join(" · ");
 }
 
+function directAction(card) {
+  if (!card.running) return '<span class="small">直连后端未运行，请先从本机启动。</span>';
+  const port = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/$/.exec(card.entry)?.[1];
+  if (!port || Number(port) > 65535)
+    return '<span class="small">直连地址不可用，请核对本机后端并刷新。</span>';
+  return `<button class="act small" data-act="direct" data-id="${esc(card.connectionId)}" data-entry="${esc(card.entry)}">直连打开 ↗</button>`;
+}
+
 function cardHtml(card) {
   const current = card.lastUsed && card.running;
   const actions = card.directOnly
-    ? `<button class="act small" data-act="direct" data-id="${esc(card.connectionId)}">直连打开 ↗</button>`
+    ? directAction(card)
     : `${
         card.running
           ? `<button class="act small ${current ? "" : "primary"}" data-act="enter" data-id="${esc(card.connectionId)}">进入</button>`
@@ -118,7 +126,6 @@ function renderConnections(data) {
 async function refresh() {
   try {
     const data = await call("/api/hub/connections");
-    latest = data;
     renderConnections(data);
     return data;
   } catch {
@@ -132,6 +139,14 @@ function showStarting() {
   els.startingUrl.textContent = location.host;
 }
 
+function checkedEntry(result, connectionId) {
+  if (!result?.entry || result.status === "error")
+    throw new Error("连接尚未启动，请核对本机凭据后重试。");
+  if (!connectionId || result.connectionId !== connectionId || result.entry !== `/c/${encodeURIComponent(connectionId)}/`)
+    throw new Error("连接地址不匹配，请刷新后重试。");
+  return result.entry;
+}
+
 async function startAndEnter(connectionId) {
   showStarting();
   try {
@@ -140,7 +155,7 @@ async function startAndEnter(connectionId) {
       body: JSON.stringify({ connectionId }),
     });
     // 异步先进入（A-3）：立即跳转 entry；就绪/认证状态由 /c/{id}/ 转场壳页面内回填。
-    location.href = result.entry;
+    location.href = checkedEntry(result, connectionId);
   } catch (error) {
     els.startingCard.classList.add("hidden");
     alert(
@@ -199,8 +214,7 @@ document.addEventListener("click", (event) => {
   if (act === "start" || act === "enter") void startAndEnter(id);
   else if (act === "window") window.open(`/c/${encodeURIComponent(id)}/`, "_blank");
   else if (act === "direct") {
-    const card = latest.connections.find((c) => c.connectionId === id);
-    if (card?.entry) window.open(card.entry, "_blank");
+    window.open(button.dataset.entry, "_blank", "noopener,noreferrer");
   } else if (act === "register") {
     void (async () => {
       button.disabled = true;
@@ -210,8 +224,9 @@ document.addEventListener("click", (event) => {
           method: "POST",
           body: JSON.stringify({ origin: button.dataset.origin, slotTarget: button.dataset.slot }),
         });
+        const entry = checkedEntry(result, result?.connectionId);
         showStarting();
-        location.href = result.entry;
+        location.href = entry;
       } catch (error) {
         button.disabled = false;
         button.textContent = "添加此连接并启动";
@@ -232,13 +247,11 @@ els.originInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter") void detect();
 });
 
-let latest = { connections: [] };
-
 // autoEnter（A2/A3）：上次连接（或唯一已验证候选）自动直入；sessionStorage 防返回循环。
 (async () => {
   const data = await refresh();
   try {
-    const auto = data?.connections?.find((c) => c.autoEnter);
+    const auto = data?.connections?.find((c) => c.autoEnter && !c.directOnly);
     if (auto && !sessionStorage.getItem("hub-autoentered")) {
       sessionStorage.setItem("hub-autoentered", "1");
       await startAndEnter(auto.connectionId);

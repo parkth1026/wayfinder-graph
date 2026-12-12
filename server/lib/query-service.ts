@@ -434,7 +434,7 @@ export function executeBillboardQuery(params: {
   rawQuery: Record<string, string>;
 }): QueryEnvelope<BillboardQueryData> {
   const { graph, select } = projectQueries(params.store, params.project, params.platform, params.accessContext);
-  const data = queryBillboard(graph, params.rawQuery, select);
+  const data = { ...queryBillboard(graph, params.rawQuery, select), projectId: params.store.projectId };
   const resourceState = deriveSnapshotResourceState(params.store);
   const resourceKey = `project:${params.store.projectId}:billboard:${JSON.stringify([data.filters, params.rawQuery.rows])}`;
 
@@ -460,7 +460,7 @@ export function executeProjectStarMapQuery(params: {
   rawQuery: Record<string, string>;
 }): QueryEnvelope<ProjectStarMapData> {
   const { graph, select } = projectQueries(params.store, params.project, params.platform, params.accessContext);
-  const data = queryProjectStarMap(graph, params.rawQuery, select);
+  const data = { ...queryProjectStarMap(graph, params.rawQuery, select), projectId: params.store.projectId };
   const resourceState = deriveSnapshotResourceState(params.store);
   const resourceKey = `project:${params.store.projectId}:star-map:${JSON.stringify([data.filters, data.focusIid, !!data.groups])}`;
 
@@ -556,7 +556,9 @@ export function executeIssueReaderQuery(params: {
     resourceState: bodyState,
     refreshHandle: params.refreshHandle,
     data: {
+      projectId: params.store.projectId,
       issue: {
+        projectId: params.store.projectId,
         iid: resolved.input.iid,
         title: resolved.input.title,
         status: resolved.input.status,
