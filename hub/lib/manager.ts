@@ -43,6 +43,7 @@ export type SpawnStatus =
   | "auth-failed"
   | "takeover-refused"
   | "start-failed"
+  | "stopping"
   | "stopped";
 
 interface BackendAuthInfo {
@@ -63,12 +64,25 @@ interface SpawnState {
 
 const IDENTITY_CACHE_TTL_MS = 60_000;
 
+async function waitForExit(pid: number): Promise<boolean> {
+  const deadline = Date.now() + 3000;
+  while (pidAlive(pid) && Date.now() < deadline)
+    await new Promise(resolve => setTimeout(resolve, 30));
+  return !pidAlive(pid);
+}
+
 function readJsonSafe<T>(file: string, fallback: T): T {
   try {
     return JSON.parse(readFileSync(file, "utf8")) as T;
   } catch {
     return fallback;
   }
+}
+
+function recordedStop(entry: RegistryEntry): boolean {
+  const runtime = readRuntime(entry.dataDir);
+  return runtime?.backendId === entry.backendId && runtime.pid === entry.pid && runtime.port === entry.port &&
+    ["shutdown api", "SIGTERM", "SIGINT"].includes(runtime.exitReason ?? "");
 }
 
 function writeJsonAtomic(file: string, value: unknown): void {
@@ -93,21 +107,6 @@ async function fetchJson<T>(
   } catch {
     return null;
   }
-}
-
-function portIsFree(port: number): Promise<boolean> {
-  return new Promise((resolveFree) => {
-    const probe = net.connect({ port, host: "127.0.0.1" });
-    probe.once("connect", () => {
-      probe.destroy();
-      resolveFree(false);
-    });
-    probe.once("error", () => resolveFree(true));
-    setTimeout(() => {
-      probe.destroy();
-      resolveFree(false);
-    }, 1200).unref?.();
-  });
 }
 
 interface ConstructorDeps {
@@ -136,9 +135,11 @@ export class ConnectionManager {
     this.deps = deps;
     this.authority = new AdmissionAuthority({ dataRoot: deps.dataRoot });
     for (const entry of this.registry().backends) {
-      if (entry.productVersion === PRODUCT_VERSION && pidAlive(entry.pid) &&
-          dirname(entry.dataDir) === identitiesDirPath(deps.dataRoot) && this.isProxiable(entry.backendId))
-        this.supervise(entry.backendId, entry.dataDir, entry);
+      if (pidAlive(entry.pid) && dirname(entry.dataDir) === identitiesDirPath(deps.dataRoot) &&
+          this.isProxiable(entry.backendId)) {
+        if (recordedStop(entry)) this.shutdownAccepted(entry.backendId, entry.pid, entry.port);
+        else if (entry.productVersion === PRODUCT_VERSION) this.supervise(entry.backendId, entry.dataDir, entry);
+      }
     }
   }
 
@@ -216,6 +217,23 @@ export class ConnectionManager {
 
   supervision(id: string) {
     return this.guards.get(id)?.getSnapshot();
+  }
+
+  shutdownAccepted(id: string, pid: number, port: number) {
+    const current = this.spawns.get(id) ?? this.proxyTargetOf(id);
+    if (current?.pid !== pid || current.port !== port) return;
+    const guard = this.guards.get(id);
+    this.guards.delete(id);
+    void guard?.userStop();
+    const error = hubError(409, "BACKEND_STOPPING", "后端正在停止，请在进程退出后重试。", { retryable: true });
+    this.spawns.set(id, { status: "stopping", at: Date.now(), pid, port, error });
+  }
+
+  private refreshStop(entry: RegistryEntry | null) {
+    if (!entry) return;
+    const state = this.spawns.get(entry.backendId);
+    if ((!state || state.status === "ready") && recordedStop(entry))
+      this.shutdownAccepted(entry.backendId, entry.pid, entry.port);
   }
 
   admission(input: ControlRequest, signature: string | undefined) {
@@ -460,17 +478,21 @@ export class ConnectionManager {
         }),
       };
     const dir = dataDir!;
+    this.refreshStop(entry);
     if (!recovering && this.guards.get(connectionId)?.state === "backing-off")
       return { ok: true, connectionId, status: "starting", entry: `/c/${connectionId}/` };
     const spawnState = this.spawns.get(connectionId);
     if (spawnState?.status === "starting")
       return { ok: true, connectionId, status: "starting", entry: `/c/${connectionId}/` };
+    if (spawnState?.status === "stopping" && spawnState.pid && spawnState.error && !(await waitForExit(spawnState.pid)))
+      return { ok: false, error: spawnState.error };
     if (spawnState?.status === "start-failed" && spawnState.error?.code === "STALE_BACKEND" &&
         pidAlive(spawnState.pid)) return { ok: false, error: spawnState.error };
 
     // 在跑且可代理：读盘上 trustProxy 段（同用户可读，界内成立），直接 ready。
-    if (entry && (await this.backendHealthy(entry))) {
-      if (entry.productVersion === PRODUCT_VERSION) {
+    if (entry && pidAlive(entry.pid)) {
+      const healthy = await this.backendHealthy(entry);
+      if (healthy && entry.productVersion === PRODUCT_VERSION) {
         this.spawns.set(connectionId, {
           status: "ready",
           at: Date.now(),
@@ -482,33 +504,15 @@ export class ConnectionManager {
         if (!recovering) await this.markLastUsed(connectionId, entry);
         return { ok: true, connectionId, status: "ready", entry: `/c/${connectionId}/` };
       }
-      // 版本接管（A9 同款）：不同版本的健康后端 → 请求让位（等 ≤3s 不强杀，报 PID）。
-      const yielded = await this.requestYield(entry);
+      // 健康探测不能确认 PID 时，只等待退出，不向端口上的未知服务发送停机请求。
+      const yielded = healthy ? await this.requestYield(entry) : await waitForExit(entry.pid);
       if (!yielded) {
         const error = hubError(
           409,
           "STALE_BACKEND",
-          `同身份旧版本后端未响应让位（pid ${entry.pid} 端口 ${entry.port}）`,
-          { retryable: true, action: { label: `taskkill /PID ${entry.pid}` } },
-        );
-        this.spawns.set(connectionId, {
-          status: "takeover-refused",
-          at: Date.now(),
-          pid: entry.pid,
-          port: entry.port,
-          error,
-        });
-        return { ok: false, error };
-      }
-    } else if (entry && pidAlive(entry.pid)) {
-      // 僵死（pid 活着但 health 不符）：请求让位，不让位则报 PID 不强杀。
-      const yielded = await this.requestYield(entry);
-      if (!yielded) {
-        const error = hubError(
-          409,
-          "STALE_BACKEND",
-          `同身份旧后端未响应让位（pid ${entry.pid} 端口 ${entry.port}）`,
-          { retryable: true, action: { label: `taskkill /PID ${entry.pid}` } },
+          healthy ? `旧版本后端尚未退出（PID ${entry.pid}，端口 ${entry.port}），请在进程退出后重试。`
+            : `无法确认原后端已退出（PID ${entry.pid}，端口 ${entry.port}），请稍后重试。若仍未恢复，请检查数据根目录下的 logs。`,
+          { retryable: true },
         );
         this.spawns.set(connectionId, {
           status: "takeover-refused",
@@ -574,10 +578,12 @@ export class ConnectionManager {
     entry: RegistryEntry | null,
     recovering: boolean,
   ): Promise<void> {
+    const initial = this.spawns.get(connectionId);
+    const stillStarting = () => this.spawns.get(connectionId) === initial && pidAlive(pid);
     try {
       let healthyPid: number | null = null;
       for (let i = 0; i < 120; i += 1) {
-        if (this.spawns.get(connectionId)?.pid !== pid || !pidAlive(pid)) return;
+        if (!stillStarting()) return;
         const health = await fetchJson<{ ok: boolean; pid: number }>(
           `http://127.0.0.1:${port}/api/health`,
           {},
@@ -589,6 +595,7 @@ export class ConnectionManager {
         }
         await new Promise((r) => setTimeout(r, 250));
       }
+      if (!stillStarting()) return;
       if (healthyPid == null) {
         this.spawns.set(connectionId, {
           status: "start-failed",
@@ -605,12 +612,12 @@ export class ConnectionManager {
       // 等认证终态（auth.status 离开 unknown）。
       let info: BackendAuthInfo | null = null;
       for (let i = 0; i < 160; i += 1) {
-        if (this.spawns.get(connectionId)?.pid !== pid || !pidAlive(pid)) return;
+        if (!stillStarting()) return;
         info = await fetchJson<BackendAuthInfo>(`http://127.0.0.1:${port}/api/backend`, {}, 2000);
         if (info?.auth?.status && info.auth.status !== "unknown") break;
         await new Promise((r) => setTimeout(r, 250));
       }
-      if (this.spawns.get(connectionId)?.pid !== pid || !pidAlive(pid)) return;
+      if (!stillStarting()) return;
       const identityId = info?.identity?.id != null ? String(info.identity.id) : null;
       if (info?.auth?.status !== "ready" || identityId == null) {
         const authError = info?.auth?.error;
@@ -673,6 +680,7 @@ export class ConnectionManager {
         createdAt: entry?.createdAt ?? new Date().toISOString(),
       };
       await registerBackendEntry(this.deps.dataRoot, newEntry);
+      if (!stillStarting()) return;
       this.spawns.set(connectionId, {
         status: "ready",
         at: Date.now(),
@@ -686,6 +694,7 @@ export class ConnectionManager {
         `connection ready connection=${connectionId} pid=${healthyPid} port=${port}`,
       );
     } catch (error) {
+      if (!stillStarting()) return;
       this.spawns.set(connectionId, {
         status: "start-failed",
         at: Date.now(),
@@ -727,19 +736,18 @@ export class ConnectionManager {
       method: "POST",
       signal: AbortSignal.timeout(3000),
     }).catch(() => {});
-    const deadline = Date.now() + 3000;
-    while (Date.now() < deadline) {
-      if (!pidAlive(entry.pid)) return true;
-      await new Promise((r) => setTimeout(r, 30));
-    }
-    return !pidAlive(entry.pid);
+    return waitForExit(entry.pid);
   }
 
-  private async pickPort(preferred: number | undefined): Promise<number> {
-    if (preferred && (await portIsFree(preferred))) return preferred;
-    return new Promise((resolvePort) => {
+  private pickPort(preferred = 0): Promise<number> {
+    // 出站连接也可能占用旧端口。实际绑定回环地址失败时，改由系统分配一次。
+    return new Promise((resolvePort, reject) => {
       const probe = net.createServer();
-      probe.listen(0, "127.0.0.1", () => {
+      probe.once("error", error => {
+        if (preferred) resolvePort(this.pickPort());
+        else reject(error);
+      });
+      probe.listen(preferred, "127.0.0.1", () => {
         const port = (probe.address() as { port: number }).port;
         probe.close(() => resolvePort(port));
       });
@@ -791,7 +799,8 @@ export class ConnectionManager {
     const { entry, config } = this.resolveConnection(connectionId);
     if (!entry && !config)
       return { ok: false, error: hubError(404, "UNKNOWN_CONNECTION", "连接不在本机登记表") };
-    const spawn = this.spawns.get(connectionId);
+    this.refreshStop(entry);
+    const spawn = this.spawnStateOf(connectionId);
     if (spawn && spawn.status !== "ready") {
       if (spawn.status === "starting") return { ok: true, connectionId, status: "starting" };
       return { ok: true, connectionId, status: spawn.status, error: spawn.error ?? undefined };
@@ -803,6 +812,14 @@ export class ConnectionManager {
       );
       if (health?.ok && health.pid === worker.pid)
         return { ok: true, connectionId, status: "ready", identityVerified: health.identityVerified === true };
+      if (pidAlive(worker.pid)) {
+        this.refreshStop(entry);
+        const pending = this.spawnStateOf(connectionId);
+        if (pending?.status === "stopping")
+          return { ok: true, connectionId, status: "stopping", error: pending.error ?? undefined };
+        return { ok: true, connectionId, status: "start-failed",
+          error: hubError(503, "BACKEND_UNREACHABLE", "后端暂时无响应，请稍后重试。", { retryable: true }) };
+      }
     }
     return { ok: true, connectionId, status: "stopped" };
   }
@@ -1075,7 +1092,7 @@ export class ConnectionManager {
     const registry = this.registry();
     const targets = new Map(registry.backends.map(({ backendId, pid, port }) => [backendId, { backendId, pid, port }]));
     for (const [backendId, state] of this.spawns) {
-      if ((state.status === "starting" || state.error?.code === "STALE_BACKEND" && state.status === "start-failed") &&
+      if ((state.status === "starting" || state.status === "stopping" || state.error?.code === "STALE_BACKEND" && state.status === "start-failed") &&
           state.pid && state.port)
         targets.set(backendId, { backendId, pid: state.pid, port: state.port });
     }
@@ -1090,7 +1107,8 @@ export class ConnectionManager {
             while (Date.now() < deadline && pidAlive(entry.pid) && !(await this.backendHealthy(entry)))
               await new Promise(resolve => setTimeout(resolve, 50));
           }
-          const yielded = await this.requestYield(entry);
+          const yielded = this.spawns.get(entry.backendId)?.status === "stopping"
+            ? await waitForExit(entry.pid) : await this.requestYield(entry);
           if (yielded) stopping.push(entry.backendId);
           else refused.push({ backendId: entry.backendId, pid: entry.pid, port: entry.port });
         }),
@@ -1099,7 +1117,10 @@ export class ConnectionManager {
   }
 
   spawnStateOf(connectionId: string): SpawnState | null {
-    return this.spawns.get(connectionId) ?? null;
+    const state = this.spawns.get(connectionId);
+    if (state?.status === "stopping" && !pidAlive(state.pid))
+      return { ...state, status: "stopped", error: null };
+    return state ?? null;
   }
 
   /** 探测某端口上的 hub（A9/A10 定序：读 hub.json → 识别占用者）。 */

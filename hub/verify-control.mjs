@@ -4,6 +4,8 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
+import { connect } from "node:net";
+import { once } from "node:events";
 import { join, resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { platformApi } from "../fixtures/index.mjs";
@@ -25,7 +27,7 @@ async function until(fn, limit = 8000) {
   assert.fail("等待正式入口响应超时");
 }
 
-async function workspace(t, { github = false, writes = false, background = false, cliReads = false, slots = false } = {}) {
+async function workspace(t, { github = false, writes = false, background = false, cliReads = false, slots = false, exitDelay = 0 } = {}) {
   mkdirSync("data/tmp", { recursive: true });
   const root = mkdtempSync(resolve("data/tmp/hub51-"));
   const platform = { count: 0, status: 200, headers: {}, posts: 0, writes: [], cli: [] };
@@ -128,12 +130,17 @@ async function workspace(t, { github = false, writes = false, background = false
     env.NODE_OPTIONS = '--require "' + join(import.meta.dirname, "simulate-credentials.cjs").replaceAll("\\", "/") + '"';
     copyFileSync(runtime, join(root, "powershell.exe"));
   }
+  if (exitDelay) {
+    env.NODE_OPTIONS = '--require "' + join(import.meta.dirname, "simulate-slow-exit.cjs").replaceAll("\\", "/") + '"';
+    env.EXIT_DELAY_MS = String(exitDelay);
+  }
   let hub;
   let url;
-  async function get(path, post) {
+  async function get(path, post, expectedStatus) {
     const response = await fetch(url + path, {
       method: post ? "POST" : "GET", body: post && JSON.stringify(post), signal: AbortSignal.timeout(8000),
     });
+    if (expectedStatus !== undefined) assert.equal(response.status, expectedStatus);
     return response.json();
   }
   async function launch() {
@@ -194,7 +201,7 @@ async function workspace(t, { github = false, writes = false, background = false
     }
   });
   await launch();
-  return { api, platform, status, start, get, root, project, issue, baseUrl, async restart() {
+  return { api, platform, status, start, get, root, project, issue, baseUrl, get url() { return url; }, async restart() {
     assert.equal((await get("/api/hub/health")).pid, hub.pid);
     process.kill(hub.pid);
     await until(() => !pidAlive(hub.pid));
@@ -267,6 +274,34 @@ test("首次认证被拒后停止，凭据恢复时可再次启动", async t => 
   assert.equal(w.platform.count, 2);
 });
 
+test("认证被拒且退出超时时禁止双开，退出后可主动恢复", async t => {
+  const w = await workspace(t, { exitDelay: 5000 });
+  w.platform.status = 401;
+  const first = await w.start("a", owner, "starting");
+  const previous = first.supervision.activeInstance.pid;
+  await until(() => w.platform.count === 1);
+  const begin = Date.now();
+  const refused = await until(async () => {
+    const state = await w.status("a");
+    return state.status !== "starting" && state;
+  });
+  t.diagnostic(JSON.stringify({ previous, elapsed: Date.now() - begin, refused }));
+  assert.equal(refused.status, "start-failed");
+  assert.equal(refused.error?.code, "STALE_BACKEND");
+  assert.equal(refused.supervision, undefined);
+  assert.equal(pidAlive(previous), true);
+  w.platform.status = 200;
+  const retry = await w.get("/api/hub/connections/start", { connectionId: "a" }, 409);
+  assert.equal(retry.error?.code, "STALE_BACKEND");
+  assert.equal(retry.error.action, null);
+  await until(() => !pidAlive(previous));
+  assert.equal(w.platform.count, 1);
+  await w.start("a");
+  assert.equal(w.platform.count, 2);
+  const next = (await w.api("a", "backend/shutdown", {})).pid;
+  await until(() => !pidAlive(next));
+});
+
 test("同主体的两个后端共享限额，其他主体独立；Hub 重启保留冷却", async t => {
   const w = await workspace(t);
   await w.start("a");
@@ -326,6 +361,192 @@ test("强制终止后端后自动恢复，主动停止和失权均不触发重�
   assert.equal(stopped.status, "stopped");
   assert.equal(stopped.supervision, undefined);
   assert.equal(w.platform.count, 3);
+});
+
+for (const github of [false, true]) for (const exitDelay of [0, 500]) {
+  const platform = github ? "GitHub" : "GitLab";
+  test(`${platform} 正常停机（额外延迟 ${exitDelay}ms）后看到 stopped 即可重新启动，守护跟随新进程`, async t => {
+    const w = await workspace(t, { github, exitDelay });
+    await w.start("a");
+    for (let round = 1; round <= 20; round++) {
+      const previous = (await w.api("a", "health")).pid;
+      const stop = await w.api("a", "backend/shutdown", {});
+      assert.equal(stop.pid, previous);
+      await until(async () => (await w.status("a")).status === "stopped");
+      const aliveAtStop = pidAlive(previous);
+      const result = await w.get("/api/hub/connections/start", { connectionId: "a" });
+      t.diagnostic(JSON.stringify({ platform, exitDelay, round, previous, aliveAtStop, result }));
+      assert.equal(result.status, "starting", result.error?.message);
+      assert.equal(aliveAtStop, false);
+      const ready = await until(async () => {
+        const current = await w.status("a");
+        return current.status === "ready" && current;
+      });
+      const pid = (await w.api("a", "health")).pid;
+      if (ready.supervision?.restartsInWindow) {
+        const report = await w.api("a", "diagnostics");
+        const errors = readFileSync(report.logFile, "utf8").split("\n")
+          .filter(line => /startup failed|uncaught exception|exiting code=1/.test(line));
+        t.diagnostic(JSON.stringify({ pid, supervision: ready.supervision, errors }));
+      }
+      assert.notEqual(pid, previous);
+      assert.equal(ready.supervision?.activeInstance?.pid, pid);
+      assert.equal(ready.supervision.restartsInWindow, 0);
+      assert.equal(w.platform.count, round + 1);
+    }
+  });
+}
+
+test("旧端口已用于本地出站连接时重启改选空闲端口", async t => {
+  const w = await workspace(t);
+  const { port, pid } = (await w.start("a")).supervision.activeInstance;
+  await w.api("a", "backend/shutdown", {});
+  await until(() => !pidAlive(pid));
+  const socket = connect({ host: "127.0.0.1", port: Number(new URL(w.baseUrl).port),
+    localAddress: "127.0.0.1", localPort: port });
+  try {
+    await once(socket, "connect");
+    const result = await w.get("/api/hub/connections/start", { connectionId: "a" });
+    assert.equal(result.status, "starting");
+    const current = await until(async () => {
+      const state = await w.status("a");
+      return (state.status === "ready" || state.supervision?.lastFailureReason) && state;
+    });
+    t.diagnostic(JSON.stringify({ port, current }));
+    assert.equal(current.status, "ready");
+    assert.notEqual(current.supervision.activeInstance.port, port);
+    assert.equal(current.supervision.restartsInWindow, 0);
+  } finally {
+    socket.destroy();
+  }
+});
+
+test("通过后端本地入口停止时 Hub 识别同一进程的退出记录", async t => {
+  const w = await workspace(t, { exitDelay: 1500 });
+  const { pid, port } = (await w.start("a")).supervision.activeInstance;
+  const response = await fetch(local(port) + "/api/backend/shutdown", { method: "POST" });
+  assert.equal((await response.json()).pid, pid);
+  const pending = await until(async () => {
+    const current = await w.status("a");
+    return current.status !== "ready" && current;
+  });
+  assert.equal(pending.status, "stopping");
+  assert.equal(pending.supervision, undefined);
+  await w.start("a");
+  assert.equal(pidAlive(pid), false);
+  assert.equal((await w.status("a")).supervision?.activeInstance?.pid, (await w.api("a", "health")).pid);
+});
+
+test("退出超时后明确提示重试，旧进程存活时拒绝并发启动", async t => {
+  const w = await workspace(t, { exitDelay: 5000 });
+  await w.start("a");
+  const previous = (await w.api("a", "backend/shutdown", {})).pid;
+  try {
+    const begin = Date.now();
+    const start = () => w.get("/api/hub/connections/start", { connectionId: "a" }, 409);
+    const [first, second] = await Promise.all([start(), start()]);
+    const elapsed = Date.now() - begin;
+    t.diagnostic(JSON.stringify({ previous, elapsed, first, second }));
+    assert.equal(first.error?.code, "BACKEND_STOPPING");
+    assert.equal(first.error.retryable, true);
+    assert.match(first.error.message, /退出后重试/);
+    assert.equal(first.error.action, null);
+    assert.deepEqual(second, first);
+    assert.ok(elapsed >= 2900 && elapsed < 4500);
+    assert.equal(pidAlive(previous), true);
+    assert.equal(w.platform.count, 1);
+    const pending = await w.status("a");
+    assert.equal(pending.status, "stopping");
+    assert.equal(pending.error?.code, "BACKEND_STOPPING");
+    assert.equal(pending.supervision, undefined);
+  } finally {
+    await until(() => !pidAlive(previous));
+  }
+  assert.equal((await w.status("a")).status, "stopped");
+  await w.start("a");
+  assert.equal(w.platform.count, 2);
+  const next = (await w.api("a", "backend/shutdown", {})).pid;
+  await until(() => !pidAlive(next));
+});
+
+test("Hub 在后端退出期间重启，可识别停机并等待释放后再启动", async t => {
+  const w = await workspace(t, { exitDelay: 2500 });
+  await w.start("a");
+  const previous = (await w.api("a", "backend/shutdown", {})).pid;
+  try {
+    await w.restart();
+    const pending = await w.status("a");
+    t.diagnostic(JSON.stringify({ previous, pending }));
+    assert.equal(pending.status, "stopping");
+    assert.equal(pending.supervision, undefined);
+    const result = await w.get("/api/hub/connections/start", { connectionId: "a" });
+    assert.equal(result.status, "starting", result.error?.message);
+    assert.equal(pidAlive(previous), false);
+    await until(async () => (await w.status("a")).status === "ready");
+    assert.equal(w.platform.count, 2);
+  } finally {
+    await until(() => !pidAlive(previous));
+  }
+});
+
+if (process.env.GRAPH_HUB_BROWSER) {
+  test("浏览器显示停机过程，退出后可重启，认证被拒后可重试", async t => {
+    const { chromium } = await import("playwright");
+    const w = await workspace(t, { exitDelay: 2000 });
+    const browser = await chromium.launch({ executablePath: process.env.GRAPH_HUB_BROWSER });
+    try {
+      const page = await browser.newPage({ serviceWorkers: "block" });
+      await page.route("**/*", route => new URL(route.request().url()).origin === w.url
+        ? route.continue() : route.abort());
+      await w.start("a");
+      const previous = (await w.api("a", "backend/shutdown", {})).pid;
+      await page.goto(w.url + "/c/a/");
+      const check = async title => {
+        await page.getByRole("heading", { name: title }).waitFor({ timeout: 8000 });
+        const text = await page.locator("body").innerText();
+        t.diagnostic(text);
+        assert.doesNotMatch(text, /taskkill|强制结束/i);
+      };
+      await check("后端正在停止");
+      assert.equal(await page.getByRole("button", { name: "重启此连接" }).isVisible(), false);
+      await check("连接的后端已停止");
+      assert.equal(pidAlive(previous), false);
+      w.platform.status = 401;
+      await page.getByRole("button", { name: "重启此连接" }).click();
+      await check("身份验证未通过");
+      w.platform.status = 200;
+      await page.getByRole("button", { name: "重试" }).click();
+      await page.locator("main#app").waitFor({ timeout: 8000 });
+      assert.equal((await w.status("a")).status, "ready");
+      t.diagnostic(await page.title());
+    } finally {
+      await browser.close();
+    }
+  });
+}
+
+test("Hub 复用同版本，登记为旧版本时等原进程退出再接管", async t => {
+  const w = await workspace(t);
+  const first = (await w.start("a")).supervision.activeInstance;
+  const start = () => w.get("/api/hub/connections/start", { connectionId: "a" });
+  const reused = await start();
+  assert.equal(reused.status, "ready");
+  assert.equal(reused.spawned, false);
+  assert.equal((await w.api("a", "health")).pid, first.pid);
+  const file = join(w.root, "backends.json");
+  const registry = JSON.parse(readFileSync(file));
+  assert.equal(registry.backends[0].pid, first.pid);
+  registry.backends[0].productVersion = "0.0.1";
+  writeFileSync(file, JSON.stringify(registry));
+  await w.restart();
+  const replacement = await start();
+  assert.equal(replacement.spawned, true);
+  assert.equal(pidAlive(first.pid), false);
+  await until(async () => (await w.status("a")).status === "ready");
+  const next = (await w.api("a", "health")).pid;
+  assert.notEqual(next, first.pid);
+  assert.equal((await w.status("a")).supervision?.activeInstance?.pid, next);
+  assert.equal(w.platform.count, 2);
 });
 
 test("Hub 复用存活后端，连续四次崩溃只重启三次，人工重试可恢复", async t => {

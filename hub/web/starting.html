@@ -136,6 +136,7 @@
       let restartQueued = false;
       document.getElementById("restartBtn").addEventListener("click", async () => {
         restartQueued = true;
+        phase = "starting";
         title.textContent = "正在重启连接…";
         detail.textContent = "后端后台启动中；就绪后自动进入。";
         panel.classList.remove("error");
@@ -147,17 +148,27 @@
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ connectionId }),
           });
-        } catch {}
+        } catch {
+          // 请求中断后仍以 Hub 查询到的状态为准。
+        } finally {
+          restartQueued = false;
+          void poll();
+        }
       });
 
       let pollFailures = 0;
-      let phase = initialStatus === "stopped" ? "stopped" : "starting";
+      let phase = initialStatus;
       render();
 
       function render() {
-        if (phase === "starting") {
-          title.textContent = "连接就绪中…";
-          detail.textContent = "后端后台启动中，身份由后端验证。就绪后自动进入。";
+        if (phase === "starting" || phase === "stopping") {
+          panel.classList.remove("error");
+          dots.classList.remove("hidden");
+          actions.classList.add("hidden");
+          title.textContent = phase === "stopping" ? "后端正在停止" : "连接就绪中…";
+          detail.textContent = phase === "stopping"
+            ? "请等待进程退出。退出后可在此重启连接。"
+            : "后端后台启动中，身份由后端验证。就绪后自动进入。";
         } else if (phase === "stopped") {
           title.textContent = "连接的后端已停止";
           detail.textContent = "数据与登记保留在本机；可重启此连接。";
@@ -200,26 +211,14 @@
           }
           return;
         }
-        if (restartQueued && status.status !== "ready") {
-          phase = "starting";
-          render();
-          return;
-        }
-        restartQueued = false;
+        if (restartQueued) return;
         if (status.status === "ready") {
           location.replace(location.pathname + location.search);
           return;
         }
-        if (status.status === "starting") {
-          if (phase !== "starting") {
-            phase = "starting";
-            render();
-          }
-          return;
-        }
-        if (status.status === "stopped") {
-          if (phase !== "stopped") {
-            phase = "stopped";
+        if (["starting", "stopping", "stopped"].includes(status.status)) {
+          if (phase !== status.status) {
+            phase = status.status;
             render();
           }
           return;

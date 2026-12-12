@@ -384,6 +384,12 @@ export class HubServer {
       );
       return;
     }
+    const state = manager.spawnStateOf(connectionId);
+    if (state?.status === "stopping" && state.error) {
+      if (suffix.startsWith("/api/")) sendHubError(response, state.error);
+      else await this.serveTransition(response, connectionId, state.status);
+      return;
+    }
     const target = manager.proxyTargetOf(connectionId);
     if (!target) {
       await this.serveTransition(response, connectionId, "stopped");
@@ -483,6 +489,9 @@ export class HubServer {
       }
       return;
     }
+
+    if (upstreamMethod === "POST" && suffix.split("?")[0] === "/api/backend/shutdown" && upstream.ok && target.pid)
+      manager.shutdownAccepted(connectionId, target.pid, target.port);
 
     // 响应头：剥 hop-by-hop，透传其余（含 text/event-stream）。SSE 逐块直通不缓冲（§9）。
     const responseHeaders: Record<string, string> = {};
