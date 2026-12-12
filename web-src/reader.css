@@ -16,6 +16,13 @@
 #readerProject { color: #364961; font-weight: 600; }
 #reader .read-trail { font-variant-numeric: tabular-nums; }
 #reader .reader-tabs { gap: 18px; margin-top: 0; }
+#readerUpdate { flex: none; font-size: .9rem; }
+@container reader (max-width: 700px) {
+  #readerUpdate span { display: none; }
+}
+body.mode-fullpage #updateBar[data-state="pending"] {
+  order: 1; position: sticky; bottom: 0; z-index: 5;
+}
 #reader .reader-tabs button { padding: 5px 2px 8px; font-size: .93rem; }
 #reader .reader-tabs button:hover { color: var(--blue); background: var(--subtle); }
 #reader .reader-tabs button:focus-visible { outline-offset: -2px; }

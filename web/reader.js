@@ -1334,9 +1334,9 @@ export async function renderReader(ctx, options = {}) {
     else
         originalLink.removeAttribute("href");
     originalLink.textContent = `在 ${labelPlatform(ctx.backendInfo)} 打开原页`;
-    if (!reader.updatePending && reader.bodySnapshot === null) {
-        reader.bodySnapshot = data.issue.body;
-    }
+    // 讨论回填可能先于同步日志携带新正文。只有「查看新版本」才能替换已读快照。
+    reader.bodySnapshot ??= data.issue.body;
+    reader.updatePending = reader.bodySnapshot !== data.issue.body;
     if (!ctx.syncedAt && data.subResources.body.lastCheckedAt) {
         ctx.syncedAt = data.subResources.body.lastCheckedAt;
     }
@@ -1516,7 +1516,7 @@ export async function renderReader(ctx, options = {}) {
     const avatarChar = authorName.slice(0, 1).toUpperCase();
     const bodyHeader = document.createElement("header");
     bodyHeader.innerHTML = `<span class="p-avatar" aria-hidden="true">${safe(avatarChar)}</span><strong>负责人 · ${safe(authorName)}</strong><span>更新于 ${safe(displayTimestamp(data.issue.updatedAt))}</span><span class="p-owner-badge">${safe(labelPlatform(ctx.backendInfo))}</span>`;
-    const displayedBody = reader.updatePending && reader.bodySnapshot !== null ? reader.bodySnapshot : data.issue.body;
+    const displayedBody = reader.bodySnapshot;
     const mdCopy = document.createElement("div");
     mdCopy.className = "p-reader-copy";
     mdCopy.innerHTML = renderSafeMarkdown(readableMarkdown(displayedBody), ctx.knownIids);
