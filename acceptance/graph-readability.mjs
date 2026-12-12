@@ -22,6 +22,20 @@ async function graph(t, project, { width = 760, priority = false, githubFixture 
   return { page, shot };
 }
 
+async function focusPath(page, iid) {
+  await page.locator(`.atlas-issue[data-iid="${iid}"]`).click({ modifiers: ["Shift"] });
+  const start = page.locator('.star-map-shell[data-mode="path"] .atlas-issue.is-focus');
+  await start.waitFor();
+  assert.equal(await start.getAttribute("data-iid"), String(iid));
+}
+
+async function verifyReader(page, project, iid) {
+  const reader = page.locator("#reader[open]");
+  await reader.locator(".p-body-card").waitFor();
+  assert.equal(await reader.locator("#readerProject").innerText(), project);
+  assert.equal(await reader.locator(".reader-title-iid").innerText(), "#" + iid);
+}
+
 for (const [count, start] of [[7, 5], [12, 10]]) {
   test(`At half screen #${start} exposes its priority #1 without dragging or changing path`, async t => {
     const input = loadIssueFixture("github-dense-dag");
@@ -29,7 +43,7 @@ for (const [count, start] of [[7, 5], [12, 10]]) {
     input.edges = input.edges.filter(({ from, to }) =>
       to <= count && (to === from + 1 || (from === 1 && to === 3) || (from === 2 && to === 4)));
     const { page, shot } = await graph(t, 1001, { githubFixture: input });
-    await page.locator(`.atlas-issue[data-iid="${start}"]`).click({ modifiers: ["Shift"] });
+    await focusPath(page, start);
     await page.getByRole("button", { name: "适配视图" }).click();
     await shot("fit-" + count);
     assert.match(await page.innerText(".star-guide"), /优先核查.*#1/);
@@ -61,7 +75,7 @@ for (const [count, start] of [[7, 5], [12, 10]]) {
 
 test("Relationship evidence names unresolved blockers and opens only the issue to verify", async t => {
   const { page, shot } = await graph(t, 1002);
-  await page.locator('.atlas-issue[data-iid="171"]').click({ modifiers: ["Shift"] });
+  await focusPath(page, 171);
   await page.getByRole("button", { name: "关系依据" }).click();
   await shot("proof-unknown");
   const proof = page.getByRole("dialog", { name: "关系依据" });
@@ -73,7 +87,7 @@ test("Relationship evidence names unresolved blockers and opens only the issue t
   await proof.getByText("blocked by parkth1026/external-core#9999", {exact: true}).click();
   assert.match(await proof.innerText(), /GitHub 跨仓库阻塞 parkth1026\/external-core#9999/);
   await proof.getByRole("button", {name: /核实.*#171/}).click();
-  await page.waitForSelector("#reader[open]");
+  await verifyReader(page, "GitHub · parkth1026/workflow-lab", 171);
   await shot("proof-source");
   assert.match(await page.innerText("#reader"), /#171[\s\S]*external-core#9999/);
 });
@@ -82,14 +96,14 @@ test("An indirect unknown belongs to its immediate dependent, not the path start
   const input = loadIssueFixture("github-two-hop");
   input.issues = input.issues.filter(issue => issue.id !== 12);
   const { page, shot } = await graph(t, 1001, { githubFixture: input });
-  await page.locator('.atlas-issue[data-iid="2"]').click({ modifiers: ["Shift"] });
+  await focusPath(page, 2);
   assert.match(await page.innerText(".star-stats"), /未知前置 1/);
   await page.getByRole("button", { name: "关系依据" }).click();
   await shot("proof-indirect");
   const proof = page.getByRole("dialog", { name: "关系依据" });
   assert.match(await proof.innerText(), /#11 的前置未收录[\s\S]*blocked by parkth1026\/parking-agents#12/);
   await proof.getByRole("button", {name: /核实.*#11/}).click();
-  await page.waitForSelector("#reader[open]");
+  await verifyReader(page, "GitHub · parkth1026/parking-agents", 11);
   assert.match(await page.innerText("#reader"), /#11[\s\S]*parking-agents#12/);
 });
 
@@ -158,7 +172,7 @@ test("Fit keeps multi-branch paths and their numbers inside a 375px screen", asy
 test("The path start, selected node and blocker status remain distinct after preview", { skip: !hasPrivateGitLab }, async t => {
   const { page, shot } = await graph(t, 2390, { priority: true });
   await page.click('.atlas-issue[data-iid="126"]');
-  await page.waitForSelector("#reader[open]");
+  await verifyReader(page, "GitLab · neon/TWE/aes-agent", 126);
   await page.keyboard.press("Escape");
   await page.waitForSelector("#reader[open]", { state: "hidden" });
   await shot("selected-126");
