@@ -3,7 +3,10 @@
 // 2) Billboard 具备纯函数派生自动展开（深度筛选展开命中祖先路径，清除筛选复位 status="open" 并恢复手动折叠态）；
 // 3) 点击 Issue 默认打开右侧预览（不篡改列表网址），点「完整页面」进入可复制刷新的 GitHub 风格独立完整页；
 // 4) 保持多窗口独立 sessionStorage、Hub 连接切换、SWR 项目发现、SSE 增量提醒、离线壳与脱敏诊断包全部工程契约。
-import { api, ApiError, connectionId } from "./api.js";
+import { accessKey, createApi, connectionId, hubConnections, hubStart } from "./api.js";
+import { PAGE, defaultFilters, defaultState, normalizeView, restoreWorkspace, buildSharedFilterParams, hasAnyNonDefaultFilter, updateFilter, } from "./workspace.js";
+import { clearWriteIntents } from "./write-intent.js";
+import { wireCreate } from "./create.js";
 import { wireQuickActions } from "./shell.js";
 import { connectEvents, disconnectEvents } from "./events.js";
 import { renderProjectStarMap } from "./graph.js";
@@ -12,55 +15,13 @@ import { byId, classifyTagVisual, createButton, createTagBadge, errorText, label
 const STORAGE_KEY = connectionId
     ? `graph-window-state-v2:${connectionId}`
     : "graph-window-state-v2";
-const PAGE = 100;
 const DISCOVERY_DEBOUNCE_MS = 250;
 const LIVE_LEGACY_PROJECT_PATH = "neon/TWE/aes-agent";
-function normalizeView(raw) {
-    return raw === "graph" ? "graph" : "billboard";
-}
-/** 默认筛选不变量（ADR-0001）：status = "open"，多标签默认 tagMatch = "any"（OR）。 */
-function defaultFilters() {
-    return {
-        state: "open",
-        owner: "all",
-        type: "all",
-        map: "all",
-        blocked: "all",
-        tags: [],
-        tagMatch: "any",
-        untagged: false,
-        workflow: "all",
-        sort: "updated",
-        action: "all",
-        scope: "all",
-    };
-}
-function defaultState() {
-    return {
-        projectId: null,
-        view: "billboard",
-        query: "",
-        filters: defaultFilters(),
-        selected: null,
-        activeStarIid: null,
-        graphFocus: null,
-        scale: 1,
-        collapsed: [],
-        manualCollapsed: [],
-        expanded: [],
-        filterExpandOverrides: {},
-        scroll: {},
-        reader: null,
-        cameras: {},
-        routeQuery: null,
-        pendingReaderOpen: null,
-        pendingReaderMode: null,
-    };
-}
 let state = defaultState();
+const api = createApi(() => ({ epoch: ctx.projectEpoch, access: ctx.backendInfo?.accessContext }), revokeProject);
 const ctx = {
-    state,
-    api: api,
+    get state() { return state; },
+    api,
     projects: [],
     backendInfo: null,
     authError: null,
@@ -73,7 +34,6 @@ const ctx = {
     readerEnvelopeCache: new Map(),
     knownIids: new Set(),
     pointerMovedSinceStarLock: true,
-    listLimit: PAGE,
     epoch: 0,
     projectEpoch: 0,
     data: null,
@@ -90,29 +50,29 @@ const ctx = {
     restoreOriginFocus,
     reportError,
 };
-let queryDebounce;
-let historyPersistTimer;
 function persistHistorySnapshot() {
-    clearTimeout(historyPersistTimer);
-    historyPersistTimer = window.setTimeout(() => {
-        try {
-            history.replaceState(snapshotState(), "");
-        }
-        catch { }
-    }, 250);
+    try {
+        history.replaceState(state, "");
+    }
+    catch { }
 }
 function positionKey(info) {
     if (!info?.identityId || info.auth.status !== "ready")
         return null;
-    return JSON.stringify([STORAGE_KEY, info.backendId, info.source.host, info.identityId]);
+    const key = accessKey(info.accessContext);
+    if (!key || info.accessContext.bindingId !== info.backendId ||
+        info.accessContext.principalId !== info.identityId ||
+        info.accessContext.platform !== info.platform ||
+        info.accessContext.host !== new URL(info.source.baseUrl).host)
+        return null;
+    return JSON.stringify([STORAGE_KEY, info.source.host, key]);
 }
 function save() {
-    state.listLimit = ctx.listLimit;
     try {
         const key = positionKey(ctx.backendInfo);
         if (!key || ctx.offlineSnapshot)
             return;
-        const position = JSON.stringify(state);
+        const position = JSON.stringify(state, (name, value) => name === "bodySnapshot" ? null : value);
         sessionStorage.setItem(STORAGE_KEY, key);
         sessionStorage.setItem(key, position);
         localStorage.setItem(key, position);
@@ -131,38 +91,10 @@ function restoreState() {
             (!location.search ? localStorage.getItem(key) : null);
         if (!raw)
             return;
-        const saved = JSON.parse(raw);
-        if (saved && typeof saved === "object") {
-            const partial = saved;
-            const mergedFilters = {
-                ...defaultFilters(),
-                ...partial.filters,
-                state: partial.filters?.state === "open" ||
-                    partial.filters?.state === "closed" ||
-                    partial.filters?.state === "all"
-                    ? partial.filters.state
-                    : "open",
-                tagMatch: partial.filters?.tagMatch === "all" ? "all" : "any",
-                untagged: Boolean(partial.filters?.untagged),
-                workflow: partial.filters?.workflow ?? "all",
-            };
-            state = {
-                ...defaultState(),
-                ...partial,
-                view: normalizeView(partial.view),
-                filters: mergedFilters,
-                manualCollapsed: Array.isArray(partial.manualCollapsed) ? partial.manualCollapsed : [],
-                filterExpandOverrides: partial.filterExpandOverrides && typeof partial.filterExpandOverrides === "object"
-                    ? partial.filterExpandOverrides
-                    : {},
-            };
-            ctx.state = state;
-            ctx.listLimit = state.listLimit ?? PAGE;
-        }
+        state = restoreWorkspace(JSON.parse(raw));
     }
     catch {
         state = defaultState();
-        ctx.state = state;
     }
 }
 function findProjectByRef(ref) {
@@ -242,8 +174,8 @@ function applyRoute() {
     }
     const explicitView = route.get("view");
     const sort = route.get("sort");
-    if (sort && ["updated", "title", "id", "impact"].includes(sort))
-        state.filters.sort = sort;
+    if (sort)
+        updateFilter(state.filters, "sort", sort);
     if (explicitView) {
         state.view = normalizeView(explicitView);
         // 显式指定一级视图（如 ?view=graph）且未带 issue/show 时，清除上次遗留的全屏阅读态
@@ -323,41 +255,6 @@ function handleLegacyLive(route) {
     byId("legacyDialog").showModal();
 }
 // ── 共享筛选输入与清除复位（Clear -> status="open" + tagMatch="any" + 恢复手动折叠态）──
-function buildSharedFilterParams(filters = state.filters) {
-    return {
-        q: state.query.trim() || undefined,
-        type: filters.type,
-        map: filters.map,
-        sort: filters.sort,
-        blocked: filters.blocked,
-        scope: filters.scope,
-        action: filters.action,
-        status: filters.state,
-        tags: filters.tags.length > 0 ? [...filters.tags] : undefined,
-        tagMatch: filters.tagMatch,
-        untagged: filters.untagged || undefined,
-        workflow: filters.workflow !== "all" ? filters.workflow : null,
-        owner: filters.owner !== "all" ? filters.owner : null,
-    };
-}
-function hasAnyNonDefaultFilter(filters = state.filters) {
-    if (state.query.trim().length > 0)
-        return true;
-    if (filters.state !== "open")
-        return true;
-    if (filters.tags.length > 0)
-        return true;
-    if (filters.tagMatch !== "any")
-        return true;
-    if (filters.untagged)
-        return true;
-    if (filters.workflow !== "all")
-        return true;
-    if (filters.owner !== "all")
-        return true;
-    return filters.type !== "all" || filters.map !== "all" || filters.blocked !== "all" ||
-        filters.sort !== "updated" || filters.scope === "title" || (filters.action ?? "all") !== "all";
-}
 /** Clear -> open（锁定决议）：复位全部筛选条件至默认 open + OR，并清除筛选期临时展开覆盖，恢复原手动折叠态。 */
 function clearAllSharedFilters() {
     state.query = "";
@@ -365,41 +262,70 @@ function clearAllSharedFilters() {
     state.filters = defaultFilters();
     onFilterMutated();
 }
-function onFilterMutated() {
+let queryDebounce;
+let queryController;
+function invalidateQuery() {
     clearTimeout(queryDebounce);
+    ++ctx.epoch;
+    queryController?.abort();
+    queryController = undefined;
+}
+function showPendingQuery() {
+    byId("resultSummary").textContent = "正在查询…";
+    byId("mainContent").replaceChildren();
+}
+function onFilterMutated(debounce = false) {
+    invalidateQuery();
+    if (state.projectId != null)
+        showPendingQuery();
     state.filterExpandOverrides = {};
     state.starFocusIid = null;
     state.starMode = undefined;
     if (state.projectId != null) {
         state.scroll[`${state.projectId}:${state.view}`] = 0;
     }
-    ctx.listLimit = PAGE;
+    state.listLimit = PAGE;
+    persistHistorySnapshot();
     save();
     render();
-    void refreshData();
+    if (debounce)
+        queryDebounce = window.setTimeout(() => void refreshData(), 80);
+    else
+        void refreshData();
 }
 // ── 数据刷新（缓存优先 v2 接口 + epoch 守卫）──
-async function refreshData() {
+async function refreshData(reason = "refresh") {
     if (!state.projectId) {
         renderNoProject();
         return;
     }
     const projectId = state.projectId;
-    const myEpoch = ++ctx.epoch;
+    invalidateQuery();
+    const myEpoch = ctx.epoch;
+    queryController = new AbortController();
+    const { signal } = queryController;
     try {
-        const sharedParams = buildSharedFilterParams();
-        // 始终拉取 billboard 以获取完整的可用标签、预置 wayfinder:*、原生工作流状态以及匹配集合
-        const [billboardEnv, starMapEnv] = await Promise.all([
-            api.billboard(projectId, sharedParams),
-            state.view === "graph" ? api.starMap(projectId, sharedParams) : Promise.resolve(undefined),
+        const sharedParams = buildSharedFilterParams(state);
+        const queryKey = JSON.stringify(sharedParams);
+        const reusable = reason === "navigate" && ctx.data?.queryKey === queryKey && !ctx.pendingChanges
+            ? ctx.data : null;
+        const [board, starMapEnv] = await Promise.all([
+            reusable?.billboard ?? api.billboard(projectId, sharedParams, signal),
+            state.view === "graph"
+                ? reusable?.starMap ?? api.starMap(projectId, sharedParams, signal) : undefined,
         ]);
         if (myEpoch !== ctx.epoch)
             return;
-        ctx.readerEnvelopeCache.clear();
-        ctx.data = {
-            billboard: billboardEnv,
-            starMap: starMapEnv,
-        };
+        const consistent = (candidate) => !starMapEnv ||
+            (candidate.revision === starMapEnv.revision && candidate.serviceEpoch === starMapEnv.serviceEpoch);
+        const billboardEnv = consistent(board) ? board : await api.billboard(projectId, sharedParams, signal);
+        if (myEpoch !== ctx.epoch)
+            return;
+        if (!consistent(billboardEnv))
+            throw new Error("项目已更新，请重新查询。");
+        if (ctx.data?.billboard !== billboardEnv)
+            ctx.readerEnvelopeCache.clear();
+        ctx.data = { queryKey, billboard: billboardEnv, starMap: starMapEnv ?? reusable?.starMap };
         ctx.syncedAt = billboardEnv.resourceState.lastCheckedAt ?? ctx.syncedAt;
         // 维护同仓已知编号集合供 Markdown #iid 内跳使用
         for (const n of billboardEnv.data.nodes) {
@@ -418,7 +344,8 @@ async function refreshData() {
         else {
             renderBillboard(billboardEnv.data);
         }
-        cacheOfflineBillboard(billboardEnv.data);
+        if (billboardEnv !== reusable?.billboard)
+            cacheOfflineBillboard(billboardEnv.data);
         if (state.pendingReaderOpen) {
             const targetIid = state.pendingReaderOpen;
             const targetMode = state.pendingReaderMode ?? "preview";
@@ -426,14 +353,18 @@ async function refreshData() {
             state.pendingReaderMode = null;
             await openReader(ctx, targetIid, { mode: targetMode });
         }
-        else if (state.reader) {
-            syncReaderDialogPresentation(ctx);
+        else if (state.reader && reason === "restore") {
+            await renderReader(ctx, { autoSelectInitialGroup: false });
         }
     }
     catch (error) {
         if (myEpoch !== ctx.epoch)
             return;
-        renderErrorState(normalizeError(error));
+        const e = normalizeError(error);
+        if (isAccessDenied(e))
+            return revokeProject(e);
+        byId("resultSummary").textContent = "查询失败";
+        renderErrorState(e);
     }
 }
 // ── 动态共享筛选栏挂载（预置 Wayfinder 标签、标签下拉面板、原生工作流条件显隐）──
@@ -698,7 +629,7 @@ function renderOverview(data, root) {
     }
     const toggle = createButton(flat ? "切换层级" : "平铺", () => {
         state.flat = !flat;
-        ctx.listLimit = PAGE;
+        state.listLimit = PAGE;
         if (state.projectId)
             state.scroll[`${state.projectId}:billboard`] = 0;
         save();
@@ -717,7 +648,7 @@ function renderOverview(data, root) {
         sort.add(new Option(opt.text, opt.value));
     sort.value = filters.sort;
     sort.onchange = () => {
-        state.filters.sort = sort.value;
+        updateFilter(state.filters, "sort", sort.value);
         onFilterMutated();
     };
     control.append(sort);
@@ -736,7 +667,7 @@ function renderBillboard(data) {
                 state.filters.state = "all";
                 onFilterMutated();
             }, "board-link"));
-        if (hasAnyNonDefaultFilter())
+        if (hasAnyNonDefaultFilter(state))
             empty.append(createButton("清除条件", clearAllSharedFilters, "board-link"));
         root.append(empty);
         return;
@@ -769,7 +700,7 @@ function renderBillboard(data) {
     }
     const more = createButton("", () => {
         const next = rows[cursor][0].iid;
-        ctx.listLimit += PAGE;
+        state.listLimit += PAGE;
         appendBatch();
         listWrap.querySelector(`[data-row-open="${next}"]`)?.focus({ preventScroll: true });
         save();
@@ -778,7 +709,7 @@ function renderBillboard(data) {
     let cursor = 0;
     const appendBatch = () => {
         const batch = document.createDocumentFragment();
-        while (cursor < Math.min(ctx.listLimit, rows.length)) {
+        while (cursor < Math.min(state.listLimit, rows.length)) {
             batch.append(buildBillboardRow(...rows[cursor++], data));
         }
         listWrap.append(batch);
@@ -865,6 +796,8 @@ function buildBillboardRow(node, visualDepth, hasChildren, expanded, data) {
     titleBtn.append(iidSpan, document.createTextNode(" "), titleTextSpan);
     titleBtn.onclick = (ev) => {
         ev.stopPropagation();
+        if (!titleBtn.isConnected || ctx.data?.billboard?.data !== data)
+            return;
         void openReader(ctx, node.iid, {
             mode: "preview",
             returnFocusSelector: `.record[data-iid="${node.iid}"] [data-row-open="${node.iid}"]`,
@@ -1052,7 +985,7 @@ function render() {
     byId("pageTitle").textContent =
         state.view === "graph" ? "Project Graph" : "Issues";
     const clearBtn = byId("clearFiltersBtn");
-    clearBtn.disabled = !hasAnyNonDefaultFilter();
+    clearBtn.disabled = !hasAnyNonDefaultFilter(state);
     renderChips();
     renderUpdates();
 }
@@ -1183,7 +1116,7 @@ function reportError(error) {
 let scheduleHint = "";
 const appliedLinksRevision = new Map();
 function armSync() {
-    if (document.visibilityState !== "visible" || !state.projectId || ctx.networkError) {
+    if (document.visibilityState !== "visible" || !currentProject()?.membership || ctx.networkError) {
         disconnectEvents();
         return;
     }
@@ -1231,6 +1164,8 @@ function armSync() {
             ctx.linksBlocked = true;
         },
         error: (data) => {
+            if (isAccessDenied(data.error))
+                return revokeProject(data.error);
             ctx.offline = true;
             ctx.lastSyncError = {
                 code: data.error.code,
@@ -1258,8 +1193,11 @@ document.addEventListener("visibilitychange", () => {
 async function onRevision(info) {
     if (String(info.projectId) !== String(state.projectId))
         return;
+    const epoch = ctx.projectEpoch;
     try {
         const log = await api.synclog(info.projectId);
+        if (epoch !== ctx.projectEpoch)
+            return;
         const newest = [...log.entries].reverse().find((entry) => {
             if (!entry || typeof entry !== "object" || !("projectId" in entry))
                 return false;
@@ -1334,7 +1272,48 @@ function applyDetectedChanges(changes) {
     }
     renderUpdates();
 }
-async function syncNow(reason) {
+function isAccessDenied(e) {
+    return e.status === 401 || e.status === 403 || e.status === 404 ||
+        ["PROJECT_NOT_MEMBER", "PROJECT_UNAVAILABLE", "PERMISSION_DENIED", "ISSUE_ACCESS_DENIED",
+            "AUTH_EXPIRED", "AUTH_REQUIRED", "IDENTITY_CHANGED"].includes(e.code);
+}
+function revokeProject(error, publish = true) {
+    const project = currentProject();
+    if (!project)
+        return;
+    const identityRevoked = error.status === 401 ||
+        ["AUTH_EXPIRED", "AUTH_REQUIRED", "IDENTITY_CHANGED", "AUTH_GENERATION_CHANGED"].includes(error.code);
+    if (ctx.backendInfo) {
+        void clearWriteIntents(ctx.backendInfo.accessContext, identityRevoked ? undefined : project.id).catch(() => { });
+    }
+    project.membership = false;
+    if (publish) {
+        if (identityRevoked) {
+            try {
+                if (positionKey(readOffline()?.backendInfo ?? null) === positionKey(ctx.backendInfo)) {
+                    localStorage.removeItem(OFFLINE_KEY);
+                }
+            }
+            catch { }
+        }
+        else {
+            writeOffline(cache => {
+                const revoked = cache.projects.find(p => String(p.id) === String(project.id));
+                if (revoked)
+                    revoked.membership = false;
+                delete cache.billboards[String(project.id)];
+            });
+        }
+    }
+    resetForProject(project.id);
+    persistHistorySnapshot();
+    save();
+    render();
+    byId("resultSummary").textContent = "项目不可读取";
+    byId("newIssueButton").disabled = true;
+    renderErrorState(error);
+}
+async function syncNow(reason, initial = false) {
     if (!state.projectId || ctx.syncing)
         return;
     const projectId = state.projectId;
@@ -1348,20 +1327,15 @@ async function syncNow(reason) {
         ctx.offline = false;
         ctx.syncedAt = result.lastSuccessAt;
         applyDetectedChanges(result.changes);
-        if (!ctx.data && state.projectId != null)
+        if (!initial && !ctx.data && state.projectId != null)
             void refreshData();
     }
     catch (error) {
         const e = normalizeError(error);
         if (projectEpoch !== ctx.projectEpoch || projectId !== state.projectId)
             return;
-        if (e.status === 401 || e.status === 403 || e.status === 404) {
-            ctx.readerEnvelopeCache.clear();
-            state.reader = null;
-            syncReaderDialogPresentation(ctx);
-            renderErrorState(e);
-            return;
-        }
+        if (isAccessDenied(e))
+            return revokeProject(e);
         ctx.offline = true;
         ctx.lastSyncError = e;
         renderUpdates();
@@ -1481,38 +1455,38 @@ function navigate(view, id) {
     syncReaderDialogPresentation(ctx);
     historyPush(leaving);
     render();
-    void refreshData();
+    if (state.projectId)
+        showPendingQuery();
+    void refreshData("navigate");
 }
 function resetForProject(projectId) {
     ctx.projectEpoch += 1;
-    ctx.epoch += 1;
+    invalidateQuery();
     ctx.syncing = false;
-    clearTimeout(queryDebounce);
-    clearTimeout(historyPersistTimer);
-    state.projectId = projectId;
-    state.view = "billboard";
-    state.query = "";
-    state.filters = defaultFilters();
-    state.collapsed = [];
-    state.manualCollapsed = [];
-    state.expanded = [];
-    state.flat = undefined;
-    state.starFocusIid = null;
-    state.starMode = undefined;
-    state.filterExpandOverrides = {};
-    state.selected = null;
-    state.activeStarIid = null;
-    state.graphFocus = null;
-    state.reader = null;
-    state.pendingReaderOpen = null;
-    state.pendingReaderMode = null;
+    disconnectEvents();
+    draftFilters = null;
+    ++previewEpoch;
+    resetDiscovery();
+    for (const dialog of document.querySelectorAll("dialog[open]"))
+        dialog.close();
+    state = { ...defaultState(), projectId, scale: state.scale, accessKey: positionKey(ctx.backendInfo) };
+    ctx.backendDropped = false;
+    ctx.lastSyncError = null;
+    ctx.staleLinks.clear();
+    ctx.linksBlocked = ctx.staleLinksTruncated = false;
+    scheduleHint = "";
+    for (const id of ["mainContent", "presetTags", "inlineTagList", "workflowSelect", "readerBody", "readerMeta", "readerTitle", "readerTabs"]) {
+        byId(id).replaceChildren();
+    }
+    byId("newIssueButton").disabled = false;
+    byId("workflowFilterWrap").hidden = true;
+    byId("tagPopoverSummary").textContent = "标签 ▾";
+    byId("resultSummary").textContent = projectId == null ? "" : "正在读取项目…";
     ctx.offline = false;
     ctx.pendingChanges = null;
     ctx.detailCache.clear();
     ctx.readerEnvelopeCache.clear();
     ctx.knownIids.clear();
-    ctx.listLimit = PAGE;
-    state.listLimit = PAGE;
     ctx.data = null;
     ctx.syncedAt = null;
     syncReaderDialogPresentation(ctx);
@@ -1521,38 +1495,26 @@ async function switchProject(projectId) {
     rememberPosition();
     const leaving = snapshotState();
     resetForProject(projectId);
-    byId("repositoryDialog").close();
+    const epoch = ctx.projectEpoch;
     historyPush(leaving);
     render();
     await ensureProjectSynced();
+    if (epoch !== ctx.projectEpoch)
+        return;
     await refreshData();
-    armSync();
+    if (epoch === ctx.projectEpoch)
+        armSync();
 }
 async function ensureProjectSynced() {
-    try {
-        const list = await api.projects();
-        ctx.projects = list.projects;
-        const project = findProjectByRef(state.projectId);
-        if (!project)
-            return;
-        if (!project.snapshot?.lastSuccessAt) {
-            renderFirstSyncState(project.name);
-            await syncNow("manual");
-        }
-        else {
-            ctx.syncedAt = project.snapshot.lastSuccessAt;
-        }
+    const project = currentProject();
+    if (!project || !project.membership)
+        return;
+    if (project.snapshot?.lastSuccessAt) {
+        ctx.syncedAt = project.snapshot.lastSuccessAt;
+        return;
     }
-    catch (error) {
-        const e = normalizeError(error);
-        if (e.code === "NETWORK")
-            ctx.networkError = e;
-        else if (e.code.startsWith("AUTH") ||
-            e.code === "AUTH_ADAPTER_MISSING" ||
-            e.code === "IDENTITY_CHANGED") {
-            ctx.authError = e;
-        }
-    }
+    renderFirstSyncState(project.name);
+    await syncNow("manual", true);
 }
 // ── 高级筛选对话框（与顶栏双向同步）──
 let draftFilters = null;
@@ -1571,7 +1533,7 @@ async function previewFilters() {
     }
     preview.textContent = "正在核对命中…";
     try {
-        const { data } = await api.billboard(state.projectId, buildSharedFilterParams(draftFilters));
+        const { data } = await api.billboard(state.projectId, buildSharedFilterParams(state, draftFilters));
         if (request === previewEpoch) {
             preview.textContent = `应用后命中 ${data.matchingIids.length} 条；当前主视图尚未改变。`;
         }
@@ -1620,7 +1582,7 @@ function mountFiltersModal() {
         sel.onchange = () => {
             if (!draftFilters)
                 return;
-            draftFilters[key] = sel.value;
+            updateFilter(draftFilters, key, sel.value);
             void previewFilters();
         };
     }
@@ -1764,7 +1726,7 @@ async function openConnectionDialog() {
     byId("connectionDialog").showModal();
     try {
         if (connectionId != null) {
-            const response = await fetch("/api/hub/connections").then((r) => r.json());
+            const response = await hubConnections();
             list.replaceChildren();
             for (const connection of response.connections)
                 list.append(hubConnectionCard(connection));
@@ -1788,19 +1750,35 @@ function hubConnectionCard(connection) {
     const text = document.createElement("span");
     text.textContent = `${connection.identityUsername || "?"} @ ${connection.host} (${connection.platform})`;
     card.append(text);
+    if (connection.directOnly) {
+        const entry = connection.entry;
+        if (connection.running && entry && /^http:\/\/127\.0\.0\.1:\d+\/$/.test(entry)) {
+            card.append(createButton("直连打开 ↗", () => {
+                window.open(entry, "_blank", "noopener,noreferrer");
+            }, "small"));
+        }
+        else {
+            card.append(boardText("直连后端未运行，请先从本机启动。"));
+        }
+        return card;
+    }
     if (connection.connectionId !== connectionId) {
-        card.append(createButton(connection.running ? "切换" : "启动并切换", () => {
-            void fetch("/api/hub/connections/start", {
-                method: "POST",
-                headers: { "content-type": "application/json" },
-                body: JSON.stringify({ connectionId: connection.connectionId }),
-            })
-                .then((r) => r.json())
-                .then((res) => {
-                if (res.entry)
-                    location.assign(res.entry);
-            });
-        }, "small"));
+        const status = boardText("");
+        status.setAttribute("role", "status");
+        const action = createButton(connection.running ? "切换" : "启动并切换", async () => {
+            action.disabled = true;
+            status.textContent = "正在连接…";
+            try {
+                const result = await hubStart(connection.connectionId);
+                if (card.isConnected && card.closest("dialog[open]"))
+                    location.assign(result.entry);
+            }
+            catch (error) {
+                status.textContent = errorText(error) + "。请重新打开连接列表。";
+                action.disabled = false;
+            }
+        }, "small");
+        card.append(action, status);
     }
     return card;
 }
@@ -1865,6 +1843,17 @@ function mountScaleOptions() {
 }
 // ── 事件接线 ──
 function wireEvents() {
+    window.addEventListener("storage", event => {
+        if (event.key !== OFFLINE_KEY || !ctx.backendInfo || !currentProject()?.membership)
+            return;
+        const cache = readOffline();
+        if (cache && positionKey(cache.backendInfo) === positionKey(ctx.backendInfo) &&
+            cache.projects.some(p => String(p.id) === String(state.projectId) && p.membership))
+            return;
+        revokeProject({
+            code: "IDENTITY_CHANGED", message: "项目或授权已变化，请重新加载页面核对身份。", retryable: false,
+        }, false);
+    });
     window.addEventListener("offline", renderUpdates);
     window.addEventListener("online", () => {
         if (ctx.offlineSnapshot)
@@ -1914,17 +1903,19 @@ function wireEvents() {
     byId("clearFiltersBtn").onclick = () => {
         clearAllSharedFilters();
     };
-    byId("query").addEventListener("input", () => {
-        state.query = byId("query").value;
-        if (!state.query.trim()) {
-            state.filters.state = "open";
-            state.filters.tagMatch = "any";
-            state.filters.scope = "all";
-        }
-        clearTimeout(queryDebounce);
-        queryDebounce = window.setTimeout(() => {
-            onFilterMutated();
-        }, 120);
+    const search = byId("query");
+    search.addEventListener("keydown", event => {
+        if (event.isComposing || event.key !== "ArrowDown")
+            return;
+        const first = byId("mainContent").querySelector('.record[data-hit="true"] [data-row-open], .star-node, .star-card');
+        if (!first)
+            return;
+        event.preventDefault();
+        first.focus();
+    });
+    search.addEventListener("input", () => {
+        state.query = search.value;
+        onFilterMutated(true);
     });
     // 阅读器返回栈、完整页面升级与 Esc 单层退栈控制
     byId("readerBack").onclick = () => void popOrCloseReader(ctx);
@@ -1982,162 +1973,7 @@ function wireEvents() {
         state.reader.scrollTop = byId("readerScroll").scrollTop;
         save();
     }, { passive: true });
-    const dialog = byId("createIssueDialog");
-    const feedback = byId("createIssueFeedback");
-    const draftList = byId("createDraftList");
-    const policy = byId("createIssuePolicy");
-    const titleInput = byId("createIssueTitleInput");
-    const bodyInput = byId("createIssueBodyInput");
-    const publish = byId("submitCreateIssue");
-    const saveDraft = byId("saveCreateIssueDraft");
-    let draftId = null;
-    let writing = false;
-    let formEpoch = -1;
-    let trusted = false;
-    let permit = false;
-    let requestId = crypto.randomUUID();
-    function lockForm() {
-        publish.disabled = writing || !permit || !trusted;
-        saveDraft.disabled = writing || !trusted;
-        titleInput.disabled = bodyInput.disabled = writing;
-        draftList.inert = writing;
-    }
-    async function loadDrafts() {
-        if (!state.projectId)
-            return;
-        const epoch = ctx.projectEpoch;
-        trusted = false;
-        permit = false;
-        lockForm();
-        draftList.replaceChildren();
-        policy.textContent = "正在核对写入权限…";
-        try {
-            const { capabilities, operations, drafts } = await api.operations(state.projectId);
-            if (epoch !== ctx.projectEpoch)
-                return;
-            trusted = true;
-            const cap = capabilities?.createIssue;
-            permit = cap?.status === "supported";
-            policy.textContent = permit
-                ? "仅创建标题与正文。请在平台原页设置标签与父单。"
-                : (cap?.reason ?? "此连接未开放远端创建。") + " 可保存本地草稿，不自动提交。";
-            for (const op of operations) {
-                if (op.action !== "create-issue" || !op.blocksTargetWrites)
-                    continue;
-                permit = false;
-                const verify = createButton("核验创建结果", () => void submitCreate("verify", op.operationId));
-                draftList.append(boardText("有一条创建结果未知。请核对远端，暂时不要重发。", "board-risk"), verify);
-            }
-            for (const draft of drafts ?? []) {
-                if (draft.action !== "create-issue" || !("title" in draft.payload))
-                    continue;
-                const { title, body } = draft.payload;
-                const load = createButton(`载入草稿 · ${title}`, () => {
-                    titleInput.value = title ?? "";
-                    bodyInput.value = body ?? "";
-                    draftId = draft.operationId;
-                    feedback.textContent = "已载入草稿。立即创建会提交当前内容，另存会保留原草稿。";
-                    saveDraft.textContent = "另存草稿";
-                    titleInput.focus();
-                });
-                draftList.append(load);
-            }
-        }
-        catch {
-            policy.textContent = "未能核实连接和草稿。请重新连接后再试。";
-        }
-        finally {
-            lockForm();
-        }
-    }
-    byId("newIssueButton").onclick = () => {
-        if (state.projectId == null) {
-            openRepositoryDialog();
-            return;
-        }
-        if (formEpoch !== ctx.projectEpoch) {
-            formEpoch = ctx.projectEpoch;
-            titleInput.value = bodyInput.value = feedback.textContent = "";
-            saveDraft.textContent = "存为离线草稿";
-            draftId = null;
-            requestId = crypto.randomUUID();
-        }
-        byId("createIssueTarget").textContent =
-            `${currentProject()?.path} · ${ctx.backendInfo?.identity?.username ?? ""}`;
-        dialog.showModal();
-        void loadDrafts();
-    };
-    async function submitCreate(mode, opId) {
-        const project = state.projectId;
-        const epoch = formEpoch;
-        if (!project || writing || epoch !== ctx.projectEpoch || !trusted || (mode === "send" && !permit))
-            return;
-        const title = titleInput.value.trim();
-        const body = bodyInput.value;
-        if (!title && mode !== "verify") {
-            feedback.textContent = "请填写 Issue 标题。";
-            return;
-        }
-        writing = true;
-        lockForm();
-        feedback.textContent = mode === "save" ? "正在保存…" : "正在核对远端结果…";
-        try {
-            let res;
-            if (opId)
-                res = await api.verifyOperation(project, opId);
-            else if (draftId && mode === "send")
-                res = await api.submitDraft(project, draftId, { payload: { title, body } });
-            else
-                res = await api.submitCommand(project, {
-                    clientRequestId: `create-issue-${mode}-${requestId}`, action: "create-issue",
-                    payload: { title, body }, saveAsDraftOnly: mode === "save",
-                });
-            if (epoch !== ctx.projectEpoch)
-                return;
-            const op = res.operation;
-            if (op.dispatchState === "draft") {
-                draftId = op.operationId;
-                requestId = crypto.randomUUID();
-                saveDraft.textContent = "另存草稿";
-                feedback.textContent = "已保存本地草稿，未提交到平台。";
-            }
-            else if (op.remoteOutcome === "succeeded" && op.projectionState === "applied" &&
-                op.target.kind === "issue" && op.target.displayNumber) {
-                const iid = op.target.displayNumber;
-                feedback.textContent = `远端已确认创建 #${iid}`;
-                if (!opId || op.clientRequestId.endsWith(requestId)) {
-                    titleInput.value = bodyInput.value = "";
-                    requestId = crypto.randomUUID();
-                    draftId = null;
-                    saveDraft.textContent = "存为离线草稿";
-                }
-                const show = dialog.open;
-                dialog.close();
-                await refreshData();
-                if (show && epoch === ctx.projectEpoch)
-                    await openReader(ctx, iid, { mode: "preview" });
-                return;
-            }
-            else if (op.remoteOutcome === "failed") {
-                feedback.textContent = op.error?.message ?? "创建失败，请检查草稿。";
-                requestId = crypto.randomUUID();
-            }
-            else {
-                feedback.textContent = "尚未核实创建结果，请勿重复提交。";
-            }
-            await loadDrafts();
-        }
-        catch (err) {
-            feedback.textContent = errorText(err);
-            await loadDrafts();
-        }
-        finally {
-            writing = false;
-            lockForm();
-        }
-    }
-    publish.onclick = () => void submitCreate("send");
-    saveDraft.onclick = () => void submitCreate("save");
+    wireCreate(ctx, openRepositoryDialog, currentProject);
     byId("filtersButton").onclick = openFilters;
     byId("applyFilters").onclick = () => {
         if (!draftFilters)
@@ -2180,29 +2016,17 @@ function wireEvents() {
     byId("connectionButton").onclick = () => void openConnectionDialog();
     byId("syncButton").onclick = () => void syncNow("manual");
     window.addEventListener("popstate", (event) => {
-        clearTimeout(historyPersistTimer);
-        if (event.state && typeof event.state === "object") {
-            ctx.projectEpoch += 1;
-            ctx.epoch += 1;
-            const restored = event.state;
-            state = {
-                ...defaultState(),
-                ...restored,
-                view: normalizeView(restored.view),
-                filters: { ...defaultFilters(), ...restored.filters },
-            };
-            ctx.state = state;
+        const restored = event.state;
+        resetForProject(null);
+        if (restored && restored.accessKey === positionKey(ctx.backendInfo) && (restored.projectId == null || findProjectByRef(restored.projectId))) {
+            state = restoreWorkspace(restored);
         }
         else {
             applyRoute();
         }
-        syncReaderDialogPresentation(ctx);
         render();
-        void refreshData().then(() => {
-            if (state.reader) {
-                void renderReader(ctx, { autoSelectInitialGroup: false });
-            }
-        });
+        save();
+        void refreshData("restore");
         armSync();
     });
     window.addEventListener("pagehide", rememberPosition);
@@ -2228,14 +2052,16 @@ function readOffline() {
         return null;
     }
 }
-function writeOffline(patch) {
+function writeOffline(patch, bind = false) {
     const info = ctx.backendInfo;
-    if (!info || ctx.offlineSnapshot || info.auth.status !== "ready" || !info.identityId)
+    const key = positionKey(info);
+    if (!info || !key || ctx.offlineSnapshot)
         return;
     try {
         let cache = readOffline();
-        if (!cache || cache.backendId !== info.backendId ||
-            cache.backendInfo.identityId !== info.identityId || cache.backendInfo.source.host !== info.source.host) {
+        if (!cache || positionKey(cache.backendInfo) !== key) {
+            if (!bind)
+                return;
             cache = { backendId: info.backendId, backendInfo: info, projects: [], billboards: {} };
         }
         cache.backendInfo = info;
@@ -2245,10 +2071,12 @@ function writeOffline(patch) {
     catch { }
 }
 function cacheOfflineBillboard(data) {
-    if (state.projectId == null || hasAnyNonDefaultFilter())
+    if (state.projectId == null || !currentProject()?.membership || hasAnyNonDefaultFilter(state))
         return;
     const projectId = String(state.projectId);
     writeOffline((cache) => {
+        if (!cache.projects.some(p => String(p.id) === projectId && p.membership))
+            return;
         cache.billboards[projectId] = {
             data,
             syncedAt: ctx.syncedAt,
@@ -2264,14 +2092,14 @@ async function loadBackendInfo() {
             ctx.backendInfo.auth?.status === "error" && ctx.backendInfo.auth.error
                 ? { ...ctx.backendInfo.auth.error }
                 : null;
-        if (ctx.authError) {
+        if (ctx.authError || !positionKey(ctx.backendInfo)) {
             try {
                 localStorage.removeItem(OFFLINE_KEY);
             }
             catch { }
         }
         else {
-            writeOffline(() => { });
+            writeOffline(() => { }, true);
         }
     }
     catch (error) {
@@ -2285,7 +2113,7 @@ async function loadProjects() {
         writeOffline((cache) => {
             cache.projects = list.projects;
             for (const id of Object.keys(cache.billboards)) {
-                if (!list.projects.some(p => String(p.id) === id))
+                if (!list.projects.some(p => String(p.id) === id && p.membership))
                     delete cache.billboards[id];
             }
         });
@@ -2322,7 +2150,7 @@ function renderBootBar(kind, elapsedMs) {
 function renderOfflineSnapshot() {
     const cache = readOffline();
     try {
-        if (!cache || !cache.backendInfo.identityId ||
+        if (!cache || !positionKey(cache.backendInfo) ||
             sessionStorage.getItem(STORAGE_KEY) !== positionKey(cache.backendInfo))
             return false;
     }
@@ -2332,7 +2160,8 @@ function renderOfflineSnapshot() {
     const projectId = new URLSearchParams(location.search).get("project") ??
         (state.projectId != null ? String(state.projectId) : null);
     const cached = cache && projectId ? cache.billboards[projectId] : undefined;
-    if (!cache || !cached || !cache.backendInfo.identityId ||
+    if (!cache || !cached || !cache.projects.some(p => String(p.id) === projectId && p.membership) ||
+        !cache.backendInfo.identityId ||
         cache.backendInfo.auth.status !== "ready")
         return false;
     state.projectId = projectId;
@@ -2383,6 +2212,7 @@ function watchHub() {
 }
 async function boot() {
     ctx.dom.mainContent = byId("mainContent");
+    byId("resultSummary").setAttribute("role", "status");
     wireEvents();
     wireQuickActions();
     if (connectionId)
@@ -2437,6 +2267,7 @@ async function boot() {
     }
     catch { }
     restoreState();
+    state.accessKey = positionKey(ctx.backendInfo);
     await loadProjects();
     if (state.projectId != null && !findProjectByRef(state.projectId))
         resetForProject(null);
@@ -2455,12 +2286,11 @@ async function boot() {
         return;
     }
     if (state.projectId != null) {
+        const epoch = ctx.projectEpoch;
         await ensureProjectSynced();
-        render();
-        await refreshData();
-        if (state.reader) {
-            await renderReader(ctx, { autoSelectInitialGroup: false });
-        }
+        if (epoch !== ctx.projectEpoch)
+            return;
+        await refreshData("restore");
     }
     else {
         renderNoProject();

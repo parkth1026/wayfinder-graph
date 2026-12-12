@@ -12,6 +12,8 @@ export function connectEvents(projectId, handlers) {
     current = source;
     const on = (name, fn) => {
         source.addEventListener(name, (event) => {
+            if (source !== current)
+                return;
             try {
                 fn(JSON.parse(event.data));
             }
@@ -31,7 +33,7 @@ export function connectEvents(projectId, handlers) {
         // 服务端的 `event: error`（业务错误，连接仍在）同样会触发 onerror：它是带 data 的 MessageEvent，
         // 已由上面的 error 监听处理，这里只处理真正的断线（普通 Event）。EventSource 会自动重连，
         // 重连成功后服务端先发 hello，宿主据此清掉断线状态。
-        if (event instanceof MessageEvent)
+        if (source !== current || event instanceof MessageEvent)
             return;
         handlers.dropped?.();
     };
