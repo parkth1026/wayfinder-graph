@@ -159,6 +159,24 @@ function currentProject(): ProjectRecord | null {
   return findProjectByRef(state.projectId);
 }
 
+function focusWithoutMovingCamera(target: HTMLElement): void {
+  const sky = target.closest<HTMLElement>("#starSky");
+  if (sky) {
+    const viewport = sky.getBoundingClientRect();
+    const box = target.getBoundingClientRect();
+    if (Math.min(box.right, viewport.right) - Math.max(box.left, viewport.left) < 16 ||
+        Math.min(box.bottom, viewport.bottom) - Math.max(box.top, viewport.top) < 16) {
+      return sky.focus({ preventScroll: true });
+    }
+    sky.dataset.restoringFocus = "true";
+  }
+  try {
+    target.focus({ preventScroll: true });
+  } finally {
+    if (sky) delete sky.dataset.restoringFocus;
+  }
+}
+
 function restoreOriginFocus(selector: string | null, fallbackIid?: number | null): void {
   const mainEl = maybeById<HTMLElement>("mainContent");
   if (mainEl && state.projectId != null) {
@@ -171,7 +189,7 @@ function restoreOriginFocus(selector: string | null, fallbackIid?: number | null
     if (selector) {
       const target = document.querySelector<HTMLElement>(selector);
       if (target) {
-        target.focus({ preventScroll: true });
+        focusWithoutMovingCamera(target);
         return;
       }
     }
@@ -182,7 +200,8 @@ function restoreOriginFocus(selector: string | null, fallbackIid?: number | null
           : document.querySelector<HTMLElement>(
               `.record[data-iid="${fallbackIid}"] [data-row-open="${fallbackIid}"]`,
             );
-      fallback?.focus({ preventScroll: true });
+      if (fallback) focusWithoutMovingCamera(fallback);
+      else mainEl?.focus({ preventScroll: true });
     }
   });
 }
@@ -202,7 +221,8 @@ function historyPush(leavingSnapshot: AppState | null): void {
       }
     }
     state.routeQuery = url.search;
-    history.replaceState(leavingSnapshot ?? snapshotState(), "");
+    const trigger = document.activeElement?.getAttribute("data-history-trigger");
+    history.replaceState({ ...(leavingSnapshot ?? snapshotState()), trigger }, "");
     history.pushState(snapshotState(), "", url);
   } catch {}
   save();
@@ -319,6 +339,7 @@ function handleLegacyLive(route: URLSearchParams): void {
 // ── 共享筛选输入与清除复位（Clear -> status="open" + tagMatch="any" + 恢复手动折叠态）──
 /** Clear -> open（锁定决议）：复位全部筛选条件至默认 open + OR，并清除筛选期临时展开覆盖，恢复原手动折叠态。 */
 function clearAllSharedFilters(): void {
+  if (!hasAnyNonDefaultFilter(state) && !state.flat && !state.query) return;
   state.query = "";
   state.flat = undefined;
   state.filters = defaultFilters();
@@ -379,6 +400,10 @@ function sameSnapshot(a: QueryEnvelope<unknown>, b: QueryEnvelope<unknown>): boo
     a.resourceState.lastCheckedAt === b.resourceState.lastCheckedAt && accessKey(a.accessContext) === accessKey(b.accessContext);
 }
 
+function filterKey(filters = state.filters): string {
+  return JSON.stringify([accessKey(ctx.backendInfo?.accessContext), state.projectId, buildSharedFilterParams(state, filters)]);
+}
+
 async function refreshData(reason: "refresh" | "navigate" | "restore" = "refresh"): Promise<void> {
   if (!state.projectId) {
     renderNoProject();
@@ -392,7 +417,7 @@ async function refreshData(reason: "refresh" | "navigate" | "restore" = "refresh
 
   try {
     const sharedParams = buildSharedFilterParams(state);
-    const queryKey = JSON.stringify([accessKey(ctx.backendInfo?.accessContext), projectId, sharedParams]);
+    const queryKey = filterKey();
     const reusable = reason === "navigate" && ctx.data?.queryKey === queryKey && !ctx.pendingChanges
       ? ctx.data : null;
     const focus = state.starFocusIid ?? undefined;
@@ -621,6 +646,7 @@ function renderOverview(data: BillboardQueryData): void {
   if (o.topBlocker && !hasDeepFilter && filters.status === "open" && filters.action === "all") {
     const top = o.topBlocker;
     const lead = createButton("", () => navigate("graph", top.iid), "board-focus");
+    lead.dataset.historyTrigger = "overview";
     const context = boardText("优先核对", "focus-kicker");
     if (top.goal) {
       const progress = (data.rowIndex?.goals ?? data.nodes).find(n => n.iid === top.goal)?.decision?.progress;
@@ -1070,6 +1096,7 @@ function buildBillboardRow(
     const top = d?.topBlocker;
     if (top) {
       const jump = createButton(`主要阻塞 #${top.iid}`, () => navigate("graph", top.iid), "board-link");
+      jump.dataset.historyTrigger = `blocker-${node.iid}`;
       jump.title = `${top.title} · 影响 ${top.count} 项`;
       stats.append(jump);
     }
@@ -1078,6 +1105,7 @@ function buildBillboardRow(
   const locate = createButton(d?.impact ? `影响 ${d.impact} 项 →` : "星图",
     () => navigate("graph", node.iid), "board-locate");
   locate.dataset.locate = String(node.iid);
+  locate.dataset.historyTrigger = `locate-${node.iid}`;
   locate.setAttribute("aria-label", `在星图中定位 #${node.iid}`);
   locate.title = `在星图中查看 #${node.iid} 的归属和依赖路径`;
   row.append(indent, dot, main, locate);
@@ -1756,6 +1784,13 @@ async function previewFilters(): Promise<void> {
     preview.textContent = "当前没有可查询的项目。";
     return;
   }
+  if (!ctx.pendingChanges && ctx.data?.queryKey === filterKey(draftFilters)) {
+    const count = ctx.data.billboard?.data.matchingIids.length ?? ctx.data.starMap?.data.matchingCount;
+    if (count != null) {
+      preview.textContent = `应用后命中 ${count} 条；当前主视图尚未改变。`;
+      return;
+    }
+  }
   preview.textContent = "正在核对命中…";
   try {
     const { data } = await api.billboard(state.projectId, { ...buildSharedFilterParams(state, draftFilters), rows: "first" });
@@ -2109,14 +2144,14 @@ function wireEvents(): void {
   document.querySelectorAll<HTMLButtonElement>("button[data-view]").forEach((b) => {
     b.onclick = () => {
       const nextView = normalizeView(b.dataset.view);
-      navigate(nextView);
+      if (nextView !== state.view || state.reader?.mode === "full") navigate(nextView);
     };
   });
 
   document.querySelectorAll<HTMLButtonElement>("[data-filter-status]").forEach((b) => {
     b.onclick = () => {
       const next = b.dataset.filterStatus;
-      if (next === "open" || next === "closed" || next === "all") {
+      if (next !== state.filters.state && (next === "open" || next === "closed" || next === "all")) {
         state.filters.state = next;
         onFilterMutated();
       }
@@ -2126,7 +2161,7 @@ function wireEvents(): void {
   document.querySelectorAll<HTMLButtonElement>("[data-tag-match]").forEach((b) => {
     b.onclick = () => {
       const next = b.dataset.tagMatch;
-      if (next === "any" || next === "all") {
+      if (next !== state.filters.tagMatch && (next === "any" || next === "all")) {
         state.filters.tagMatch = next;
         onFilterMutated();
       }
@@ -2167,8 +2202,9 @@ function wireEvents(): void {
   search.onblur = () => { enterResults = false; };
   search.addEventListener("input", () => {
     enterResults = false;
+    const changed = state.query.trim() !== search.value.trim();
     state.query = search.value;
-    onFilterMutated(true);
+    if (changed) onFilterMutated(true);
   });
 
   // 阅读器返回栈、完整页面升级与 Esc 单层退栈控制
@@ -2248,8 +2284,9 @@ function wireEvents(): void {
   byId<HTMLButtonElement>("filtersButton").onclick = openFilters;
   byId<HTMLButtonElement>("applyFilters").onclick = () => {
     if (!draftFilters) return;
-    state.filters = JSON.parse(JSON.stringify(draftFilters)) as Filters;
     byId<HTMLDialogElement>("filtersDialog").close();
+    if (filterKey() === filterKey(draftFilters)) return;
+    state.filters = structuredClone(draftFilters);
     onFilterMutated();
   };
   byId<HTMLButtonElement>("resetDraftFilters").onclick = () => {
@@ -2286,16 +2323,33 @@ function wireEvents(): void {
   byId<HTMLButtonElement>("syncButton").onclick = () => void syncNow("manual");
 
   window.addEventListener("popstate", (event) => {
-    const restored = event.state as AppState | null;
+    const restored = event.state as (AppState & { trigger?: string }) | null;
+    let trigger: string | undefined;
     resetForProject(null);
     if (restored && restored.accessKey === positionKey(ctx.backendInfo) && (restored.projectId == null || findProjectByRef(restored.projectId))) {
-      state = restoreWorkspace(restored);
+      const { trigger: source, ...snapshot } = restored;
+      trigger = source;
+      state = restoreWorkspace(snapshot);
     } else {
       applyRoute();
     }
     render();
     save();
-    void refreshData("restore");
+    const epoch = ctx.projectEpoch;
+    const previous = document.activeElement;
+    void refreshData("restore").then(() => {
+      if (epoch !== ctx.projectEpoch || state.reader || document.activeElement !== previous) return;
+      const source = trigger && document.querySelector<HTMLElement>(`[data-history-trigger="${CSS.escape(trigger)}"]`);
+      if (source) return source.focus({ preventScroll: true });
+      if (state.view === "graph") {
+        const sky = maybeById("starSky");
+        const active = sky?.querySelector<HTMLElement>(".is-active, .star-card");
+        if (active) return focusWithoutMovingCamera(active);
+        if (sky) return sky.focus({ preventScroll: true });
+      }
+      restoreOriginFocus(null, state.selected);
+      ctx.dom.mainContent?.focus({ preventScroll: true });
+    });
     armSync();
   });
 

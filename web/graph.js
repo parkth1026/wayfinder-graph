@@ -668,6 +668,8 @@ export function renderProjectStarMap(ctx, data) {
         apply(true);
     };
     sky.addEventListener("focusin", (ev) => {
+        if (sky.dataset.restoringFocus === "true")
+            return;
         if (!sky.matches(":focus-within") ||
             (!ev.target.matches(":focus-visible") && ctx.pointerMovedSinceStarLock) ||
             ev.target === sky)

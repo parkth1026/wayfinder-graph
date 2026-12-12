@@ -108,7 +108,13 @@ export function syncReaderDialogPresentation(ctx: AppContext): void {
     readerRequest?.abort();
     window.clearTimeout(refreshTimer);
     document.body.classList.remove("has-preview-split", "mode-fullpage");
-    if (dialog.open) dialog.close();
+    if (dialog.open) {
+      // Closing a native dialog also restores its opener synchronously.
+      const sky = maybeById("starSky");
+      if (sky) sky.dataset.restoringFocus = "true";
+      dialog.close();
+      if (sky) delete sky.dataset.restoringFocus;
+    }
     return;
   }
 
@@ -260,54 +266,42 @@ export async function popOrCloseReader(ctx: AppContext): Promise<void> {
     return;
   }
 
-  if (reader.mode === "full") {
-    returnToWorkspaceFromReader(ctx);
-    return;
-  }
-
-  const originSelector = reader.returnFocusSelector;
-  const originIid = reader.id;
-  ctx.state.reader = null;
-  const url = new URL(location.href);
-  if (url.searchParams.has("show")) {
-    url.searchParams.delete("show");
-    history.replaceState(structuredClone(ctx.state), "", url);
-  }
-  ctx.pointerMovedSinceStarLock = false;
-  ctx.save();
-  syncReaderDialogPresentation(ctx);
-  ctx.restoreOriginFocus(originSelector, originIid);
+  returnToWorkspaceFromReader(ctx);
 }
 
 /** 从预览或完整页一键回到原一级视图（Billboard / Graph），保留筛选、展开、滚动与焦点。 */
 export function returnToWorkspaceFromReader(ctx: AppContext): void {
   const reader = ctx.state.reader;
-  const wasFull = reader?.mode === "full";
-  const originView = reader?.originView ?? ctx.state.view;
-  const originSelector = reader?.returnFocusSelector ?? null;
-  const originIid = reader?.trail[0]?.id ?? reader?.id ?? ctx.state.selected;
-
+  if (!reader) return;
+  const { originView, returnFocusSelector, mode } = reader;
+  const originIid = reader.trail[0]?.id ?? reader.id;
+  const changedView = originView !== ctx.state.view;
   ctx.state.reader = null;
   ctx.state.view = originView;
+  ctx.state.selected = originIid;
   ctx.pointerMovedSinceStarLock = false;
 
-  if (wasFull && typeof history !== "undefined") {
-    const url = new URL(location.href);
-    url.searchParams.delete("issue");
-    url.searchParams.delete("show");
-    if (ctx.state.projectId != null) {
-      url.searchParams.set("project", String(ctx.state.projectId));
-    }
+  const url = new URL(location.href);
+  url.searchParams.delete("issue");
+  url.searchParams.delete("show");
+  if (mode === "full" || changedView) {
+    if (ctx.state.projectId != null) url.searchParams.set("project", String(ctx.state.projectId));
     if (originView === "graph") url.searchParams.set("view", "graph");
     else url.searchParams.delete("view");
-    history.pushState(JSON.parse(JSON.stringify(ctx.state)), "", `${url.pathname}${url.search}`);
   }
+  ctx.state.routeQuery = url.search;
+  if (mode === "full") history.pushState(ctx.state, "", url);
+  else history.replaceState(ctx.state, "", url);
 
   ctx.save();
   syncReaderDialogPresentation(ctx);
-  void ctx.refreshWorkspace().then(() => {
-    ctx.restoreOriginFocus(originSelector, originIid);
-  });
+  const restoreFocus = () => ctx.restoreOriginFocus(returnFocusSelector, originIid);
+  if (changedView || ctx.pendingChanges || !ctx.data) {
+    const epoch = ctx.projectEpoch;
+    void ctx.refreshWorkspace().then(() => {
+      if (epoch === ctx.projectEpoch && !ctx.state.reader && ctx.state.view === originView) restoreFocus();
+    });
+  } else restoreFocus();
 }
 
 /** 从右侧预览升级为独立完整页面（保留当前 Issue 导航分组、标签与收起态，推入浏览器历史栈支持后退）。 */
@@ -1370,7 +1364,8 @@ export async function renderReader(
   const closeBtn = byId<HTMLButtonElement>("readerClose");
   const originalLink = byId<HTMLAnchorElement>("gitlabOriginal");
   const contentKey = `${ctx.projectEpoch}:${project}:${iid}`;
-  if (bodyEl.dataset.contentKey !== contentKey || options.autoSelectInitialGroup) {
+  const entering = bodyEl.dataset.contentKey !== contentKey || options.autoSelectInitialGroup;
+  if (entering) {
     bodyEl.dataset.contentKey = contentKey;
     titleEl.textContent = "正在读取…";
     originalLink.hidden = true;
@@ -1402,6 +1397,10 @@ export async function renderReader(
     "aria-label",
     prevEntry ? `关闭当前单并返回 #${prevEntry.id}` : "关闭阅读预览",
   );
+
+  if (entering && document.activeElement === document.body) {
+    (prevEntry ? backBtn : listReturnBtn).focus({ preventScroll: true });
+  }
 
   let envelope: QueryEnvelope<IssueReaderQueryData>;
   try {

@@ -660,6 +660,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     apply(true);
   };
   sky.addEventListener("focusin", (ev) => {
+    if (sky.dataset.restoringFocus === "true") return;
     if (
       !sky.matches(":focus-within") ||
       (!(ev.target as HTMLElement).matches(":focus-visible") && ctx.pointerMovedSinceStarLock) ||
