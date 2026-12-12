@@ -8,14 +8,17 @@ let browser;
 before(async () => { browser = await chromium.launch({ channel: "chrome" }); });
 after(async () => { await browser?.close(); });
 
+function fixtureFor(side) {
+  return side === "gh" ? "recorded-github-parking-agents-20261129" :
+    hasPrivateGitLab ? "recorded-gitlab-aes-agent-20261129" : "gitlab-unknown-blocks-incoming-open";
+}
+
 async function open(t, side) {
   const workspace = await startReviewWorkspace({ isolatedWriteTest: false });
   const base = workspace[side + "Base"];
   const mock = workspace[side + "Mock"];
   const project = side === "gh" ? 1001 : 2390;
-  const fixture = side === "gh" ? "recorded-github-parking-agents-20261129" :
-    hasPrivateGitLab ? "recorded-gitlab-aes-agent-20261129" : "gitlab-unknown-blocks-incoming-open";
-  const { issues } = loadIssueFixture(fixture);
+  const { issues } = loadIssueFixture(fixtureFor(side));
   const item = side === "gl" && !hasPrivateGitLab ? issues[0] : issues.find(row => row.id === 141);
   const page = await browser.newPage({ viewport: { width: 760, height: 850 }, serviceWorkers: "block" });
   t.after(async () => {
@@ -119,4 +122,62 @@ for (const side of ["gh", "gl"]) {
       assert.equal(await stale.count(), 0);
     });
   }
+}
+
+async function fullSync(base, project) {
+  const response = await fetch(base + "/api/projects/" + project + "/sync", {
+    method: "POST", body: JSON.stringify({ reason: "full" }),
+  });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.full, true);
+  assert.ok(result.requests.links > 0);
+  return result;
+}
+
+async function starMap(base, project) {
+  const response = await fetch(base + "/api/v2/projects/" + project + "/star-map?status=all");
+  assert.equal(response.status, 200);
+  return (await response.json()).data;
+}
+
+test("gh full sync retains uncollected and cross-repository blockers", async t => {
+  const workspace = await startReviewWorkspace({ isolatedWriteTest: false });
+  t.after(() => workspace.close());
+  const before = await starMap(workspace.ghBase, 1002);
+  assert.equal(before.unknownEndpoints.length, 2);
+  const result = await fullSync(workspace.ghBase, 1002);
+  assert.deepEqual((await starMap(workspace.ghBase, 1002)).unknownEndpoints, before.unknownEndpoints);
+  assert.equal(result.summary.changeCount, 0);
+});
+
+for (const side of ["gh", "gl"]) {
+  test(side + " full sync observes a native link added and removed without editing issues", async t => {
+    const github = side === "gh";
+    const project = github ? 1001 : 2390;
+    const archive = loadIssueFixture(fixtureFor(side));
+    const workspace = await startReviewWorkspace({ isolatedWriteTest: false, upstream: { [project]: archive } });
+    t.after(() => workspace.close());
+    const base = workspace[side + "Base"];
+    const [from, to] = github ? [16, 17] : [1, 2];
+    const kind = github ? "blocks" : "relates";
+    const edge = async () => (await starMap(base, project)).edges
+      .find(e => e.kind === kind && e.from === from && e.to === to);
+    assert.equal(await edge(), undefined);
+    archive.edges.push({ kind, from, to });
+    const added = await fullSync(base, project);
+    assert.equal((await edge())?.source, github ? "native-dependencies" : "native-links");
+    if (github) assert.deepEqual(added.changes.updated, [from, to]);
+    else assert.deepEqual(added.changes.linksAdded, [[from, to]]);
+
+    archive.edges.pop();
+    const removed = [];
+    for (let checked = 0; checked < archive.issues.length;) {
+      const { requests, changes } = await fullSync(base, project);
+      checked += requests.links;
+      removed.push(...(github ? changes.updated : changes.linksRemoved));
+    }
+    assert.deepEqual(removed, github ? [from, to] : [[from, to]]);
+    assert.equal(await edge(), undefined);
+  });
 }

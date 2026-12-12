@@ -14,6 +14,8 @@ assert.ok(
 );
 
 function seedStoreFromDomainInput(store, domainInput) {
+  const github = domainInput.platform === "github";
+  const incoming = github ? "blocked_by" : "is_blocked_by";
   store.data.syncCount = 1;
   store.data.revision = 1;
   store.data.lastSuccessAt = "2026-12-12T02:00:00Z";
@@ -23,24 +25,23 @@ function seedStoreFromDomainInput(store, domainInput) {
   for (const item of domainInput.issues) {
     const nativeLinks = (item.nativeBlockedBy ?? []).map((b) => ({
       iid: b.blockerIid,
-      linkType: "is_blocked_by",
+      linkType: incoming,
     }));
     const externalLinks = [];
     for (const unk of item.unknownBlockers ?? []) {
       if (unk.reason === "cross-project") {
         externalLinks.push({
           number: unk.displayNumber,
-          iid: unk.displayNumber,
-          repoUrl: unk.projectLocator,
-          state: "open",
-          kind: "blocked-by",
-          linkType: "is_blocked_by",
           title: null,
+          state: "opened",
+          repoUrl: unk.projectLocator,
+          htmlUrl: null,
+          kind: "blocked-by",
         });
       } else {
         nativeLinks.push({
           iid: unk.displayNumber,
-          linkType: "is_blocked_by",
+          linkType: incoming,
         });
       }
     }
@@ -98,12 +99,20 @@ function seedStoreFromDomainInput(store, domainInput) {
             (l) => l.iid === edge.from && (l.linkType === "is_blocked_by" || l.linkType === "blocked_by"),
           )
         ) {
-          target.nativeLinks.push({ iid: edge.from, linkType: "is_blocked_by" });
+          target.nativeLinks.push({ iid: edge.from, linkType: incoming });
         }
       }
     }
   }
 
+  // GitHub snapshots store incoming dependencies followed by outgoing dependencies.
+  if (github) {
+    for (const edge of domainInput.edges) {
+      if (edge.source === "native-dependencies") {
+        store.issue(edge.from).nativeLinks.push({ iid: edge.to, linkType: "blocks" });
+      }
+    }
+  }
   store.persist();
 }
 
@@ -178,7 +187,7 @@ export const workflowConflictInput = {
   })),
 };
 
-export async function startReviewWorkspace({ isolatedWriteTest = true } = {}) {
+export async function startReviewWorkspace({ isolatedWriteTest = true, upstream = {} } = {}) {
   const tmp = join(process.cwd(), "data", "tmp");
   mkdirSync(tmp, {recursive:true});
   const tmpGhDir = mkdtempSync(join(tmp, "wf-u2-gh-"));
@@ -212,9 +221,18 @@ export async function startReviewWorkspace({ isolatedWriteTest = true } = {}) {
     const ghToken = "gh-u2-test-token";
     const glToken = "gl-u2-test-token";
     ghMock = await startMockPlatformServer("github", ghProjects, ghToken, {
-      1001: ghDomainInput.issues, 1002: workflowConflictInput.issues,
+      1001: upstream[1001] ?? ghFixture,
+      1002: {
+        issues: workflowConflictInput.issues.map(issue => ({
+          ...issue, id: issue.iid, parent: issue.nativeParentIid, url: issue.webUrl,
+        })),
+        edges: workflowConflictInput.issues.flatMap(issue => issue.unknownBlockers.map(blocker => ({
+          kind: "blocks", from: blocker.displayNumber, to: issue.iid,
+          repository: blocker.reason === "cross-project" ? blocker.projectLocator : undefined,
+        }))),
+      },
     });
-    glMock = await startMockPlatformServer("gitlab", glProjects, glToken, { 2390: glDomainInput.issues });
+    glMock = await startMockPlatformServer("gitlab", glProjects, glToken, { 2390: upstream[2390] ?? glFixture });
     const ghMockPort = ghMock.address().port;
     const glMockPort = glMock.address().port;
 

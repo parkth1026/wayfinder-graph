@@ -7,11 +7,11 @@ function archiveRow(github, issue) {
     created_at: issue.createdAt ?? "2026-12-01T00:00:00Z",
   };
   return github ? {
-    ...common, number: issue.iid, state: issue.status, body: issue.body, html_url: issue.webUrl,
+    ...common, number: issue.id, state: issue.status, body: issue.body, html_url: issue.url,
     assignees: issue.owner ? [{ login: issue.owner }] : [], comments: 1,
   } : {
-    ...common, iid: issue.iid, state: issue.status === "closed" ? "closed" : "opened",
-    description: issue.body, web_url: issue.webUrl,
+    ...common, iid: issue.id, state: issue.status === "closed" ? "closed" : "opened",
+    description: issue.body || (issue.parent ? "Part of #" + issue.parent : ""), web_url: issue.url,
     assignees: issue.owner ? [{ username: issue.owner }] : [], user_notes_count: 1,
   };
 }
@@ -56,12 +56,7 @@ export async function startMockPlatformServer(platform, projects, token, snapsho
       if (!project || !member(project)) return reply(404, { message: "not found" });
       if (project.id === srv.deniedProject) return reply(403, { message: "denied" });
     }
-    if (req.method === "GET" && route && !route[2]) {
-      if (url.searchParams.has("updated_after") || url.searchParams.has("since")) return reply(200, []);
-      const rows = snapshots[route[1]].map(issue => archiveRow(github, issue));
-      for (const [key, record] of resources) {
-        if (key.startsWith(path + "/") && /issues\/\d+$/.test(key)) rows.unshift(record);
-      }
+    const paginate = rows => {
       const size = Number(url.searchParams.get("per_page") || 100);
       const page = Number(url.searchParams.get("page") || 1);
       const next = page * size < rows.length ? String(page + 1) : "";
@@ -74,6 +69,48 @@ export async function startMockPlatformServer(platform, projects, token, snapsho
         "X-Page": String(page), "X-Per-Page": String(size), "X-Next-Page": next,
         "X-Total-Pages": String(Math.ceil(rows.length / size)), "X-Total": String(rows.length),
       });
+    };
+    if (req.method === "GET" && route && !route[2]) {
+      if (url.searchParams.has("updated_after") || url.searchParams.has("since")) return reply(200, []);
+      const rows = snapshots[route[1]].issues.map(issue => archiveRow(github, issue));
+      for (const [key, record] of resources) {
+        if (key.startsWith(path + "/") && /issues\/\d+$/.test(key)) rows.unshift(record);
+      }
+      return paginate(rows);
+    }
+    const relation = github
+      ? path.match(/^\/repositories\/(\d+)\/issues\/(\d+)\/(parent|sub_issues|dependencies\/(?:blocked_by|blocking))$/)
+      : path.match(/^\/projects\/(\d+)\/issues\/(\d+)\/(links)$/);
+    if (req.method === "GET" && relation) {
+      const [, project, number, resource] = relation;
+      const { issues, edges } = snapshots[project];
+      const iid = Number(number);
+      const issue = issues.find(row => row.id === iid) ?? resources.get(path.slice(0, -resource.length - 1));
+      if (!issue) return reply(404, { message: "not found" });
+      if (github) {
+        const ref = (id, repository = url.origin + "/repositories/" + project) =>
+          ({ number: id, repository_url: repository });
+        if (resource === "parent") {
+          return issue.parent ? reply(200, ref(issue.parent)) : reply(404, { message: "no parent" });
+        }
+        if (resource === "sub_issues") {
+          return paginate(issues.filter(row => row.parent === iid).map(row => ref(row.id)));
+        }
+        const incoming = resource === "dependencies/blocked_by";
+        return paginate(edges.filter(e => e.kind === "blocks" && (incoming ? e.to : e.from) === iid)
+          .map(e => ref(incoming ? e.from : e.to, e.repository)));
+      }
+      const links = [];
+      for (const edge of edges) {
+        if (edge.from !== iid && edge.to !== iid) continue;
+        if (edge.kind === "blocks" && /Blocked by/i.test(edge.evidence)) continue;
+        const outgoing = edge.from === iid;
+        links.push({
+          project_id: Number(project), iid: outgoing ? edge.to : edge.from,
+          link_type: edge.kind === "relates" ? "relates_to" : outgoing ? "blocks" : "is_blocked_by",
+        });
+      }
+      return paginate(links);
     }
     if (req.method === "POST" && route) {
       const chunks = [];
@@ -96,10 +133,14 @@ export async function startMockPlatformServer(platform, projects, token, snapsho
       if (srv.wrongContent) return reply(200, { ...item, body: "", description: "" });
       return reply(200, srv.corruptReadback ? { ...item, id: 1 } : item);
     }
-    if (/\/(issues|notes|comments)\/\d+$/.test(path)) return reply(404, { message: "not found" });
-    return reply(200, []);
+    if (req.method === "GET" && route && route[2]) return paginate([]);
+    return reply(404, { message: "not found" });
   });
   srv.calls = calls;
+  srv.seedIssue = (project, row) => {
+    const prefix = github ? "/repositories/" : "/projects/";
+    resources.set(prefix + project + "/issues/" + (github ? row.number : row.iid), row);
+  };
   srv.rotateToken = (nextActor = actor) => {
     actor = nextActor;
     token = randomUUID();

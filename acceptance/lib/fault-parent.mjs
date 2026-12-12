@@ -7,7 +7,9 @@ export function injectExternalParent({ ghMock, ghBackend }) {
   const gh = platformApi.generateGitHubDatasets();
   const ref = gh.subIssues["901:20"][0];
   const outside = gh.issues[901].find(row => row.number === 20);
-  const child = deriveIssue(toCommonIssue(gh.issues[ref.repoId].find(row => row.number === ref.number)));
+  const row = gh.issues[ref.repoId].find(row => row.number === ref.number);
+  ghMock.seedIssue(1001, row);
+  const child = deriveIssue(toCommonIssue(row));
   const store = ghBackend.store("1001");
   assert.ok(store.issue(outside.number));
   child.mapIid = outside.number;
