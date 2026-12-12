@@ -97,6 +97,7 @@ export async function run({ run }) {
           viewport: { width: 760, height: 850 },
         });
         await waitForProject(list.page, 101);
+        await list.page.locator("#expandBoard").click();
         await waitForRecords(list.page, { min: 10 });
         const listUrl = list.page.url();
         await list.page.evaluate(() => {
@@ -171,6 +172,50 @@ export async function run({ run }) {
     );
 
     cases.push(
+      await caseWrap(run, "five-level-reader-evidence-and-return", async () => {
+        const win = await openApp(browser, backend, {
+          path: "/?project=101&show=20",
+          viewport: { width: 760, height: 850 },
+        });
+        try {
+          const { page } = win;
+          const url = page.url();
+          const steps = [
+            [20, '[data-nav-open="21"]', 21],
+            [21, '[data-header-blocks="15"]', 15],
+            [15, '[data-header-blocker="12"]', 12],
+            [12, '[data-header-blocks="13"]', 13],
+            [13, '[data-nav-parent="10"]', 10],
+          ];
+          for (const [source, trigger, target] of steps) {
+            await page.locator(trigger).click();
+            await page.waitForSelector(`#readerBody[data-content-key$=":${target}"] .reader-insight`);
+            if (page.url() !== url) throw new Error(`Preview #${source} → #${target} changed URL`);
+          }
+          for (const [source, trigger] of steps.reverse()) {
+            await page.keyboard.press("Escape");
+            await page.waitForFunction(
+              ([iid, selector]) => document.querySelector("#readerTitle .reader-title-iid")?.textContent === "#" + iid &&
+                document.activeElement?.matches(selector),
+              [source, trigger],
+            );
+          }
+          const evidence = page.locator('[data-nav-row="21"] .relation-source');
+          await evidence.locator("summary").click();
+          if (!(await evidence.locator("div").innerText()).includes("#20")) {
+            throw new Error("Child #21 missing parent evidence");
+          }
+          await page.locator("#readerLocateGraph").click();
+          await page.waitForSelector("#reader:not([open])", { state: "attached" });
+          await page.waitForSelector('.star-node[data-iid="20"]');
+          return { depth: steps.length, origin: 20 };
+        } finally {
+          await win.context.close();
+        }
+      }),
+    );
+
+    cases.push(
       await caseWrap(run, "prompt-target-stable-until-retargeted-and-clipboard", async () => {
         const win = await openFullReader(15);
         const page = win.page;
@@ -196,6 +241,14 @@ export async function run({ run }) {
         if (promptBefore.includes("## 当前Issue讨论")) {
           throw new Error("comments must be excluded from prompt by default");
         }
+        if (!promptBefore.includes("已关闭前置：#11") || !promptBefore.includes("正文 Blocked by")) {
+          throw new Error("handoff must separate closed prerequisites and show source");
+        }
+        await page.locator("#promptIncludeEvidence").uncheck();
+        await page.waitForFunction(() => {
+          const text = document.querySelector(".prompt-text")?.value;
+          return text?.includes("目标：#15 ") && !text.includes("正文 Blocked by");
+        });
 
         await page.locator("#readerBody button", { hasText: "改为当前 Issue #13" }).click();
         await page.waitForFunction(() =>

@@ -10,6 +10,15 @@
     <main class="app" id="app">
       <header class="sourcebar">
         <div class="row wrap-sm">
+          <span class="brand-mark" title="Wayfinder Graph">
+            <svg width="27" height="27" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+              <rect width="32" height="32" rx="9" fill="#1546ac"/>
+              <path stroke="white" stroke-width="2" d="m8 10 6 13 10-14M14 23l10-3"/>
+              <g fill="white"><circle cx="8" cy="10" r="2.8"/><circle cx="24" cy="9" r="2.8"/><circle cx="24" cy="20" r="2.5"/></g>
+              <path d="m14 17 5 6-5 5-5-5Z" fill="#ffca55"/>
+            </svg>
+            <strong>Wayfinder</strong>
+          </span>
           <button
             type="button"
             data-slot="button"
@@ -64,7 +73,7 @@
             id="query"
             type="search"
             aria-label="查找 Issue"
-            placeholder="搜索 #编号、标题、正文、标签、负责人…"
+            placeholder="搜索标题、正文、#编号或链接…"
           />
 
           <div class="status-segmented" role="group" aria-label="主状态筛选">
@@ -186,7 +195,7 @@
       </div>
 
       <footer class="footer" id="footer">
-        缓存优先 · Billboard 与 Graph 共享筛选集 · 当前窗口独立保存阅读栈与星图视口
+        <span><kbd>/</kbd> 查找事项</span><button id="actionsButton"><kbd>Ctrl K</kbd> 快捷操作</button><span><kbd>Esc</kbd> 返回上一步</span>
       </footer>
     </main>
 
@@ -197,6 +206,8 @@
       </header>
       <div class="dialog-body">
         <div class="form-stack">
+          <div id="createIssueTarget" class="small"></div>
+          <div id="createDraftList"></div>
           <label
             >标题
             <input
@@ -210,22 +221,10 @@
             <textarea
               id="createIssueBodyInput"
               rows="5"
-              placeholder="支持 Markdown；GitLab 免费档会自动规范化 Part of #N / Blocked by: #A, #B"
+              placeholder="支持 Markdown"
             ></textarea>
           </label>
-          <div class="field-grid">
-            <label
-              >标签（逗号分隔）
-              <input
-                type="text"
-                id="createIssueLabelsInput"
-                placeholder="例如 wayfinder:task, ready-for-agent"
-            /></label>
-            <label
-              >父单编号（可选）
-              <input type="number" id="createIssueParentInput" placeholder="例如 100"
-            /></label>
-          </div>
+          <p id="createIssuePolicy" class="small muted"></p>
           <p id="createIssueFeedback" class="small muted" role="status"></p>
         </div>
       </div>
@@ -270,6 +269,7 @@
               <option value="all">全部</option>
               <option value="yes">有开放 blocker</option>
               <option value="no">无开放 blocker</option>
+              <option value="unknown">关系待核实</option>
             </select></label
           >
           <label
@@ -277,6 +277,7 @@
               <option value="updated">最近更新</option>
               <option value="id">编号升序</option>
               <option value="title">标题顺序</option>
+              <option value="impact">影响最多</option>
             </select></label
           >
         </div>
@@ -286,7 +287,7 @@
           <label><input type="radio" name="tagMatch" value="all" /> 同时包含 (AND)</label>
         </div>
         <div id="filterTags" class="tag-options"></div>
-        <p id="filterPreview" class="small muted"></p>
+        <p id="filterPreview" class="small muted" role="status"></p>
       </div>
       <footer class="row between">
         <button type="button" data-slot="button" id="resetDraftFilters">重置为默认</button>
@@ -398,6 +399,16 @@
       <div class="dialog-body" id="legacyBody"></div>
     </dialog>
 
+    <dialog id="quickActions" aria-labelledby="actionsTitle">
+      <header class="row between">
+        <h2 id="actionsTitle">快捷操作</h2>
+        <button type="button" data-close="quickActions">关闭</button>
+      </header>
+      <div class="dialog-body">
+        <input type="search" id="actionQuery" aria-label="搜索操作" placeholder="搜索操作，或输入 #编号定位当前项目的事项" autofocus />
+        <div id="actionResults"></div>
+      </div>
+    </dialog>
     <script type="module" src="./app.js"></script>
   </body>
 </html>

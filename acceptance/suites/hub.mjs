@@ -42,6 +42,7 @@ function startHub(dataRoot, { pinned = null, env = {} } = {}) {
   child.stderr.on("data", (c) => (out += c.toString("utf8")));
   const hubJson = join(dataRoot, "runtime", "hub.json");
   const basePid = child.pid;
+  const exited = new Promise((resolve) => child.once("exit", resolve));
   return new Promise((resolve, reject) => {
     const started = Date.now();
     const timer = setTimeout(
@@ -61,12 +62,16 @@ function startHub(dataRoot, { pinned = null, env = {} } = {}) {
           child,
           out: () => out,
           stop: async () => {
+            if (child.exitCode !== null || child.signalCode !== null) return;
+            const live = await hubApi(hub.port, "/api/hub/health").catch(() => null);
+            if (live?.json?.pid !== basePid) return;
             await fetch(`http://127.0.0.1:${hub.port}/api/hub/shutdown`, { method: "POST" }).catch(
               () => {},
             );
             for (let i = 0; i < 100 && pidAlive(basePid); i += 1)
               await new Promise((r) => setTimeout(r, 30));
             if (pidAlive(basePid)) child.kill();
+            await exited;
           },
         });
         return;
@@ -134,7 +139,10 @@ async function firstFreeDefaultPort() {
 
 function rawTcpOccupier(port) {
   const server = net.createServer(() => {});
-  return new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve(server)));
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => resolve(server));
+  });
 }
 
 /** 伪「旧版本 hub」：对 /api/hub/health 回不同 productVersion；收到 /api/hub/shutdown 即退出。 */
@@ -156,9 +164,10 @@ function stubOldHub(port, version) {
     res.writeHead(404);
     res.end();
   });
-  return new Promise((resolve) =>
-    server.listen(port, "127.0.0.1", () => resolve({ server, state })),
-  );
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => resolve({ server, state }));
+  });
 }
 
 /** 等一个 hub 后端连接到 ready（status 轮询）。 */
@@ -633,8 +642,7 @@ export async function run({ run, fixtures, rootDir }) {
         );
         await page.waitForFunction(
           () =>
-            document.body.dataset?.appReady === "1" ||
-            document.querySelector(".record, .issues, main"),
+            document.body.dataset?.appReady === "1",
           null,
           { timeout: 20000 },
         );
@@ -663,6 +671,7 @@ export async function run({ run, fixtures, rootDir }) {
           offlineGuidanceSeen: offline,
           recoveredPort: hub2.port,
         });
+        if (!offline) throw new Error("未显示 hub 重启指引");
         return { offlineGuidanceSeen: offline, recoveredPort: hub2.port };
       }),
     );
@@ -788,7 +797,7 @@ export async function run({ run, fixtures, rootDir }) {
         if (!/复用，不二启/.test(out)) throw new Error(`复用话术缺失：${out.slice(0, 300)}`);
         const health = await hubApi(defaultPort, "/api/hub/health");
         if (health.json.pid !== hubA.pid) throw new Error("健康 pid 变了（发生二启）");
-        await hubA.stop().catch(() => {});
+        await hubA.stop();
       }),
     );
 
@@ -809,7 +818,7 @@ export async function run({ run, fixtures, rootDir }) {
           if (hubJson.port !== defaultPort) throw new Error(`hub.json 端口 ${hubJson.port} 未回收`);
           await hubNew.stop().catch(() => {});
         } finally {
-          stub.server.close();
+          await new Promise(resolve => stub.server.close(resolve));
         }
         // 外部进程（非 hub）占用默认端口 → 顺延到下一个候选并写 hub.json。
         const rootC = freshDir(rootDir, `${run.suite}-defer`);

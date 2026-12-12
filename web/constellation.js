@@ -1,0 +1,218 @@
+export function indexProject(data) {
+    const hits = new Set(data.matchingIids);
+    const byId = new Map([...data.nodes, ...(data.contextNodes ?? [])].map((n) => [n.iid, n]));
+    const edges = [...data.edges, ...(data.contextEdges ?? [])];
+    const incident = new Map();
+    for (const edge of edges) {
+        for (const id of [edge.from, edge.to]) {
+            if (!incident.has(id))
+                incident.set(id, []);
+            incident.get(id).push(edge);
+        }
+    }
+    const ancestry = (node) => {
+        const chain = [];
+        const seen = new Set([node.iid]);
+        let parent = node.parentIid;
+        while (parent && !seen.has(parent)) {
+            const candidate = byId.get(parent);
+            if (!candidate)
+                break;
+            seen.add(parent);
+            chain.push(candidate);
+            parent = candidate.parentIid;
+        }
+        return chain;
+    };
+    // Use the nearest goal even when a filter excludes the goal itself.
+    const owner = new Map();
+    const goals = new Map();
+    const independent = [];
+    for (const node of byId.values()) {
+        const goal = node.isMapDiamond ? node : ancestry(node).find((n) => n.isMapDiamond);
+        if (!goal) {
+            if (hits.has(node.iid))
+                independent.push(node);
+            continue;
+        }
+        owner.set(node.iid, goal.iid);
+        if (!goals.has(goal.iid))
+            goals.set(goal.iid, { root: goal, members: [] });
+        if (goal !== node)
+            goals.get(goal.iid).members.push(node);
+    }
+    const groups = [...goals.values()]
+        .map(({ root, members }) => ({
+        root,
+        members: members.filter((n) => hits.has(n.iid)),
+    }))
+        .filter((g) => g.members.length || hits.has(g.root.iid))
+        .sort((a, b) => b.members.length - a.members.length || a.root.iid - b.root.iid);
+    return { hits, byId, edges, incident, ancestry, owner, goals, groups, independent };
+}
+export function dependencyPath(project, target) {
+    const visit = (key) => {
+        const distance = new Map([[target.iid, 0]]);
+        const queue = [target];
+        for (const node of queue) {
+            for (const id of node[key]) {
+                const next = project.byId.get(id);
+                if (next && !distance.has(id)) {
+                    distance.set(id, distance.get(node.iid) + 1);
+                    queue.push(next);
+                }
+            }
+        }
+        distance.delete(target.iid);
+        return distance;
+    };
+    const before = visit("openBlockerIids");
+    const after = visit("openBlockingIids");
+    const cycle = [...before.keys()].some((id) => after.has(id));
+    const tiers = new Map([[0, [target]]]);
+    const group = (id, depth) => {
+        if (!tiers.has(depth))
+            tiers.set(depth, []);
+        tiers.get(depth).push(project.byId.get(id));
+    };
+    for (const [id, depth] of before)
+        group(id, -depth);
+    for (const [id, depth] of after)
+        if (!before.has(id))
+            group(id, depth);
+    const chain = project.ancestry(target).reverse();
+    const parents = chain.filter((n) => !before.has(n.iid) && !after.has(n.iid));
+    const shown = new Set([
+        target.iid,
+        ...before.keys(),
+        ...after.keys(),
+        ...parents.map((n) => n.iid),
+    ]);
+    const members = (project.goals.get(target.iid)?.members ?? []).filter((n) => !shown.has(n.iid) && project.hits.has(n.iid));
+    for (const n of members)
+        shown.add(n.iid);
+    return { before, after, cycle, tiers, parents, members, shown };
+}
+export function arrangeStars(project, width, mode, focus) {
+    const positions = new Map();
+    const tiles = [];
+    const lanes = [];
+    const captions = [];
+    const extent = Math.max(320, width - 24);
+    const cols = Math.max(5, Math.floor(extent / 67));
+    const pitch = extent / cols;
+    const row = 43;
+    const path = mode === "path" ? dependencyPath(project, focus) : null;
+    let y = 0;
+    let w = extent;
+    const compact = (items, left, span) => {
+        if (!items.length)
+            return 0;
+        const rows = Math.ceil(items.length / span);
+        items.forEach((node, i) => {
+            const column = i % span;
+            const line = Math.floor(i / span);
+            positions.set(node.iid, {
+                x: (left + column + 0.5) * pitch,
+                y: y + (line + 0.5) * row,
+                w: Math.min(62, pitch - 12),
+                h: 28,
+            });
+        });
+        return rows;
+    };
+    if (path) {
+        const ordered = [...path.tiers.keys()].sort((a, b) => a - b);
+        const step = Math.max(128, Math.min(285, extent / Math.min(4, ordered.length)));
+        const stride = (count) => (count > 5 ? 39 : 90);
+        const height = Math.max(...[...path.tiers.values()].map((items) => items.length * stride(items.length)));
+        w = Math.max(extent, ordered.length * step);
+        const left = (w - ordered.length * step) / 2;
+        const center = left + (ordered.indexOf(0) + 0.5) * step;
+        for (const p of path.parents) {
+            positions.set(p.iid, { x: center, y: y + 22, w: Math.min(264, step - 4), h: 40 });
+            y += 61;
+        }
+        ordered.forEach((level, i) => {
+            const x = left + (i + 0.5) * step;
+            const label = level === 0
+                ? "当前事项"
+                : Math.abs(level) === 1
+                    ? level < 0
+                        ? "直接前置"
+                        : "直接影响"
+                    : (level < 0 ? "间接前置" : "间接影响") + " · " + Math.abs(level) + " 层";
+            captions.push({ x, y: y + 14, text: label });
+            const nodes = path.tiers.get(level);
+            const pitchY = stride(nodes.length);
+            nodes.forEach((n, r) => {
+                positions.set(n.iid, {
+                    x,
+                    y: y + 32 + (height - nodes.length * pitchY) / 2 + (r + 0.5) * pitchY,
+                    w: step - (step < 165 ? 22 : 36),
+                    h: pitchY > 40 ? 76 : 32,
+                });
+            });
+        });
+        y += height + 36;
+        if (path.members.length) {
+            captions.push({ x: extent / 2, y: y + 10, text: `目标内命中 · ${path.members.length} 项` });
+            y += 30;
+            y += compact(path.members, 0, cols) * row;
+        }
+    }
+    else if (mode === "goals") {
+        const columns = Math.max(1, Math.floor(extent / 220));
+        const cards = [...project.groups];
+        if (project.independent.length)
+            cards.push({ members: project.independent });
+        cards.forEach((group, i) => {
+            const box = {
+                x: (((i % columns) + 0.5) * extent) / columns,
+                y: Math.floor(i / columns) * 140 + 70,
+                w: extent / columns - 16,
+                h: 116,
+            };
+            tiles.push({ group, box });
+        });
+        y = Math.ceil(cards.length / columns) * 140;
+    }
+    else {
+        let cursor = 0;
+        // Pack goal lanes left to right. Widths stay in screen units instead of
+        // shrinking every label when another project brings hundreds of issues.
+        const lead = Math.min(cols - 2, 3);
+        for (const group of project.groups) {
+            const span = Math.min(cols, lead + group.members.length);
+            if (cursor + span > cols) {
+                cursor = 0;
+                y += row;
+            }
+            const rows = Math.max(1, compact(group.members, cursor + lead, cols - cursor - lead));
+            lanes.push({ x: cursor * pitch + 2, y: y + 1, w: span * pitch - 4, h: rows * row - 2 });
+            positions.set(group.root.iid, {
+                x: (cursor + lead / 2) * pitch,
+                y: y + (rows * row) / 2,
+                w: lead * pitch - 12,
+                h: 34,
+            });
+            cursor += span;
+            if (rows > 1)
+                y += (rows - 1) * row;
+        }
+        if (cursor)
+            y += row;
+        if (project.independent.length) {
+            if (project.groups.length) {
+                captions.push({
+                    x: extent / 2,
+                    y: y + 13,
+                    text: "未归入目标 · " + project.independent.length,
+                });
+                y += 25;
+            }
+            y += compact(project.independent, 0, cols) * row;
+        }
+    }
+    return { positions, tiles, lanes, captions, w, h: y, path };
+}

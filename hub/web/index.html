@@ -10,7 +10,12 @@
   </head>
   <body data-hub-shell="1">
     <header class="topbar">
-      <span class="brand">Wayfinder Graph <small id="hubVersion"></small></span>
+      <span class="brand"><svg width="27" height="27" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+              <rect width="32" height="32" rx="9" fill="#1546ac"/>
+              <path stroke="white" stroke-width="2" d="m8 10 6 13 10-14M14 23l10-3"/>
+              <g fill="white"><circle cx="8" cy="10" r="2.8"/><circle cx="24" cy="9" r="2.8"/><circle cx="24" cy="20" r="2.5"/></g>
+              <path d="m14 17 5 6-5 5-5-5Z" fill="#ffca55"/>
+            </svg>Wayfinder Graph <small id="hubVersion"></small></span>
       <span class="urlbar" id="hubUrl"></span>
     </header>
 
@@ -22,7 +27,7 @@
       <section id="emptyState" class="hidden">
         <h2>从第一个连接开始</h2>
         <p class="muted small">
-          一个连接 = 平台 + 实例 + 身份。凭据来自本机 glab / gh 登录，本工具不收 token。
+          连接 GitHub 或 GitLab 后，选择项目，查看目标进展与阻塞关系。
         </p>
       </section>
 
@@ -32,7 +37,7 @@
       <div id="cards"></div>
 
       <div class="card add-card">
-        <p class="small" style="margin-bottom: 8px">添加连接：粘贴实例地址</p>
+        <p class="small" style="margin-bottom: 8px">实例地址</p>
         <div class="add-row">
           <input
             id="originInput"
@@ -43,7 +48,7 @@
           <button id="detectBtn" class="act primary">检测并添加…</button>
         </div>
         <p class="small muted" style="margin-top: 8px">
-          仅检测本机凭据，不访问网络。支持 GitLab（glab）与 github.com（gh）。
+          使用 <button type="button" id="githubOrigin">github.com</button> 或粘贴 GitLab 实例地址。仅检测本机 gh / glab 登录，不访问网络，不需要粘贴令牌。
         </p>
       </div>
 
@@ -52,7 +57,7 @@
         <div class="grow">
           <strong id="startingTitle"></strong>
           <p class="small" style="margin-top: 8px">
-            立即进入 · 连接就绪中（后端后台启动，身份由后端验证）
+            正在启动服务并核对账号…
           </p>
           <div class="dots" id="startingDots">
             <span class="on"></span><span class="on"></span><span></span>

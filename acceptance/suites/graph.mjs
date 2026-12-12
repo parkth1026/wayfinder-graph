@@ -73,6 +73,7 @@ export async function run({ run, fixtures }) {
 
         await page.locator('[data-view="billboard"]').click();
         await page.waitForSelector(".record");
+        await page.getByRole("button", { name: "全部展开", exact: true }).click();
         const allBillboardIids = await page
           .locator(".record")
           .evaluateAll((els) => els.map((e) => Number(e.dataset.iid)).sort((a, b) => a - b));
@@ -85,6 +86,35 @@ export async function run({ run, fixtures }) {
         await run.screenshot(page, "star-map-shared-filter.png");
         await win.context.close();
         return { openCount: openIids.length, allCount: allStarIids.length };
+      }),
+    );
+
+    cases.push(
+      await caseWrap(run, "exact-search-keeps-upstream-and-provenance", async () => {
+        const win = await starWindow();
+        const { page } = win;
+        await page.fill("#query", "#15");
+        await page.waitForSelector('.star-map-shell[data-mode="path"] .star-node[data-iid="15"]');
+        const hits = await page.locator(".star-node").evaluateAll(nodes => nodes.map(n => n.dataset.iid));
+        if (hits.join() !== "15") throw new Error("Context must not inflate search count: " + hits);
+        for (const id of [12, 21]) {
+          await page.waitForSelector(`.context-node[data-iid="${id}"][data-context="outside"]`);
+          await page.waitForSelector(`.star-edge-blocks[data-from="${id}"][data-to="15"]`, { state: "attached" });
+        }
+        await page.getByRole("button", { name: "关系依据" }).click();
+        const evidence = await page.locator(".star-proof").innerText();
+        if (!evidence.includes("#21 blocks #15") || !/正文|平台原生/.test(evidence)) {
+          throw new Error("Missing cross-map blocker or origin: " + evidence);
+        }
+        await page.keyboard.press("Escape");
+        await page.locator('.context-node[data-iid="12"]').click();
+        await page.waitForSelector("#reader[open]");
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => document.activeElement?.dataset.iid === "12");
+        if ((await page.inputValue("#query")) !== "#15") throw new Error("Preview reset the search");
+        await run.screenshot(page, "dependency-path-context.png");
+        await win.context.close();
+        return { hits, evidence };
       }),
     );
 
@@ -259,6 +289,27 @@ export async function run({ run, fixtures }) {
         await run.screenshot(page, "star-map-760-halfscreen.png");
         await win.context.close();
         return { initialFitZoom, zoomLabelAfterWheel, driftX, driftY, resetZoom };
+      }),
+    );
+    cases.push(
+      await caseWrap(run, "ten-thousand-project-to-direct-blockers", async () => {
+        const { sync } = await addAndSync(backend, mock, "scale/mega");
+        if (sync.json.summary.total !== 10000) throw new Error("Missing capacity sample");
+        const win = await openApp(browser, backend, {
+          path: "/?project=104&view=graph", viewport: {width:760,height:850},
+        });
+        const {page} = win;
+        await waitForProject(page,104);
+        await page.waitForSelector('.star-card[data-goal="1"]');
+        const start = Date.now();
+        await page.fill("#query", "#100");
+        await page.waitForSelector('.star-map-shell[data-mode="path"] .star-node[data-iid="100"]');
+        for (const id of [99,494]) await page.waitForSelector(`.context-node[data-iid="${id}"]`);
+        const elapsedMs = Date.now()-start;
+        if (elapsedMs > 5000) throw new Error("Dependency lookup exceeded 5s: "+elapsedMs);
+        await run.screenshot(page, "capacity-blockers.png");
+        await win.context.close();
+        return {items:sync.json.summary.total,elapsedMs};
       }),
     );
   } finally {

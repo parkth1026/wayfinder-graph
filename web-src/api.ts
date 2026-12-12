@@ -154,6 +154,12 @@ function queryString(params: Record<string, unknown>): string {
 
 function sharedFilterQuery(params: SharedIssueFilterInput = {}): string {
   return queryString({
+    type: params.type,
+    blocked: params.blocked,
+    map: params.map,
+    sort: params.sort,
+    action: params.action,
+    scope: params.scope,
     q: params.q,
     status: params.status,
     tags: params.tags && params.tags.length > 0 ? params.tags.join(",") : undefined,

@@ -5,6 +5,7 @@ import type {
   BillboardQueryData,
   CapabilityDeclaration,
   CapabilityMatrix,
+  DecisionView,
   IssueNavGroupDto,
   IssueNavigationDto,
   IssueNavPeerDto,
@@ -61,6 +62,7 @@ export interface DomainBlockingClaim {
 }
 
 export interface DomainIssueInput {
+  relationsIncomplete?: boolean;
   iid: number;
   title: string;
   status: PrimaryIssueStatus;
@@ -680,7 +682,22 @@ export function parseSharedFilterInput(
       ? raw.owner.trim()
       : null;
 
+  const choice = <T extends string>(key: string, allowed: readonly T[]): T => {
+    const value = (raw as Record<string, unknown>)[key];
+    if (value == null || value === "") return allowed[0];
+    if (!allowed.includes(value as T)) throw new DomainValidationError(`非法 ${key} 参数`);
+    return value as T;
+  };
+  const map = String(raw.map || "all");
+  if (!/^(all|none|[1-9]\d*)$/.test(map)) throw new DomainValidationError("非法 map 参数");
+
   return {
+    type: choice("type", ["all", "map", "research", "prototype", "grilling", "task", "issue"]),
+    map,
+    blocked: choice("blocked", ["all", "yes", "no", "unknown"]),
+    sort: choice("sort", ["updated", "title", "id", "impact"]),
+    action: choice("action", ["all", "ready", "impact", "human", "recent", "cycle", "uncertain", "blocked"]),
+    scope: choice("scope", ["all", "title"]),
     q,
     status: rawStatus,
     tags,
@@ -691,15 +708,141 @@ export function parseSharedFilterInput(
   };
 }
 
+type Decision = NonNullable<BillboardNodeDto["decision"]> & {
+  recent: boolean;
+  match: BillboardNodeDto["match"];
+};
+
+function normalizeOwner(owner: string): string {
+  return !owner || owner === "未分配" ? "none" : owner;
+}
+
+function searchHit(input: DomainIssueInput, filter: NormalizedSharedFilter): BillboardNodeDto["match"] {
+  const needle = filter.q.toLowerCase();
+  if (!needle) return;
+  if (/^#?\d+$/.test(needle)) {
+    return input.iid === Number(needle.replace("#", "")) ? { source: "编号", excerpt: "" } : undefined;
+  }
+  if (/^https?:\/\//i.test(needle)) {
+    // A number on another host or in a different repository is never a local match.
+    const clean = (link: string) => link.split(/[?#]/)[0].replace(/\/$/, "");
+    return input.webUrl && clean(input.webUrl) === clean(filter.q) ? { source: "编号", excerpt: "" } : undefined;
+  }
+  if (input.title.toLowerCase().includes(needle)) return { source: "标题", excerpt: "" };
+  if (filter.scope === "title") return;
+  if (input.tags.some(tag => tag.toLowerCase().includes(needle))) return { source: "标签", excerpt: "" };
+  if (input.owner.toLowerCase().includes(needle)) return { source: "负责人", excerpt: input.owner };
+  const index = input.body.toLowerCase().indexOf(needle);
+  if (index < 0) return;
+  const start = Math.max(0, index - 28);
+  const end = index + needle.length + 36;
+  return {
+    source: "正文",
+    excerpt: (start ? "…" : "") + input.body.slice(start, end).replace(/\s+/g, " ") +
+      (end < input.body.length ? "…" : ""),
+  };
+}
+
+function isAction(issue: ResolvedDomainIssue, decision: Decision, action: DecisionView): boolean {
+  if (action === "recent") return decision.recent;
+  if (issue.input.status !== "open") return false;
+  if (action === "impact") return decision.impact > 0;
+  if (action === "blocked") return issue.openBlockerIids.length > 0;
+  return decision[action];
+}
+
+// Compute on all committed issues before filtering. Closed intermediates break an active
+// dependency path. A diamond contributes each reachable downstream issue only once.
+function projectDecisions(graph: DomainGraph, filters: NormalizedSharedFilter) {
+  const decisions = new Map<number, Decision>();
+  const items = [...graph.issuesById.values()];
+  const latest = items.reduce((t, it) => Math.max(t, Date.parse(it.input.updatedAt ?? "") || 0), 0);
+  const overview: NonNullable<BillboardQueryData["overview"]> = {
+    open: 0, targets: 0, topBlocker: null,
+    actions: { ready: 0, impact: 0, human: 0, recent: 0, cycle: 0, uncertain: 0, blocked: 0 },
+    recentAnchor: latest ? new Date(latest).toISOString() : null,
+    maps: [],
+    owners: [...new Set(items.map(it => normalizeOwner(it.input.owner)))].sort(),
+  };
+  for (const item of items) {
+    const { iid, status, title, updatedAt } = item.input;
+    if (status === "open") overview.open++;
+    if (item.wayfinderKind === "map") {
+      overview.maps.push({ iid, title });
+      if (status === "open") overview.targets++;
+    }
+    const downstream = new Set<number>();
+    if (status === "open") {
+      for (const id of item.openBlockingIids) downstream.add(id);
+      for (const id of downstream) {
+        for (const child of graph.issuesById.get(id)!.openBlockingIids) downstream.add(child);
+      }
+    }
+    const cycle = downstream.delete(iid);
+    const human = item.triageLabels.includes("ready-for-human") || item.wayfinderKind === "grilling";
+    const uncertain = !!(item.unknownBlockers.length || item.conflicts.length || item.input.relationsIncomplete);
+    const progress = item.childIids.length ? { total: 0, closed: 0, blocked: 0, ready: 0 } : null;
+    decisions.set(iid, {
+      impact: downstream.size, cycle, human, uncertain, progress, ready: false,
+      topBlocker: null, map: null,
+      recent: Boolean(latest && updatedAt && Date.parse(updatedAt) >= latest - 7 * 86400000),
+      match: searchHit(item.input, filters),
+    });
+    if (downstream.size > (overview.topBlocker?.count ?? 0)) {
+      overview.topBlocker = { iid, title, count: downstream.size };
+    }
+  }
+  items.sort((a, b) => a.depth - b.depth);
+  for (const item of items) {
+    if (item.parentIid == null) continue;
+    const parent = graph.issuesById.get(item.parentIid)!;
+    decisions.get(item.input.iid)!.map = parent.wayfinderKind === "map"
+      ? item.parentIid : decisions.get(item.parentIid)!.map;
+  }
+  // Count every descendant once by accumulating subtree totals from the leaves.
+  for (const item of items.reverse()) {
+    const d = decisions.get(item.input.iid)!;
+    const p = d.progress;
+    const open = item.input.status === "open";
+    d.ready = open && !d.uncertain && !d.human && !item.openBlockerIids.length &&
+      (!p || p.total === p.closed) && item.wayfinderKind !== "map" &&
+      !item.triageLabels.some(tag => tag === "needs-info" || tag === "needs-triage" || tag === "wontfix");
+    for (const action of Object.keys(overview.actions) as DecisionView[]) {
+      if (isAction(item, d, action)) overview.actions[action]++;
+    }
+    if (item.parentIid == null) continue;
+    const parent = decisions.get(item.parentIid)!;
+    const rollup = parent.progress!;
+    rollup.total += 1 + (p?.total ?? 0);
+    rollup.closed += Number(!open) + (p?.closed ?? 0);
+    rollup.blocked += Number(open && item.openBlockerIids.length > 0) + (p?.blocked ?? 0);
+    rollup.ready += Number(d.ready) + (p?.ready ?? 0);
+    if (d.impact > (parent.topBlocker?.count ?? 0)) {
+      parent.topBlocker = { iid: item.input.iid, title: item.input.title, count: d.impact };
+    }
+    if (d.topBlocker && d.topBlocker.count > (parent.topBlocker?.count ?? 0)) parent.topBlocker = d.topBlocker;
+  }
+  return { overview, decisions };
+}
+
 function matchesSharedFilter(
   graph: DomainGraph,
   issue: ResolvedDomainIssue,
   filter: NormalizedSharedFilter,
+  decision: Decision,
 ): boolean {
   const { input } = issue;
   if (filter.status !== "all" && input.status !== filter.status) return false;
 
-  if (filter.owner !== null && input.owner !== filter.owner) return false;
+  if (filter.owner !== null && normalizeOwner(input.owner) !== filter.owner) return false;
+  if (filter.type !== "all" && issue.wayfinderKind !== filter.type) return false;
+  if (filter.map === "none" && (issue.wayfinderKind === "map" ||
+      issue.conflicts.some(diag => diag.kind === "dangling-parent"))) return false;
+  if (filter.map !== "all" && filter.map !== String(decision.map ?? "none")) return false;
+  if (filter.blocked === "yes" && !issue.openBlockerIids.length) return false;
+  if (filter.blocked === "no" && (issue.openBlockerIids.length || decision.uncertain)) return false;
+  if (filter.blocked === "unknown" && !decision.uncertain) return false;
+  if (filter.action !== "all" && !isAction(issue, decision, filter.action)) return false;
 
   if (filter.workflow !== null && graph.hasNativeWorkflow) {
     if (input.workflowStatus !== filter.workflow) return false;
@@ -715,19 +858,7 @@ function matchesSharedFilter(
     if (!ok) return false;
   }
 
-  if (filter.q !== "") {
-    const needle = filter.q.toLowerCase();
-    const idToken = `#${input.iid}`;
-    const hay =
-      idToken === needle ||
-      String(input.iid) === needle ||
-      idToken.includes(needle) ||
-      input.title.toLowerCase().includes(needle) ||
-      input.body.toLowerCase().includes(needle) ||
-      input.owner.toLowerCase().includes(needle) ||
-      input.tags.some((t) => t.toLowerCase().includes(needle));
-    if (!hay) return false;
-  }
+  if (filter.q && !decision.match) return false;
 
   return true;
 }
@@ -738,7 +869,9 @@ export function queryBillboard(
   rawFilter: SharedIssueFilterInput | Record<string, unknown> = {},
 ): BillboardQueryData {
   const filters = parseSharedFilterInput(rawFilter);
+  const { overview, decisions } = projectDecisions(graph, filters);
   const hasDeepFilter = Boolean(
+    filters.map !== "all" || filters.type !== "all" || filters.action !== "all" || filters.blocked !== "all" ||
     filters.q !== "" ||
       filters.tags.length > 0 ||
       filters.untagged ||
@@ -749,7 +882,7 @@ export function queryBillboard(
   const hitSet = new Set<number>();
   for (const iid of graph.orderedIids) {
     const resolved = graph.issuesById.get(iid)!;
-    if (matchesSharedFilter(graph, resolved, filters)) {
+    if (matchesSharedFilter(graph, resolved, filters, decisions.get(iid)!)) {
       hitSet.add(iid);
     }
   }
@@ -779,7 +912,10 @@ export function queryBillboard(
     const visibleChildren = item.childIids.filter((c) => visibleSet.has(c));
     const isHit = hitSet.has(iid);
 
+    const { match, recent: _recent, ...decision } = decisions.get(iid)!;
     nodes.push({
+      decision,
+      match: isHit ? match : undefined,
       iid,
       title: item.input.title,
       status: item.input.status,
@@ -807,7 +943,39 @@ export function queryBillboard(
   const matchingIids = [...hitSet].sort((a, b) => a - b);
   const visibleIids = [...visibleSet].sort((a, b) => a - b);
 
+  const byTitle = new Intl.Collator("zh-Hans-CN");
+  const order = (a: number, b: number) => {
+    const x = graph.issuesById.get(a)!.input;
+    const y = graph.issuesById.get(b)!.input;
+    if (filters.sort === "id") return a - b;
+    if (filters.sort === "title") return byTitle.compare(x.title, y.title) || a - b;
+    if (filters.sort === "impact") return decisions.get(b)!.impact - decisions.get(a)!.impact || a - b;
+    return (Date.parse(y.updatedAt ?? "") || 0) - (Date.parse(x.updatedAt ?? "") || 0) || a - b;
+  };
+  // A hit buried in a subtree should lift its ancestor above body-only matches.
+  const ranks = new Map<number, number>();
+  if (filters.q) for (const iid of hitSet) {
+    const source = decisions.get(iid)!.match?.source;
+    const rank = source === "标题" || source === "编号" ? 0 : source === "正文" ? 2 : 1;
+    let id: number | null = iid;
+    while (id !== null && (ranks.get(id) ?? 3) > rank) {
+      ranks.set(id, rank);
+      id = graph.issuesById.get(id)!.parentIid;
+    }
+  }
+  const sortTree = (a: number, b: number) => (ranks.get(a) ?? 3) - (ranks.get(b) ?? 3) || order(a, b);
+  visibleRoots.sort(sortTree);
+  for (const node of nodes) node.childIids.sort(sortTree);
+  nodes.sort((a,b) => {
+    if (filters.q && filters.sort === "updated") {
+      const primary = (n: BillboardNodeDto) => Number(n.match?.source === "标题" || n.match?.source === "编号");
+      return primary(b) - primary(a) || order(a.iid, b.iid);
+    }
+    return order(a.iid, b.iid);
+  });
+
   return {
+    overview,
     filters,
     hasDeepFilter,
     hasNativeWorkflow: graph.hasNativeWorkflow,
@@ -830,21 +998,23 @@ export function queryProjectStarMap(
   rawFilter: SharedIssueFilterInput | Record<string, unknown> = {},
 ): ProjectStarMapData {
   const filters = parseSharedFilterInput(rawFilter);
+  const { decisions } = projectDecisions(graph, filters);
   const matchingSet = new Set<number>();
   for (const iid of graph.orderedIids) {
     const resolved = graph.issuesById.get(iid)!;
-    if (matchesSharedFilter(graph, resolved, filters)) {
+    if (matchesSharedFilter(graph, resolved, filters, decisions.get(iid)!)) {
       matchingSet.add(iid);
     }
   }
 
   const matchingIids = [...matchingSet].sort((a, b) => a - b);
   const nodes: StarMapNodeDto[] = [];
+  const contextNodes: StarMapNodeDto[] = [];
   const unknownEndpoints: UnresolvedLocator[] = [];
 
-  for (const iid of matchingIids) {
+  for (const iid of graph.orderedIids) {
     const item = graph.issuesById.get(iid)!;
-    nodes.push({
+    (matchingSet.has(iid) ? nodes : contextNodes).push({
       iid,
       title: item.input.title,
       status: item.input.status,
@@ -859,6 +1029,7 @@ export function queryProjectStarMap(
       unknownBlockerCount: item.unknownBlockers.length,
     });
 
+    if (!matchingSet.has(iid)) continue;
     for (const loc of [...item.unknownBlockers, ...item.unknownBlocks, ...item.unknownRelates]) {
       if (
         !unknownEndpoints.some(
@@ -880,6 +1051,8 @@ export function queryProjectStarMap(
     matchingIids,
     nodes,
     edges,
+    contextNodes,
+    contextEdges: graph.allEdges.filter(e => !matchingSet.has(e.from) || !matchingSet.has(e.to)),
     unknownEndpoints,
     diagnostics: [...graph.diagnostics],
   };

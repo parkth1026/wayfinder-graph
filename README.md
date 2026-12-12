@@ -1,9 +1,16 @@
-# wayfinder-graph — Windows 本机只读 GitLab/GitHub Issue 关系工具
+# wayfinder-graph — Windows 本机 GitLab/GitHub Issue 关系工具
 
 独立仓库：不依赖 aes-agent 的 apps/packages、不属于任何 pnpm workspace、运行时零 npm 依赖。
 在一个本机后端里绑定一个平台实例（GitLab 自建实例或 github.com）与一套本机认证，多窗口跨项目
-查找 Issue、理解归属与阻塞、连续阅读正文讨论、复制明确目标的 prompt。只读：不创建、不编辑、
-不评论、不关闭任何 Issue。后端只监听 127.0.0.1。
+查找 Issue、理解归属与阻塞、连续阅读正文讨论、复制明确目标的 prompt。后端只监听 127.0.0.1。
+
+## 体验产品
+
+1. 运行 `npm run build:web`，然后用 Node 24 运行 `node scripts/review-product.mjs`。
+2. 在浏览器打开命令输出的 GitHub 或 GitLab 地址。两个项目都使用隔离数据。按 `Ctrl+K` 查找 `#141`，切到 Graph 核对路径。
+3. 默认只保存本地草稿。加 `--test-writes` 可在临时上游演练新建和评论。按 Ctrl+C 结束。请勿对外分享本机私有归档或截图。
+
+常规后端默认关闭远端写入。仅在获授权的测试环境中为后端进程设置 `WAYFINDER_REMOTE_WRITES=1` 可试用普通新建和评论。后端核对身份、平台回执和回读结果。未决时请核对原平台，避免重发。编辑、删除和关系写入未开放。真实平台验证见[验收边界](docs/product/2026-12-13-wayfinder-90.md)。
 
 ## 身份与数据位置（一次定死）
 

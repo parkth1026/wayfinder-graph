@@ -129,6 +129,8 @@ export interface Camera {
 }
 
 export interface Filters {
+  action?: string;
+  scope?: string;
   state: "open" | "closed" | "all";
   owner: string;
   type: string;
@@ -154,6 +156,7 @@ export interface IssueNavViewState {
 }
 
 export interface ReaderTrailEntry {
+  tabScroll?: Partial<Record<ReaderTab, number>>;
   id: number;
   tab: ReaderTab;
   scrollTop: number;
@@ -165,6 +168,7 @@ export interface ReaderTrailEntry {
 }
 
 export interface ReaderState {
+  includeEvidence?: boolean;
   id: number;
   mode: ReaderMode;
   tab: ReaderTab;
@@ -182,6 +186,10 @@ export interface ReaderState {
 }
 
 export interface AppState {
+  expanded?: number[];
+  flat?: boolean;
+  starFocusIid?: number | null;
+  starMode?: "issues" | "goals" | "path";
   projectId: ProjectRef | null;
   view: CanonicalView;
   query: string;

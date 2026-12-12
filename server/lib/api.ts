@@ -40,11 +40,8 @@ import {
   toBoundaryApiError,
 } from "./query-service.ts";
 import { parseBodyBlockedBy, parseBodyPartOf } from "../domain/kernel.ts";
-import {
-  CommandService,
-  type RemoteCommandExecutor,
-  type UnknownOperationVerifier,
-} from "./command-service.ts";
+import { CommandService } from "./command-service.ts";
+import { createRemoteWriter, restrictedWriteCapabilities } from "./remote-write.ts";
 import { normalizeLegacyNotes, sanitizeProjectDirName } from "./partition-store.ts";
 import { accessContextDirName } from "./registry.ts";
 import type {
@@ -158,9 +155,9 @@ export class Backend {
   private etags: EtagStore | null = null;
   private onShutdown: ((reason: string) => void) | null;
   private subresourceRefresher = new IssueSubresourceRefresher();
+  private readonly isolatedWriteTest: boolean;
+  private readonly writeEnabled: boolean;
   private commandServices = new Map<string, CommandService>();
-  commandExecutorOverride: RemoteCommandExecutor | null = null;
-  unknownVerifierOverride: UnknownOperationVerifier | null = null;
   authGeneration = 1;
 
   logger: FileLogger | null;
@@ -172,7 +169,9 @@ export class Backend {
     portOverride,
     logger,
     onShutdown,
+    isolatedWriteTest,
   }: {
+    isolatedWriteTest?: boolean;
     config: BackendConfig;
     dataDir: string;
     webRoot: string;
@@ -181,6 +180,12 @@ export class Backend {
     onShutdown?: (reason: string) => void;
   }) {
     this.config = config;
+    this.isolatedWriteTest = isolatedWriteTest === true;
+    if (isolatedWriteTest && (config.auth.adapter !== "static-token" ||
+        new URL(config.source.baseUrl).hostname !== "127.0.0.1" ||
+        new URL(config.source.baseUrl).origin !== new URL(this.apiBase).origin))
+      throw new Error("隔离写回测试只允许同源 loopback 模拟平台");
+    this.writeEnabled = isolatedWriteTest ?? (process.env.WAYFINDER_REMOTE_WRITES === "1");
     this.dataDir = dataDir;
     this.webRoot = webRoot;
     this.logger = logger ?? null;
@@ -245,6 +250,11 @@ export class Backend {
     });
   }
 
+  private remoteWriter(projectId: string) {
+    return createRemoteWriter({ projectId, apiBase: this.apiBase, isolatedWriteTest: this.isolatedWriteTest, enabled: this.writeEnabled,
+      getToken: () => this.requireToken(), current: () => this.currentAccessContext() });
+  }
+
   commandService(projectId: string): CommandService {
     const key = String(projectId);
     const ctx = this.currentAccessContext();
@@ -267,8 +277,8 @@ export class Backend {
         getCapabilityContext: () => ({
           platform: this.platform,
           gitlabFreeTier: this.platform === "gitlab",
-          hasWritePermission: project ? Boolean(project.membership) : true,
-          hasDeletePermission: project ? Boolean(project.membership) : "unknown",
+          hasWritePermission: Boolean(this.findProject(key)?.membership) && store.data.syncState !== "forbidden",
+          hasDeletePermission: "unknown",
         }),
         isOffline: () => store.data.syncState === "offline",
         isAuthAvailable: (opCtx) =>
@@ -302,50 +312,14 @@ export class Backend {
             };
           },
         },
-        executor: async (cmd, op) => {
-          if (this.commandExecutorOverride) {
-            return this.commandExecutorOverride(cmd, op);
-          }
-          const nowIso = new Date().toISOString();
-          if (cmd.kind === "create-issue") {
-            const maxIid = store.issues().reduce((m, x) => Math.max(m, x.iid), 0);
-            const nextIid = maxIid + 1;
-            return {
-              target: {
-                platform: this.platform,
-                host: ctx.host,
-                projectKey: project?.path ?? key,
-                kind: "issue",
-                stableId: String(nextIid),
-                displayNumber: nextIid,
-              },
-              appliedRevision: store.revision + 1,
-            };
-          }
-          if (cmd.kind === "create-comment") {
-            const commentId = `c-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-            return {
-              target: {
-                platform: this.platform,
-                host: ctx.host,
-                projectKey: project?.path ?? key,
-                kind: "comment",
-                stableId: `${cmd.iid}:${commentId}`,
-                displayNumber: cmd.iid,
-              },
-              appliedRevision: store.revision + 1,
-            };
-          }
-          void nowIso;
-          return { appliedRevision: store.revision + 1 };
-        },
+        executor: this.remoteWriter(key).execute,
+        restrictCapabilities: (matrix, draft) => restrictedWriteCapabilities(matrix, draft || this.writeEnabled),
         onProject: (op, cmd, result) => {
           const nowIso = new Date().toISOString();
           const author = this.identity?.username ?? "local-user";
           if (cmd.kind === "create-issue") {
-            const newIid =
-              result?.target?.displayNumber ??
-              store.issues().reduce((m, x) => Math.max(m, x.iid), 0) + 1;
+            const newIid = result?.target?.displayNumber;
+            if (!newIid) throw new Error("缺少远端单号");
             store.data.issues[newIid] = {
               iid: newIid,
               title: cmd.title,
@@ -355,7 +329,7 @@ export class Backend {
               updatedAt: nowIso,
               createdAt: nowIso,
               description: cmd.body,
-              webUrl: "",
+              webUrl: result?.target?.webUrl ?? "",
               mapIid: cmd.nativeParentIid ?? parseBodyPartOf(cmd.body),
               blockers:
                 cmd.nativeBlockedByIids.length > 0
@@ -411,8 +385,9 @@ export class Backend {
               const rawStable = result?.target?.stableId ?? "";
               const commentId = rawStable.includes(":")
                 ? rawStable.split(":").slice(1).join(":")
-                : rawStable || `c-${Date.now()}`;
-              cur.notes.push({
+                : rawStable;
+              if (!commentId) throw new Error("缺少远端评论编号");
+              if (!cur.notes.some(note => note.id === commentId)) cur.notes.push({
                 id: commentId,
                 legacyUnmapped: false,
                 author,
@@ -877,7 +852,7 @@ export class Backend {
                 }
               : null,
           },
-          capabilities: { write: false },
+          capabilities: { write: this.writeEnabled },
           listen: { host: "127.0.0.1", port: this.port },
           versions: { product: PRODUCT_VERSION, node: process.version },
           startedAt: new Date(this.startedAt).toISOString(),
@@ -1456,6 +1431,7 @@ export class Backend {
           refreshHandle,
         });
         if (!envelope) throw errors.notFound(`#${iid} 不在当前快照`);
+        envelope.data.capabilities = restrictedWriteCapabilities(envelope.data.capabilities, this.writeEnabled);
         return this.sendJson(response, 200, { ...this.identityEcho(projectId), ...envelope });
       }
       if ((match = path.match(/^\/api\/v2\/projects\/([^/]+)\/operations$/)) && method === "GET") {
@@ -1521,14 +1497,9 @@ export class Backend {
         const projectId = decodeURIComponent(match[1]);
         const opId = decodeURIComponent(match[2]);
         if (this.authError) throw this.authError;
-        const body = await readBody(request);
+        await readBody(request);
         const svc = this.commandService(projectId);
-        const verifier: UnknownOperationVerifier =
-          this.unknownVerifierOverride ??
-          (async () => ({
-            status: body.forceOutcome === "not-applied" ? "not-applied" : "succeeded",
-          }));
-        const result = await svc.verifyUnknownOperation(opId, verifier);
+        const result = await svc.verifyUnknownOperation(opId, this.remoteWriter(projectId).verify);
         return this.sendJson(response, 200, {
           ...this.identityEcho(projectId),
           ...result,

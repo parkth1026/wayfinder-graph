@@ -7,200 +7,10 @@
 //    GitHub #100 -> #141 行内 blocked by #126 -> blocks #134 逐层 Esc / × 返回原焦点、
 //    以及离线草稿人工提交、同字段并发冲突差异展示与 unknown 同目标写入屏障核验解除。
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
-import os from "node:os";
-import { join } from "node:path";
 import { chromium } from "playwright";
-import { listIssueFixtures, loadIssueFixture } from "../../fixtures/index.mjs";
-import { Backend } from "../lib/api.ts";
-import { UncertainDeliveryError } from "../lib/command-service.ts";
-import { buildDomainGraph, fromFixtureDataset, queryBillboard } from "./kernel.ts";
+import { startReviewWorkspace, hasPrivateGitLab, ghExpectedLease, glExpectedMapTaskOr, workflowConflictInput } from "../../acceptance/lib/review-workspace.mjs";
 
-const WEB_ROOT = join(process.cwd(), "web");
-assert.ok(existsSync(join(WEB_ROOT, "app.js")), "missing built web/app.js — run npm run build:web first");
-assert.ok(
-  !existsSync(join(WEB_ROOT, "types.js")),
-  "web/types.js must not exist (shared/types.ts & web-src/types.ts must erase to zero runtime JS)",
-);
-
-function seedStoreFromDomainInput(store, domainInput) {
-  store.data.syncCount = 1;
-  store.data.revision = 1;
-  store.data.lastSuccessAt = "2026-12-12T02:00:00Z";
-  store.data.issues = {};
-  store.data.relates = [];
-
-  for (const item of domainInput.issues) {
-    const nativeLinks = (item.nativeBlockedBy ?? []).map((b) => ({
-      iid: b.blockerIid,
-      linkType: "is_blocked_by",
-    }));
-    const externalLinks = [];
-    for (const unk of item.unknownBlockers ?? []) {
-      if (unk.reason === "cross-project") {
-        externalLinks.push({
-          number: unk.displayNumber,
-          iid: unk.displayNumber,
-          repoUrl: unk.projectLocator,
-          state: "open",
-          kind: "blocked-by",
-          linkType: "is_blocked_by",
-          title: null,
-        });
-      } else {
-        nativeLinks.push({
-          iid: unk.displayNumber,
-          linkType: "is_blocked_by",
-        });
-      }
-    }
-
-    store.data.issues[String(item.iid)] = {
-      iid: item.iid,
-      title: item.title,
-      state: item.status === "closed" ? "closed" : "opened",
-      workflowStatus: item.workflowStatus ?? null,
-      labels: [...item.tags],
-      assignee: item.owner ?? "",
-      updatedAt: item.updatedAt ?? "2026-12-12T01:00:00Z",
-      createdAt: item.createdAt ?? "2026-12-01T00:00:00Z",
-      description: item.body ?? "",
-      webUrl: item.webUrl ?? "",
-      mapIid: item.bodyPartOfIid ?? null,
-      blockers: (item.bodyBlockedBy ?? []).map((b) => b.blockerIid),
-      nativeParent: item.nativeParentIid ?? null,
-      nativeChildren: [],
-      nativeLinks,
-      externalLinks,
-      linksFetchedAtKey: item.updatedAt ?? "2026-12-12T01:00:00Z",
-      notesCount: 1,
-      notes: [
-        {
-          author: "legacy-archiver",
-          createdAt: "2026-12-01T08:00:00Z",
-          body: `Legacy snapshot note on #${item.iid}`,
-        },
-      ],
-      notesFetchedAtKey: item.updatedAt ?? "2026-12-12T01:00:00Z",
-    };
-  }
-
-  for (const edge of domainInput.edges) {
-    if (edge.kind === "relates") {
-      const a = Math.min(edge.from, edge.to);
-      const b = Math.max(edge.from, edge.to);
-      if (a !== b && !store.hasRelates(a, b)) {
-        store.data.relates.push([a, b]);
-      }
-    } else if (edge.kind === "blocks") {
-      const target = store.issue(edge.to);
-      if (target) {
-        if (edge.source === "body-blocked-by") {
-          if (!target.blockers.includes(edge.from)) target.blockers.push(edge.from);
-        } else if (
-          !target.nativeLinks.some(
-            (l) => l.iid === edge.from && (l.linkType === "is_blocked_by" || l.linkType === "blocked_by"),
-          )
-        ) {
-          target.nativeLinks.push({ iid: edge.from, linkType: "is_blocked_by" });
-        }
-      }
-    }
-  }
-
-  store.persist();
-}
-
-async function startMockPlatformServer(platform) {
-  const srv = createServer((req, res) => {
-    const u = req.url || "";
-    res.writeHead(200, { "content-type": "application/json" });
-    if (platform === "github" && u.endsWith("/user")) {
-      res.end(JSON.stringify({ id: 1026, login: "parkth1026", name: "Park" }));
-      return;
-    }
-    if (platform === "gitlab" && u.endsWith("/api/v4/user")) {
-      res.end(JSON.stringify({ id: 143, username: "piaotonghu", name: "Park" }));
-      return;
-    }
-    res.end(JSON.stringify([]));
-  });
-  await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
-  return srv;
-}
-
-const metas = listIssueFixtures({ includePrivate: true });
-const hasPrivateGitLab = metas.some(
-  (m) => m.id === "recorded-gitlab-aes-agent-20261129" && m.available,
-);
-
-const ghFixture = loadIssueFixture("recorded-github-parking-agents-20261129");
-const ghDomainInput = fromFixtureDataset(ghFixture);
-const ghExpectedLease = queryBillboard(buildDomainGraph(ghDomainInput), {
-  q: "lease",
-  status: "all",
-});
-
-const glFixtureId = hasPrivateGitLab
-  ? "recorded-gitlab-aes-agent-20261129"
-  : "gitlab-unknown-blocks-incoming-open";
-const glFixture = loadIssueFixture(glFixtureId);
-const glDomainInput = fromFixtureDataset(glFixture);
-const glExpectedMapTaskOr = queryBillboard(buildDomainGraph(glDomainInput), {
-  status: "open",
-  tags: ["wayfinder:map", "wayfinder:task"],
-  tagMatch: "any",
-});
-
-// 基于注册 fixture 派生带原生工作流、父项来源冲突与未收录跨仓阻塞的测试视图（零独立样本复制）
-const unknownSample = fromFixtureDataset(loadIssueFixture("github-unknown-blocks-incoming-open"));
-const openSeeds = ghDomainInput.issues.filter((i) => i.status === "open").slice(0, 3);
-const workflowConflictInput = {
-  platform: "github",
-  repo: "parkth1026/workflow-lab",
-  edges: [],
-  issues: openSeeds.map((iss, idx) => ({
-    ...iss,
-    status: "open",
-    workflowStatus: idx % 2 === 0 ? "In Progress" : "Ready",
-    tags:
-      idx === 0
-        ? [
-            "wayfinder:map",
-            "needs-triage",
-            "needs-info",
-            "ready-for-agent",
-            "ready-for-human",
-            "wontfix",
-          ]
-        : ["wayfinder:task", "ready-for-agent"],
-    nativeParentIid: idx === 1 ? openSeeds[0].iid : null,
-    bodyPartOfIid: idx === 1 ? openSeeds[2].iid : null,
-    nativeBlockedBy: [],
-    bodyBlockedBy: [],
-    unknownBlockers:
-      idx === 0
-        ? [
-            ...(unknownSample.issues.flatMap((u) => u.unknownBlockers ?? []).slice(0, 1)),
-            {
-              platform: "github",
-              projectLocator: "parkth1026/external-core",
-              displayNumber: 9999,
-              reason: "cross-project",
-              evidence: "GitHub 跨仓库阻塞 parkth1026/external-core#9999",
-            },
-          ]
-        : [],
-  })),
-};
-
-const tmpGhDir = mkdtempSync(join(os.tmpdir(), "wf-u2-gh-"));
-const tmpGlDir = mkdtempSync(join(os.tmpdir(), "wf-u2-gl-"));
-let ghMock = null;
-let glMock = null;
-let ghBackend = null;
-let glBackend = null;
+const { ghBackend, glBackend, ghBase, glBase, ghMock, glMock, reset, close } = await startReviewWorkspace();
 let browser = null;
 
 const receipt = {
@@ -218,95 +28,6 @@ function check(cond, msg) {
 }
 
 try {
-  ghMock = await startMockPlatformServer("github");
-  glMock = await startMockPlatformServer("gitlab");
-  const ghMockPort = ghMock.address().port;
-  const glMockPort = glMock.address().port;
-
-  writeFileSync(
-    join(tmpGhDir, "projects.json"),
-    JSON.stringify([
-      {
-        id: 1001,
-        path: "parkth1026/parking-agents",
-        name: "parking-agents",
-        webUrl: "https://github.com/parkth1026/parking-agents",
-        platform: "github",
-        membership: true,
-        issueAccess: "readable",
-        snapshot: { lastSuccessAt: "2026-12-12T02:00:00Z" },
-      },
-      {
-        id: 1002,
-        path: "parkth1026/workflow-lab",
-        name: "workflow-lab",
-        webUrl: "https://github.com/parkth1026/workflow-lab",
-        platform: "github",
-        membership: true,
-        issueAccess: "readable",
-        snapshot: { lastSuccessAt: "2026-12-12T02:00:00Z" },
-      },
-    ]),
-    "utf8",
-  );
-
-  writeFileSync(
-    join(tmpGlDir, "projects.json"),
-    JSON.stringify([
-      {
-        id: 2390,
-        path: "neon/TWE/aes-agent",
-        name: "aes-agent",
-        webUrl: "http://git.51vr.local/neon/TWE/aes-agent",
-        platform: "gitlab",
-        membership: true,
-        issueAccess: "readable",
-        snapshot: { lastSuccessAt: "2026-12-12T02:00:00Z" },
-      },
-    ]),
-    "utf8",
-  );
-
-  ghBackend = new Backend({
-    dataDir: tmpGhDir,
-    webRoot: WEB_ROOT,
-    portOverride: 0,
-    config: {
-      backendId: "u2-gh-binding",
-      source: {
-        platform: "github",
-        baseUrl: `http://127.0.0.1:${ghMockPort}`,
-        apiBase: `http://127.0.0.1:${ghMockPort}/`,
-      },
-      auth: { adapter: "static-token", token: "gh-u2-test-token" },
-    },
-  });
-
-  glBackend = new Backend({
-    dataDir: tmpGlDir,
-    webRoot: WEB_ROOT,
-    portOverride: 0,
-    config: {
-      backendId: "u2-gl-binding",
-      source: {
-        platform: "gitlab",
-        baseUrl: `http://127.0.0.1:${glMockPort}`,
-        apiBase: `http://127.0.0.1:${glMockPort}/api/v4/`,
-      },
-      auth: { adapter: "static-token", token: "gl-u2-test-token" },
-    },
-  });
-
-  await ghBackend.start();
-  await glBackend.start();
-  if (ghBackend.authReady) await ghBackend.authReady;
-  if (glBackend.authReady) await glBackend.authReady;
-
-  const ghPort = ghBackend.server.address().port;
-  const glPort = glBackend.server.address().port;
-  const ghBase = `http://127.0.0.1:${ghPort}`;
-  const glBase = `http://127.0.0.1:${glPort}`;
-
   browser = await (async () => {
     try {
       return await chromium.launch({ headless: true });
@@ -323,13 +44,7 @@ try {
   // ── 连续 3 次完全独立的 BrowserContext 端到端实跑 ──
   for (let round = 1; round <= 3; round += 1) {
     // 每轮重置快照与写回分区，保证 3 轮各自独立可重复、无跨轮状态污染
-    seedStoreFromDomainInput(ghBackend.store("1001"), ghDomainInput);
-    seedStoreFromDomainInput(ghBackend.store("1002"), workflowConflictInput);
-    seedStoreFromDomainInput(glBackend.store("2390"), glDomainInput);
-    ghBackend.authGeneration = round;
-    glBackend.authGeneration = round;
-    ghBackend.commandExecutorOverride = null;
-
+    if (round > 1) reset(round);
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const pageErrors = [];
 
@@ -363,6 +78,10 @@ try {
       );
 
       // 宽屏点击 #100 -> 右侧并排预览，且网址不变；继续点击左侧另一行立即切换预览
+      const root = page.locator('[data-toggle-expand="100"]');
+      check(await root.getAttribute("aria-expanded") === "false", "start with folded project roots");
+      await root.click();
+      await page.locator('[data-row-open="119"]').waitFor();
       const listUrlBefore = page.url();
       await page.locator('.record[data-iid="100"] [data-row-open="100"]').click();
       await page.waitForSelector("#reader[open]");
@@ -715,6 +434,9 @@ try {
       );
 
       // 打开存在原生 vs 正文父项冲突的 secondIid，验证冲突提示与四维 ResourceState、草稿保存/人工提交及 unknown 屏障
+      if (!await page.locator(`.record[data-iid="${secondIid}"]`).count()) {
+        await page.locator(`[data-toggle-expand="${firstIid}"]`).click();
+      }
       await page.locator(`.record[data-iid="${secondIid}"] [data-row-open="${secondIid}"]`).click();
       await page.waitForSelector("#reader[open]");
       await page.waitForFunction(
@@ -730,7 +452,7 @@ try {
         "native vs body parent conflict diagnostic must be visible in Issue Navigation",
       );
 
-      // 存为草稿 -> 不会直接变成已发布评论 -> 点击「人工提交草稿」才真正发布并带删除按钮（而旧评论标 legacy-unmapped 无删除按钮）
+      // 存为草稿 -> 不会直接变成已发布评论 -> 点击「人工提交草稿」后写入隔离上游并回读。未实现的删除不可操作。
       await page.locator("#newCommentBody").fill(`Round ${round} offline draft comment`);
       await page.locator("[data-save-comment-draft]").click();
       await page.waitForSelector('[data-testid="saved-drafts-panel"]');
@@ -740,6 +462,7 @@ try {
         ),
         "saved draft must not auto-publish before explicit user submission",
       );
+      const beforeSubmit = ghMock.calls.length;
       await page.locator("[data-submit-draft]").first().click();
       await page.waitForFunction(
         (expected) =>
@@ -755,14 +478,14 @@ try {
         (await page
           .locator(".p-comment", { hasText: `Round ${round} offline draft comment` })
           .locator("[data-delete-comment]")
-          .count()) === 1,
-        "newly created comment with stable remote ID exposes delete action",
+          .count()) === 0,
+        "delete must be disabled until the remote delete path is verified",
       );
 
-      // 注入超时未决错误 -> 触发 unknown 写入屏障 -> 本单写操作被禁用，而另一张无关单 firstIid 仍可正常编辑 -> 核验后解除屏障
-      ghBackend.commandExecutorOverride = async () => {
-        throw new UncertainDeliveryError("simulated CLI transport timeout after write dispatch");
-      };
+      const sent = ghMock.calls.slice(beforeSubmit);
+      check(sent.some(c => c.method === "POST" && c.path.endsWith("/comments")), "comment POST reached upstream");
+      check(sent.some(c => c.method === "GET" && /\/comments\/\d+$/.test(c.path)), "new comment was read back by ID");
+      ghMock.failReadback = true;
       await page.locator("#newCommentBody").fill("Trigger uncertain timeout");
       await page.locator("[data-submit-comment]").click();
       await page.waitForSelector('[data-testid="unknown-write-barrier"]');
@@ -772,7 +495,8 @@ try {
       );
 
       // 切去无关单 firstIid：验证无关目标不受屏障阻塞
-      ghBackend.commandExecutorOverride = null;
+      check(!/评论已提交|发表成功/.test(await page.locator("#readerStatus").innerText()), "unknown must never display success");
+      ghMock.failReadback = false;
       await page.locator("#readerClose").click();
       await page.waitForSelector("#reader[open]", { state: "hidden" });
       await page.locator(`.record[data-iid="${firstIid}"] [data-row-open="${firstIid}"]`).click();
@@ -820,12 +544,7 @@ try {
   }
 } finally {
   if (browser) await browser.close();
-  if (ghBackend?.server) await new Promise((r) => ghBackend.server.close(r));
-  if (glBackend?.server) await new Promise((r) => glBackend.server.close(r));
-  if (ghMock) await new Promise((r) => ghMock.close(r));
-  if (glMock) await new Promise((r) => glMock.close(r));
-  rmSync(tmpGhDir, { recursive: true, force: true });
-  rmSync(tmpGlDir, { recursive: true, force: true });
+  await close();
 }
 
 console.log(JSON.stringify(receipt, null, 2));

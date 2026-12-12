@@ -162,12 +162,14 @@ export type ResolvedRemoteCommand =
     };
 
 export interface RemoteCommandResult {
+  verified?: boolean;
   target?: RemoteRef;
   appliedRevision?: number;
 }
 
 export class UncertainDeliveryError extends Error {
   readonly uncertainDelivery = true;
+  receipt?: RemoteRef;
   code: string;
 
   constructor(message: string, code = "UPSTREAM_TIMEOUT_UNKNOWN") {
@@ -224,6 +226,7 @@ export interface CommandServiceOptions {
   isAuthAvailable?: (ctx: AccessContextRef) => boolean;
   targetStateReader?: TargetStateReader;
   executor?: RemoteCommandExecutor;
+  restrictCapabilities?: (input: CapabilityMatrix, draft: boolean) => CapabilityMatrix;
   onProject?: ProjectionCallback;
   getRevision?: () => number;
   now?: () => Date;
@@ -387,6 +390,7 @@ export class CommandService {
   private readonly isOfflineFn: () => boolean;
   private readonly isAuthAvailableFn: (ctx: AccessContextRef) => boolean;
   private readonly targetStateReader: TargetStateReader | null;
+  private readonly restrictCapabilities: CommandServiceOptions["restrictCapabilities"];
   private readonly executor: RemoteCommandExecutor | null;
   private readonly onProject: ProjectionCallback | null;
   private readonly getRevisionFn: () => number;
@@ -413,6 +417,7 @@ export class CommandService {
         );
       });
     this.targetStateReader = options.targetStateReader ?? null;
+    this.restrictCapabilities = options.restrictCapabilities;
     this.executor = options.executor ?? null;
     this.onProject = options.onProject ?? null;
     this.getRevisionFn = options.getRevision ?? (() => this.localRevision);
@@ -468,12 +473,10 @@ export class CommandService {
     renameSync(tmp, this.file);
   }
 
-  evaluateCapabilities(): CapabilityMatrix {
+  evaluateCapabilities(draft = false): CapabilityMatrix {
     const base = this.getCapabilityContext();
-    return deriveCapabilityMatrix({
-      ...base,
-      writebackImplemented: true,
-    });
+    const matrix = deriveCapabilityMatrix({ ...base, writebackImplemented: Boolean(this.executor) });
+    return this.restrictCapabilities ? this.restrictCapabilities(matrix, draft) : matrix;
   }
 
   listOperations(): OperationsListResponse {
@@ -488,6 +491,12 @@ export class CommandService {
     return {
       accessContext: structuredClone(ctx),
       operations,
+      capabilities: this.evaluateCapabilities(),
+      drafts: this.entries.filter(e => e.record.dispatchState === "draft" &&
+        e.record.accessContext.bindingId === ctx.bindingId &&
+        e.record.accessContext.principalId === ctx.principalId &&
+        e.record.accessContext.authGeneration === ctx.authGeneration
+      ).map(e => ({ operationId: e.record.operationId, action: e.record.action, payload: structuredClone(e.payload) })),
     };
   }
 
@@ -635,6 +644,8 @@ export class CommandService {
             throwCapabilityRejected(capabilities.labelsAssignees, "设置标签或负责人");
           }
         }
+        if (this.restrictCapabilities && (p.parentIid != null || p.blockedByIids?.length))
+          throw new ApiError(422, "CAPABILITY_UNIMPLEMENTED", "当前不支持在创建时写入关系");
         if (p.parentIid !== undefined && p.parentIid !== null) {
           if (!Number.isSafeInteger(p.parentIid) || p.parentIid <= 0) {
             throw new ApiError(400, "BAD_REQUEST", "parentIid 必须为正整数", null, false);
@@ -698,9 +709,8 @@ export class CommandService {
         if (typeof p.body !== "string" || p.body.trim().length === 0) {
           throw new ApiError(400, "BAD_REQUEST", "评论正文不能为空", null, false);
         }
-        if (capabilities.commentCrud.status !== "supported") {
-          throwCapabilityRejected(capabilities.commentCrud, "新增评论");
-        }
+        const cap = capabilities.createComment ?? capabilities.commentCrud;
+        if (cap.status !== "supported") throwCapabilityRejected(cap, "新增评论");
         break;
       }
       case "edit-comment": {
@@ -967,7 +977,7 @@ export class CommandService {
         const p = payload as CommandPayloadMap["create-issue"];
         const blocked = normalizePositiveIids(p.blockedByIids, "blockedByIids");
         if (platform === "gitlab") {
-          const bodyWithConventions = formatCanonicalRelationBody(p.body, {
+          const bodyWithConventions = p.parentIid == null && p.blockedByIids === undefined ? p.body : formatCanonicalRelationBody(p.body, {
             parentIid: p.parentIid,
             blockedByIids: freeTier && p.blockedByIids !== undefined ? blocked : undefined,
           });
@@ -1195,7 +1205,8 @@ export class CommandService {
     }
 
     // 2. 四层平台能力矩阵门禁与载荷合法性校验
-    const capabilities = this.evaluateCapabilities();
+    const saveAsDraft = input.saveAsDraftOnly === true || this.isOfflineFn();
+    const capabilities = this.evaluateCapabilities(saveAsDraft);
     this.validatePayloadAndCapabilities(input.action, input.payload, capabilities, extra);
 
     // 3. 目标级 unknown 写屏障检查（同目标拦截，无关目标放行）
@@ -1203,7 +1214,6 @@ export class CommandService {
     this.assertNoTargetWriteBarrier(target);
 
     const createdAt = this.nowFn().toISOString();
-    const saveAsDraft = input.saveAsDraftOnly === true || this.isOfflineFn();
 
     // 4. 离线或显式仅存草稿：不自动发送，落盘为 draft
     if (saveAsDraft) {
@@ -1283,6 +1293,12 @@ export class CommandService {
       };
     }
 
+    // Recheck after the asynchronous conflict probe, before inserting the dispatch record.
+    if (this.entries.some(e => e.record.clientRequestId === input.clientRequestId &&
+        e.record.accessContext.bindingId === ctx.bindingId && e.record.accessContext.authGeneration === ctx.authGeneration))
+      return this.submitCommand(input, extra);
+    this.assertNoTargetWriteBarrier(target);
+    this.guardDuplicateCreation(input.action, payloadHash);
     // 6. 构建平台路由写回指令，并在任何远端调用之前先原子落盘 `dispatched + pending`！
     const resolvedCommand = this.buildResolvedRemoteCommand(input.action, input.payload, currentIssue);
     const record: OperationRecord = {
@@ -1402,6 +1418,10 @@ export class CommandService {
       };
     }
 
+    if (entry.record.dispatchState !== "draft")
+      throw new ApiError(409, "OPERATION_NOT_DRAFT", "该草稿已提交");
+    this.guardDuplicateCreation(entry.record.action, entry.payloadHash);
+    this.assertNoTargetWriteBarrier(entry.record.target, entry.record.operationId);
     entry.conflictDiffs = undefined;
     entry.resolvedCommand = this.buildResolvedRemoteCommand(entry.record.action, entry.payload, currentIssue);
     entry.record.dispatchState = "dispatched";
@@ -1417,6 +1437,14 @@ export class CommandService {
     return await this.dispatchPersistedEntry(entry);
   }
 
+  private guardDuplicateCreation(action: OperationActionKind, hash: string): void {
+    if (action !== "create-issue" && action !== "create-comment") return;
+    if (this.entries.some(e => e.payloadHash === hash && e.record.dispatchState === "dispatched" &&
+      (e.record.remoteOutcome === "unknown" || e.record.remoteOutcome === "pending"))) {
+      throw new ApiError(409, "TARGET_WRITE_BARRIER_UNKNOWN", "相同内容已经发送，请先核验原操作，避免重复创建");
+    }
+  }
+
   private async dispatchPersistedEntry(entry: PersistedOperationEntry): Promise<CommandExecutionResponse> {
     if (!this.executor) {
       throw new ApiError(500, "EXECUTOR_NOT_CONFIGURED", "未配置远端 Command 执行器", null, false);
@@ -1429,7 +1457,7 @@ export class CommandService {
         entry.record.target = structuredClone(result.target);
       }
       entry.record.remoteOutcome = "succeeded";
-      entry.record.verificationState = "not-needed";
+      entry.record.verificationState = result?.verified ? "verified" : "not-needed";
       entry.record.blocksTargetWrites = false;
       entry.record.error = null;
 
@@ -1455,7 +1483,8 @@ export class CommandService {
         revision: this.getRevisionFn(),
       };
     } catch (err) {
-      if (isUncertainError(err)) {
+      if (isUncertainError(err) || entry.record.remoteOutcome === "succeeded") {
+        if (err instanceof UncertainDeliveryError && err.receipt) entry.record.target = err.receipt;
         entry.record.remoteOutcome = "unknown";
         entry.record.projectionState = "pending";
         entry.record.verificationState = "verifying";
@@ -1485,6 +1514,7 @@ export class CommandService {
       entry.record.blocksTargetWrites = false;
       entry.record.updatedAt = this.nowFn().toISOString();
       entry.record.error = toErrorPayload(err);
+      if (this.restrictCapabilities) entry.record.dispatchState = "draft";
       this.persist();
 
       if (err instanceof ApiError) {
@@ -1546,6 +1576,8 @@ export class CommandService {
       entry.resolvedCommand ? structuredClone(entry.resolvedCommand) : null,
     );
 
+    if (entry.record.remoteOutcome !== "unknown")
+      return { operation: structuredClone(entry.record), deduplicated: true, revision: this.getRevisionFn() };
     if (outcome.authUnavailable === true) {
       entry.record.verificationState = "verification-blocked";
       entry.record.blocksTargetWrites = true;

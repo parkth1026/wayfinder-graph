@@ -4,6 +4,7 @@
 // 3) 点击 Issue 默认打开右侧预览（不篡改列表网址），点「完整页面」进入可复制刷新的 GitHub 风格独立完整页；
 // 4) 保持多窗口独立 sessionStorage、Hub 连接切换、SWR 项目发现、SSE 增量提醒、离线壳与脱敏诊断包全部工程契约。
 import { api, ApiError, connectionId } from "./api.js";
+import { wireQuickActions } from "./shell.js";
 import { connectEvents, disconnectEvents } from "./events.js";
 import type { RevisionEvent } from "./events.js";
 import { renderProjectStarMap } from "./graph.js";
@@ -36,6 +37,8 @@ import type {
   CanonicalView,
   ConnectionEntry,
   ContextError,
+  DecisionView,
+  CommandExecutionResponse,
   DiscoveryItem,
   FilterSelectKey,
   Filters,
@@ -71,6 +74,8 @@ function defaultFilters(): Filters {
     untagged: false,
     workflow: "all",
     sort: "updated",
+    action: "all",
+    scope: "all",
   };
 }
 
@@ -86,6 +91,7 @@ function defaultState(): AppState {
     scale: 1,
     collapsed: [],
     manualCollapsed: [],
+    expanded: [],
     filterExpandOverrides: {},
     scroll: {},
     reader: null,
@@ -143,10 +149,20 @@ function persistHistorySnapshot(): void {
   }, 250);
 }
 
+function positionKey(info: BackendInfo | null): string | null {
+  if (!info?.identityId || info.auth.status !== "ready") return null;
+  return JSON.stringify([STORAGE_KEY, info.backendId, info.source.host, info.identityId]);
+}
+
 function save(): void {
   state.listLimit = ctx.listLimit;
   try {
-    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    const key = positionKey(ctx.backendInfo);
+    if (!key || ctx.offlineSnapshot) return;
+    const position = JSON.stringify(state);
+    sessionStorage.setItem(STORAGE_KEY, key);
+    sessionStorage.setItem(key, position);
+    localStorage.setItem(key, position);
   } catch {}
 }
 
@@ -156,7 +172,10 @@ function snapshotState(): AppState {
 
 function restoreState(): void {
   try {
-    const raw = sessionStorage.getItem(STORAGE_KEY);
+    const key = positionKey(ctx.backendInfo);
+    if (!key) return;
+    const raw = sessionStorage.getItem(key) ??
+      (!location.search ? localStorage.getItem(key) : null);
     if (!raw) return;
     const saved: unknown = JSON.parse(raw);
     if (saved && typeof saved === "object") {
@@ -277,6 +296,8 @@ function applyRoute(): void {
   }
 
   const explicitView = route.get("view");
+  const sort = route.get("sort");
+  if (sort && ["updated", "title", "id", "impact"].includes(sort)) state.filters.sort = sort;
   if (explicitView) {
     state.view = normalizeView(explicitView);
     // 显式指定一级视图（如 ?view=graph）且未带 issue/show 时，清除上次遗留的全屏阅读态
@@ -360,6 +381,12 @@ function handleLegacyLive(route: URLSearchParams): void {
 function buildSharedFilterParams(filters: Filters = state.filters): SharedIssueFilterInput {
   return {
     q: state.query.trim() || undefined,
+    type: filters.type,
+    map: filters.map,
+    sort: filters.sort,
+    blocked: filters.blocked,
+    scope: filters.scope,
+    action: filters.action,
     status: filters.state,
     tags: filters.tags.length > 0 ? [...filters.tags] : undefined,
     tagMatch: filters.tagMatch,
@@ -377,38 +404,23 @@ function hasAnyNonDefaultFilter(filters: Filters = state.filters): boolean {
   if (filters.untagged) return true;
   if (filters.workflow !== "all") return true;
   if (filters.owner !== "all") return true;
-  return false;
-}
-
-function hasDeepFilterCondition(filters: Filters = state.filters): boolean {
-  return (
-    state.query.trim().length > 0 ||
-    filters.tags.length > 0 ||
-    filters.untagged ||
-    filters.workflow !== "all" ||
-    filters.owner !== "all"
-  );
+  return filters.type !== "all" || filters.map !== "all" || filters.blocked !== "all" ||
+    filters.sort !== "updated" || filters.scope === "title" || (filters.action ?? "all") !== "all";
 }
 
 /** Clear -> open（锁定决议）：复位全部筛选条件至默认 open + OR，并清除筛选期临时展开覆盖，恢复原手动折叠态。 */
 function clearAllSharedFilters(): void {
   state.query = "";
+  state.flat = undefined;
   state.filters = defaultFilters();
-  state.filterExpandOverrides = {};
-  if (state.projectId != null) {
-    state.scroll[`${state.projectId}:${state.view}`] = 0;
-  }
-  ctx.listLimit = PAGE;
-  save();
-  render();
-  void refreshData();
+  onFilterMutated();
 }
 
 function onFilterMutated(): void {
-  if (!hasDeepFilterCondition()) {
-    // 退出深度筛选（如清空搜索框或取消最后一个标签）时，立即释放筛选期临时覆盖，恢复手动折叠基线
-    state.filterExpandOverrides = {};
-  }
+  clearTimeout(queryDebounce);
+  state.filterExpandOverrides = {};
+  state.starFocusIid = null;
+  state.starMode = undefined;
   if (state.projectId != null) {
     state.scroll[`${state.projectId}:${state.view}`] = 0;
   }
@@ -571,19 +583,169 @@ function isParentExpandedInBillboard(node: BillboardNodeDto, hasDeepFilter: bool
   if (hasDeepFilter) {
     const override = state.filterExpandOverrides[String(node.iid)];
     if (typeof override === "boolean") return override;
-    return node.autoExpanded || !state.manualCollapsed.includes(node.iid);
+    return node.autoExpanded || Boolean(state.expanded?.includes(node.iid));
   }
-  return !state.manualCollapsed.includes(node.iid);
+  return Boolean(state.expanded?.includes(node.iid));
+}
+
+const actionLabels: Record<DecisionView, string> = {
+  ready: "可推进", impact: "关键阻塞", human: "待决策", recent: "近期变化",
+  blocked: "受阻", uncertain: "待核实", cycle: "依赖环",
+};
+
+function showDecision(action: DecisionView | "all"): void {
+  state.query = "";
+  state.flat = undefined;
+  state.filters = defaultFilters();
+  state.filters.action = action;
+  if (action === "impact") state.filters.sort = "impact";
+  if (action === "recent") state.filters.state = "all";
+  onFilterMutated();
+}
+
+function boardText(text: string, cls = ""): HTMLSpanElement {
+  const span = document.createElement("span");
+  span.className = cls;
+  span.textContent = text;
+  return span;
+}
+
+function flatList(data: BillboardQueryData): boolean {
+  return state.flat ?? (data.filters.action === "impact" || data.filters.action === "recent");
+}
+
+function appendHighlight(el: HTMLElement, value: string, needle: string): void {
+  const offset = needle ? value.toLowerCase().indexOf(needle.toLowerCase()) : -1;
+  if (offset < 0) {
+    el.textContent = value;
+    return;
+  }
+  const mark = document.createElement("mark");
+  mark.textContent = value.slice(offset, offset + needle.length);
+  el.append(value.slice(0, offset), mark, value.slice(offset + needle.length));
+}
+
+function renderOverview(data: BillboardQueryData, root: HTMLElement): void {
+  const o = data.overview;
+  if (!o) return;
+  const { filters, hasDeepFilter } = data;
+  const section = document.createElement("section");
+  section.id = "boardSummary";
+  section.setAttribute("aria-label", "项目概览");
+  const line = document.createElement("div");
+  line.className = "board-overview-line";
+  const summary = createButton(`项目概览 · ${o.targets} 个开放目标 · ${o.open} 项未关闭`,
+    () => showDecision("all"), "board-heading");
+  summary.title = "恢复项目默认视图";
+  line.append(summary);
+  const windowEnd = o.recentAnchor?.slice(0,10);
+  const help: Record<DecisionView, string> = {
+    ready: "未关闭、非目标、没有开放子项及已知阻塞。排除关系不完整、冲突和待人工处理的事项。仅供筛选候选工作。",
+    impact: "影响数合并直接和间接影响的未关闭事项。重复路径只计一次，已关闭节点会截断路径。",
+    human: "未关闭且带有 ready-for-human 或 wayfinder:grilling 标签的事项。",
+    recent: windowEnd ? `截至项目最近一次更新（${windowEnd} UTC）的 7 天内，包含已关闭事项。` : "没有可用的更新时间。",
+    blocked: "至少有一项未关闭前置。待核实的关系可能同时存在。",
+    cycle: "处在闭合阻塞路径上的未关闭事项。请先核对关系方向。",
+    uncertain: "关系冲突、前置未收录或关系尚未完整更新。请查证后再开始。",
+  };
+  const actionButton = (action: DecisionView): HTMLButtonElement => {
+    const active = filters.action === action;
+    const btn = createButton(actionLabels[action], () => showDecision(active ? "all" : action), "board-action");
+    btn.dataset.actionFilter = action;
+    btn.append(boardText(String(o.actions[action]), "board-count"));
+    btn.setAttribute("aria-pressed", String(active));
+    btn.title = `切换项目视图并重置筛选。 ${help[action]}`;
+    return btn;
+  };
+  line.append(actionButton("blocked"));
+  if (o.actions.uncertain) line.append(actionButton("uncertain"));
+  if (o.actions.cycle) line.append(actionButton("cycle"));
+  section.append(line);
+  const actions = document.createElement("div");
+  actions.className = "board-actions";
+  for (const action of ["ready", "impact", "human", "recent"] as const) actions.append(actionButton(action));
+  section.append(actions);
+  if (filters.action !== "all") {
+    section.append(boardText(help[filters.action], "board-help"));
+  } else if (o.topBlocker && !hasDeepFilter && filters.status === "open") {
+    const top = o.topBlocker;
+    const lead = createButton("", () => navigate("graph", top.iid), "board-focus");
+    lead.title = `在星图查看 #${top.iid} 对 ${top.count} 个未关闭事项的影响路径`;
+    lead.append(boardText("优先核对"), boardText(`#${top.iid}  ${top.title}`, "board-focus-title"),
+      boardText(`影响 ${top.count} 项 →`));
+    section.append(lead);
+  }
+  root.append(section);
+
+  const control = document.createElement("div");
+  control.className = "board-control";
+  const roots = data.rootIids.length;
+  const flat = flatList(data);
+  control.append(boardText(flat ? `${data.matchingIids.length} 项` :
+    hasDeepFilter ? `${data.matchingIids.length} 个命中 · ${data.nodes.length - data.matchingIids.length} 个祖先` :
+    `${roots} 个根事项`, "board-caption"));
+  if (filters.q && !/^#?\d+$|^https?:\/\//i.test(filters.q)) {
+    const narrow = filters.scope === "title";
+    const scope = createButton(narrow ? "搜索全文" : "只看标题", () => {
+      state.filters.scope = narrow ? "all" : "title";
+      onFilterMutated();
+    }, "board-link");
+    control.append(scope);
+  }
+  if (!flat) {
+    const parents = data.nodes.filter(n => n.childIids.length > 0);
+    const collapsed = parents.some(n => !isParentExpandedInBillboard(n, hasDeepFilter));
+    if (parents.length && (!hasDeepFilter || collapsed)) {
+      const expand = createButton(hasDeepFilter ? "展开命中路径" : collapsed ? "全部展开" : "全部折叠", () => {
+        if (hasDeepFilter) state.filterExpandOverrides = {};
+        else state.expanded = collapsed ? parents.map(n => n.iid) : [];
+        save();
+        renderBillboard(data);
+      }, "board-link");
+      expand.id = "expandBoard";
+      control.append(expand);
+    }
+  }
+  const toggle = createButton(flat ? "切换层级" : "平铺", () => {
+    state.flat = !flat;
+    ctx.listLimit = PAGE;
+    if (state.projectId) state.scroll[`${state.projectId}:billboard`] = 0;
+    save();
+    renderSummary();
+    renderBillboard(data);
+    byId<HTMLButtonElement>("toggleFlat").focus({ preventScroll: true });
+  }, "board-link");
+  toggle.id = "toggleFlat";
+  toggle.setAttribute("aria-pressed", String(flat));
+  toggle.title = flat ? "恢复树状层级和手动展开位置" : "平铺命中事项并对全部结果排序";
+  control.append(toggle);
+  const sort = document.createElement("select");
+  sort.className = "board-sort";
+  sort.setAttribute("aria-label", flat ? "排序" : "同级排序");
+  for (const opt of byId<HTMLSelectElement>("fSort").options) sort.add(new Option(opt.text, opt.value));
+  sort.value = filters.sort;
+  sort.onchange = () => {
+    state.filters.sort = sort.value;
+    onFilterMutated();
+  };
+  control.append(sort);
+  root.append(control);
 }
 
 function renderBillboard(data: BillboardQueryData): void {
   const root = byId<HTMLElement>("mainContent");
   root.replaceChildren();
+  renderOverview(data, root);
 
   if (data.nodes.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty";
-    empty.textContent = "当前筛选条件下没有匹配的 Issue。";
+    empty.textContent = "没有匹配的事项。筛选可能隐藏了其他状态或范围的结果。";
+    if (data.filters.status !== "all") empty.append(createButton("查看全部状态", () => {
+      state.filters.state = "all";
+      onFilterMutated();
+    }, "board-link"));
+    if (hasAnyNonDefaultFilter()) empty.append(createButton("清除条件", clearAllSharedFilters, "board-link"));
     root.append(empty);
     return;
   }
@@ -593,42 +755,50 @@ function renderBillboard(data: BillboardQueryData): void {
   listWrap.className = "billboard-list";
   listWrap.dataset.testid = "billboard-list";
 
-  const visited = new Set<number>();
-
-  const appendSubtree = (iid: number, visualDepth: number): void => {
-    if (visited.has(iid)) return;
-    const node = nodeMap.get(iid);
-    if (!node) return;
-    visited.add(iid);
-
-    const visibleChildren = node.childIids.filter((cid) => nodeMap.has(cid));
-    const hasChildren = visibleChildren.length > 0;
-    const expanded = hasChildren ? isParentExpandedInBillboard(node, data.hasDeepFilter) : false;
-
-    listWrap.append(buildBillboardRow(node, visualDepth, hasChildren, expanded, data));
-
-    if (hasChildren && expanded) {
-      for (const childIid of visibleChildren) {
-        appendSubtree(childIid, visualDepth + 1);
+  const rows: [BillboardNodeDto, number, boolean, boolean][] = [];
+  if (flatList(data)) {
+    for (const node of data.nodes) {
+      if (node.isHit) rows.push([node, 0, false, false]);
+    }
+  } else {
+    const pending: [number, number][] = data.rootIids.map(id => [id, 0]);
+    pending.reverse();
+    while (pending.length) {
+      const [id, depth] = pending.pop()!;
+      const node = nodeMap.get(id)!;
+      const { childIids } = node;
+      const expanded = childIids.length > 0 && isParentExpandedInBillboard(node, data.hasDeepFilter);
+      rows.push([node, depth, childIids.length > 0, expanded]);
+      if (expanded) {
+        for (let i = childIids.length - 1; i >= 0; --i) pending.push([childIids[i], depth + 1]);
       }
     }
-  };
-
-  for (const rootIid of data.rootIids) {
-    appendSubtree(rootIid, 0);
   }
-  // 兜底父项不在当前可见集中的孤儿根节点（父项已在可见集中但处于折叠态的子孙节点必须保持隐藏，不得提至顶层）
-  for (const node of data.nodes) {
-    if (!visited.has(node.iid) && (node.parentIid == null || !nodeMap.has(node.parentIid))) {
-      appendSubtree(node.iid, 0);
+  const more = createButton("", () => {
+    const next = rows[cursor][0].iid;
+    ctx.listLimit += PAGE;
+    appendBatch();
+    listWrap.querySelector<HTMLElement>(`[data-row-open="${next}"]`)?.focus({preventScroll:true});
+    save();
+  });
+  more.id = "loadMoreRows";
+  let cursor = 0;
+  const appendBatch = () => {
+    const batch = document.createDocumentFragment();
+    while (cursor < Math.min(ctx.listLimit, rows.length)) {
+      batch.append(buildBillboardRow(...rows[cursor++], data));
     }
-  }
-
+    listWrap.append(batch);
+    more.hidden = cursor >= rows.length;
+    more.textContent = `加载更多 · 已显示 ${cursor} / ${rows.length}`;
+  };
+  appendBatch();
   root.append(listWrap);
+  root.append(more);
 
   if (state.projectId != null) {
     const savedTop = state.scroll[`${state.projectId}:${state.view}`];
-    if (typeof savedTop === "number" && savedTop > 0) {
+    if (typeof savedTop === "number") {
       root.scrollTop = savedTop;
     }
   }
@@ -671,14 +841,15 @@ function buildBillboardRow(
       if (data.hasDeepFilter) {
         state.filterExpandOverrides[String(node.iid)] = !expanded;
       } else {
-        if (expanded) {
-          if (!state.manualCollapsed.includes(node.iid)) state.manualCollapsed.push(node.iid);
-        } else {
-          state.manualCollapsed = state.manualCollapsed.filter((id) => id !== node.iid);
-        }
+        const manual = new Set(state.expanded ?? []);
+        if (expanded) manual.delete(node.iid);
+        else manual.add(node.iid);
+        state.expanded = [...manual];
       }
+      rememberPosition();
       save();
       renderBillboard(data);
+      document.querySelector<HTMLElement>(`[data-toggle-expand="${node.iid}"]`)?.focus({preventScroll:true});
     };
     indent.append(expBtn);
   } else {
@@ -703,7 +874,7 @@ function buildBillboardRow(
 
   const titleTextSpan = document.createElement("span");
   titleTextSpan.className = "record-title-copy";
-  titleTextSpan.textContent = node.title;
+  appendHighlight(titleTextSpan, node.title, node.match?.source === "标题" ? data.filters.q : "");
 
   const titleBtn = document.createElement("button");
   titleBtn.type = "button";
@@ -729,12 +900,12 @@ function buildBillboardRow(
   }
 
   const meta = document.createElement("div");
-  meta.className = "record-meta";
+  meta.className = "record-meta metadata";
 
   const statusBadge = document.createElement("span");
   statusBadge.className = `badge wf-status-pill is-${node.status}`;
   statusBadge.textContent = node.status === "closed" ? "已关闭" : "未关闭";
-  meta.append(statusBadge);
+  if (data.filters.status === "all" || !node.isHit) meta.append(statusBadge);
 
   if (data.hasNativeWorkflow && node.workflowStatus) {
     const wf = document.createElement("span");
@@ -745,6 +916,21 @@ function buildBillboardRow(
 
   for (const tag of node.tags) {
     meta.append(createTagBadge(tag));
+  }
+  const d = node.decision;
+  if (d?.ready) meta.append(boardText("可推进", "board-ready"));
+  if (d?.human) meta.append(boardText("待决策", "board-note"));
+  if (d?.cycle) meta.append(boardText("依赖环", "board-risk"));
+  if (d?.uncertain && !node.conflicts.length && !node.unknownBlockers.length) {
+    meta.append(boardText("关系待核实", "board-note"));
+  }
+  if (node.owner || data.filters.owner === "none") {
+    meta.append(boardText(node.owner && node.owner !== "未分配" ? `@${node.owner}` : "未分配", "board-owner"));
+  }
+  if (data.filters.map === "none") meta.append(boardText("无所属Map", "board-owner"));
+  if (flatList(data)) {
+    if (d?.map) meta.append(createButton(`所属目标 #${d.map}`, () => ctx.openReader(d.map!), "board-link"));
+    if (node.updatedAt) meta.append(boardText(`更新于 ${node.updatedAt.slice(0,10)}`, "board-owner"));
   }
 
   if (node.openBlockerIids.length > 0) {
@@ -791,8 +977,40 @@ function buildBillboardRow(
     meta.append(cBadge);
   }
 
-  main.append(head, meta);
-  row.append(indent, dot, main);
+  main.append(head);
+  if (meta.childElementCount) main.append(meta);
+  if (node.match && !["标题", "编号"].includes(node.match.source)) {
+    const excerpt = boardText("", "board-excerpt");
+    const detail = boardText("");
+    appendHighlight(detail, node.match.excerpt, data.filters.q);
+    excerpt.append(boardText(`${node.match.source}命中`), detail);
+    main.append(excerpt);
+  }
+  const progress = d?.progress;
+  if (progress) {
+    const stats = document.createElement("div");
+    stats.className = "board-progress";
+    const bar = document.createElement("progress");
+    bar.max = progress.total;
+    bar.value = progress.closed;
+    bar.setAttribute("aria-label", `#${node.iid} 后代中已关闭比例`);
+    stats.append(bar, boardText(`${progress.closed} / ${progress.total} 已关闭`));
+    if (progress.blocked) stats.append(boardText(`${progress.blocked} 受阻`, "board-risk"));
+    if (progress.ready) stats.append(boardText(`${progress.ready} 可推进`, "board-ready"));
+    const top = d?.topBlocker;
+    if (top) {
+      const jump = createButton(`主要阻塞 #${top.iid}`, () => navigate("graph", top.iid), "board-link");
+      jump.title = `${top.title} · 影响 ${top.count} 项`;
+      stats.append(jump);
+    }
+    main.append(stats);
+  }
+  const locate = createButton(d?.impact ? `影响 ${d.impact} 项 →` : "星图 ↗",
+    () => navigate("graph", node.iid), "board-locate");
+  locate.dataset.locate = String(node.iid);
+  locate.setAttribute("aria-label", `在星图中定位 #${node.iid}`);
+  locate.title = `在星图中查看 #${node.iid} 的归属和依赖路径`;
+  row.append(indent, dot, main, locate);
 
   // 点击整行空白区域同样打开右侧预览（不篡改列表网址）
   row.onclick = (ev) => {
@@ -868,8 +1086,8 @@ function renderSummary(): void {
   }
   const hitCount = bb.matchingIids.length;
   const contextExtra = bb.visibleIids.length - hitCount;
-  const ctxNote =
-    state.view === "billboard" && contextExtra > 0 ? `（含 ${contextExtra} 个祖先父项）` : "";
+  const flat = flatList(bb);
+  const ctxNote = state.view === "billboard" && contextExtra > 0 && !flat ? ` · 另有 ${contextExtra} 个祖先` : "";
   const stale = ctx.offline ? " · 离线快照" : "";
   summary.textContent = `命中 ${hitCount} / ${bb.totalCount} 条${ctxNote}${stale}`;
 }
@@ -877,6 +1095,31 @@ function renderSummary(): void {
 function renderChips(): void {
   const target = byId<HTMLDivElement>("chips");
   target.replaceChildren();
+  const f = state.filters;
+  if (f.action && f.action !== "all") {
+    target.append(createButton(`${actionLabels[f.action as DecisionView]} ×`, () => {
+      f.action = "all";
+      onFilterMutated();
+    }, "chip"));
+  }
+  const advanced: [FilterSelectKey, string, string][] = [
+    ["type", "fType", "类型"], ["blocked", "fBlocked", "阻塞"],
+    ["map", "fMap", "所属"], ["sort", "fSort", "排序"],
+  ];
+  for (const [key, id, label] of advanced) {
+    const val = f[key];
+    if (val === "all" || val === "updated") continue;
+    const option = [...byId<HTMLSelectElement>(id).options].find(o => o.value === val);
+    const text = key === "map" ? val === "none" ? "无所属 Map" : "#" + val : option?.text ?? val;
+    target.append(createButton(`${label} · ${text} ×`, () => {
+      Object.assign(f, { [key]: defaultFilters()[key] });
+      onFilterMutated();
+    }, "chip"));
+  }
+  if (f.scope === "title") target.append(createButton("只看标题 ×", () => {
+    f.scope = "all";
+    onFilterMutated();
+  }, "chip"));
 
   if (state.filters.state !== "open") {
     const label = state.filters.state === "closed" ? "状态：已关闭" : "状态：全部";
@@ -921,7 +1164,7 @@ function renderChips(): void {
   if (state.filters.owner !== "all") {
     target.append(
       createButton(
-        `负责人：${state.filters.owner} ×`,
+        `负责人：${state.filters.owner === "none" ? "未分配" : state.filters.owner} ×`,
         () => {
           state.filters.owner = "all";
           onFilterMutated();
@@ -951,7 +1194,17 @@ function renderNoProject(): void {
   const empty = document.createElement("div");
   empty.className = "empty";
   empty.id = "emptyState";
-  empty.innerHTML = `<p>当前尚未选择仓库项目。</p>`;
+  const title = document.createElement("h2");
+  title.textContent = ctx.projects.length ? "选择一个项目开始阅读" : "添加第一个项目";
+  const note = document.createElement("p");
+  note.textContent = ctx.projects.length
+    ? "打开项目后，可从列表查找事项，或切换到星图追踪依赖。"
+    : "粘贴当前账号有权读取的 GitHub 或 GitLab 项目地址，无需下载仓库。";
+  empty.append(title, note);
+  for (const project of ctx.projects.slice(0, 6)) {
+    const shortcut = createButton(project.path, () => void switchProject(project.id), "repo-choice");
+    empty.append(shortcut);
+  }
   const pick = createButton("选择或添加项目…", () => openRepositoryDialog(), "primary");
   empty.append(pick);
   root.append(empty);
@@ -1183,7 +1436,8 @@ function renderSyncButton(): void {
   if (ctx.offline || ctx.backendDropped || ctx.offlineSnapshot) {
     b.textContent = `离线快照 · ${time || "--:--"}`;
   } else if (ctx.syncedAt) {
-    b.textContent = `已同步 · ${time}${scheduleHint ? ` · ${scheduleHint}` : ""}`;
+    b.textContent = `已同步 · ${time}`;
+    b.title = [new Date(ctx.syncedAt).toLocaleString(), scheduleHint, "点击立即同步"].filter(Boolean).join(" · ");
   } else {
     b.textContent = "同步";
   }
@@ -1283,8 +1537,10 @@ function navigate(view: CanonicalView, id?: number): void {
   if (id != null) {
     state.selected = id;
     state.activeStarIid = id;
+    state.starFocusIid = id;
+    state.starMode = "path";
   }
-  if (state.reader?.mode === "full") {
+  if (state.reader?.mode === "full" || (view === "graph" && id != null)) {
     state.reader = null;
   }
   syncReaderDialogPresentation(ctx);
@@ -1305,6 +1561,10 @@ function resetForProject(projectId: ProjectRef | null): void {
   state.filters = defaultFilters();
   state.collapsed = [];
   state.manualCollapsed = [];
+  state.expanded = [];
+  state.flat = undefined;
+  state.starFocusIid = null;
+  state.starMode = undefined;
   state.filterExpandOverrides = {};
   state.selected = null;
   state.activeStarIid = null;
@@ -1370,19 +1630,41 @@ function openFilters(): void {
   byId<HTMLDialogElement>("filtersDialog").showModal();
 }
 
+let previewEpoch = 0;
+async function previewFilters(): Promise<void> {
+  const request = ++previewEpoch;
+  const preview = byId<HTMLElement>("filterPreview");
+  if (!draftFilters || !state.projectId || ctx.offline) {
+    preview.textContent = "当前没有可查询的项目。";
+    return;
+  }
+  preview.textContent = "正在核对命中…";
+  try {
+    const { data } = await api.billboard(state.projectId, buildSharedFilterParams(draftFilters));
+    if (request === previewEpoch) {
+      preview.textContent = `应用后命中 ${data.matchingIids.length} 条；当前主视图尚未改变。`;
+    }
+  } catch {
+    if (request === previewEpoch) preview.textContent = "暂时无法预览筛选结果。";
+  }
+}
+
 function mountFiltersModal(): void {
   if (!draftFilters) return;
   const bb = ctx.data?.billboard?.data;
-  const nodes = bb?.nodes ?? [];
-  const owners = [...new Set(nodes.map((n) => n.owner).filter(Boolean))].sort();
+  const owners = bb?.overview?.owners ?? [];
+  const mapSelect = byId<HTMLSelectElement>("fMap");
+  mapSelect.replaceChildren(new Option("全部目标", "all"), new Option("无所属 Map", "none"));
+  for (const map of bb?.overview?.maps ?? []) mapSelect.add(new Option(`#${map.iid} ${map.title}`, String(map.iid)));
 
   const ownerSelect = byId<HTMLSelectElement>("fOwner");
   ownerSelect.replaceChildren();
   const allOwner = document.createElement("option");
   allOwner.value = "all";
   allOwner.textContent = "全部负责人";
-  ownerSelect.append(allOwner);
+  ownerSelect.append(allOwner, new Option("未分配", "none"));
   for (const owner of owners) {
+    if (owner === "none") continue;
     const opt = document.createElement("option");
     opt.value = owner;
     opt.textContent = owner;
@@ -1393,6 +1675,7 @@ function mountFiltersModal(): void {
     fState: "state",
     fOwner: "owner",
     fType: "type",
+    fMap: "map",
     fBlocked: "blocked",
     fSort: "sort",
   };
@@ -1404,6 +1687,7 @@ function mountFiltersModal(): void {
     sel.onchange = () => {
       if (!draftFilters) return;
       (draftFilters as unknown as Record<string, string>)[key] = sel.value;
+      void previewFilters();
     };
   }
 
@@ -1412,6 +1696,7 @@ function mountFiltersModal(): void {
     radio.onchange = () => {
       if (draftFilters && (radio.value === "any" || radio.value === "all")) {
         draftFilters.tagMatch = radio.value;
+        void previewFilters();
       }
     };
   });
@@ -1423,18 +1708,22 @@ function mountFiltersModal(): void {
     lbl.className = "inline-tag-option";
     const cb = document.createElement("input");
     cb.type = "checkbox";
+    cb.value = tag;
     cb.checked = draftFilters.tags.includes(tag);
     cb.onchange = () => {
       if (!draftFilters) return;
       if (cb.checked) {
+        draftFilters.untagged = false;
         if (!draftFilters.tags.includes(tag)) draftFilters.tags.push(tag);
       } else {
         draftFilters.tags = draftFilters.tags.filter((t) => t !== tag);
       }
+      void previewFilters();
     };
     lbl.append(cb, createTagBadge(tag));
     tagBox.append(lbl);
   }
+  void previewFilters();
 }
 
 // ── 项目发现与切换连接、诊断包 ──
@@ -1720,6 +2009,11 @@ function wireEvents(): void {
 
   byId<HTMLInputElement>("query").addEventListener("input", () => {
     state.query = byId<HTMLInputElement>("query").value;
+    if (!state.query.trim()) {
+      state.filters.state = "open";
+      state.filters.tagMatch = "any";
+      state.filters.scope = "all";
+    }
     clearTimeout(queryDebounce);
     queryDebounce = window.setTimeout(() => {
       onFilterMutated();
@@ -1740,7 +2034,8 @@ function wireEvents(): void {
   });
 
   document.addEventListener("keydown", (ev) => {
-    if (ev.key !== "Escape") return;
+    if (ev.key !== "Escape" || ev.isComposing || ev.defaultPrevented) return;
+    if (document.querySelector("dialog[open]:not(#reader)")) return;
     // 点击外部关闭标签下拉
     const tagPopover = maybeById<HTMLDetailsElement>("tagPopoverDetails");
     if (tagPopover?.open) {
@@ -1748,8 +2043,8 @@ function wireEvents(): void {
       ev.preventDefault();
       return;
     }
-    // 宽屏非模态并排预览（dialog.show() 不触发原生 cancel）下按 Esc 同样逐层退栈
-    if (state.reader && state.reader.mode === "preview" && !readerDialog.matches(":modal")) {
+    // Repeated native cancel events can become non-cancelable. Consume Esc before dialog dismissal.
+    if (state.reader && (state.reader.mode === "full" || readerDialog.open)) {
       ev.preventDefault();
       void popOrCloseReader(ctx);
     }
@@ -1786,60 +2081,150 @@ function wireEvents(): void {
     { passive: true },
   );
 
-  // 新建 Issue 对话框（U5 写回能力）
+  const dialog = byId<HTMLDialogElement>("createIssueDialog");
+  const feedback = byId<HTMLElement>("createIssueFeedback");
+  const draftList = byId<HTMLElement>("createDraftList");
+  const policy = byId<HTMLElement>("createIssuePolicy");
+  const titleInput = byId<HTMLInputElement>("createIssueTitleInput");
+  const bodyInput = byId<HTMLTextAreaElement>("createIssueBodyInput");
+  const publish = byId<HTMLButtonElement>("submitCreateIssue");
+  const saveDraft = byId<HTMLButtonElement>("saveCreateIssueDraft");
+  let draftId: string | null = null;
+  let writing = false;
+  let formEpoch = -1;
+  let trusted = false;
+  let permit = false;
+  let requestId = crypto.randomUUID();
+
+  function lockForm(): void {
+    publish.disabled = writing || !permit || !trusted;
+    saveDraft.disabled = writing || !trusted;
+    titleInput.disabled = bodyInput.disabled = writing;
+    draftList.inert = writing;
+  }
+
+  async function loadDrafts(): Promise<void> {
+    if (!state.projectId) return;
+    const epoch = ctx.projectEpoch;
+    trusted = false;
+    permit = false;
+    lockForm();
+    draftList.replaceChildren();
+    policy.textContent = "正在核对写入权限…";
+    try {
+      const { capabilities, operations, drafts } = await api.operations(state.projectId);
+      if (epoch !== ctx.projectEpoch) return;
+      trusted = true;
+      const cap = capabilities?.createIssue;
+      permit = cap?.status === "supported";
+      policy.textContent = permit
+        ? "仅创建标题与正文。请在平台原页设置标签与父单。"
+        : (cap?.reason ?? "此连接未开放远端创建。") + " 可保存本地草稿，不自动提交。";
+      for (const op of operations) {
+        if (op.action !== "create-issue" || !op.blocksTargetWrites) continue;
+        permit = false;
+        const verify = createButton("核验创建结果", () => void submitCreate("verify", op.operationId));
+        draftList.append(boardText("有一条创建结果未知。请核对远端，暂时不要重发。", "board-risk"), verify);
+      }
+      for (const draft of drafts ?? []) {
+        if (draft.action !== "create-issue" || !("title" in draft.payload)) continue;
+        const { title, body } = draft.payload;
+        const load = createButton(`载入草稿 · ${title}`, () => {
+          titleInput.value = title ?? "";
+          bodyInput.value = body ?? "";
+          draftId = draft.operationId;
+          feedback.textContent = "已载入草稿。立即创建会提交当前内容，另存会保留原草稿。";
+          saveDraft.textContent = "另存草稿";
+          titleInput.focus();
+        });
+        draftList.append(load);
+      }
+    } catch {
+      policy.textContent = "未能核实连接和草稿。请重新连接后再试。";
+    } finally {
+      lockForm();
+    }
+  }
+
   byId<HTMLButtonElement>("newIssueButton").onclick = () => {
     if (state.projectId == null) {
       openRepositoryDialog();
       return;
     }
-    byId<HTMLParagraphElement>("createIssueFeedback").textContent = "";
-    byId<HTMLDialogElement>("createIssueDialog").showModal();
+    if (formEpoch !== ctx.projectEpoch) {
+      formEpoch = ctx.projectEpoch;
+      titleInput.value = bodyInput.value = feedback.textContent = "";
+      saveDraft.textContent = "存为离线草稿";
+      draftId = null;
+      requestId = crypto.randomUUID();
+    }
+    byId<HTMLElement>("createIssueTarget").textContent =
+      `${currentProject()?.path} · ${ctx.backendInfo?.identity?.username ?? ""}`;
+    dialog.showModal();
+    void loadDrafts();
   };
 
-  const dispatchCreateIssue = async (saveAsDraftOnly: boolean) => {
-    if (state.projectId == null) return;
-    const title = byId<HTMLInputElement>("createIssueTitleInput").value.trim();
-    const body = byId<HTMLTextAreaElement>("createIssueBodyInput").value;
-    const labelsRaw = byId<HTMLInputElement>("createIssueLabelsInput").value;
-    const parentRaw = byId<HTMLInputElement>("createIssueParentInput").value.trim();
-    const feedback = byId<HTMLParagraphElement>("createIssueFeedback");
-
-    if (!title) {
+  async function submitCreate(mode: "save" | "send" | "verify", opId?: string): Promise<void> {
+    const project = state.projectId;
+    const epoch = formEpoch;
+    if (!project || writing || epoch !== ctx.projectEpoch || !trusted || (mode === "send" && !permit)) return;
+    const title = titleInput.value.trim();
+    const body = bodyInput.value;
+    if (!title && mode !== "verify") {
       feedback.textContent = "请填写 Issue 标题。";
       return;
     }
-    const labels = labelsRaw
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const parentIid = parentRaw ? Number(parentRaw) : null;
-
+    writing = true;
+    lockForm();
+    feedback.textContent = mode === "save" ? "正在保存…" : "正在核对远端结果…";
     try {
-      const res = await api.submitCommand(state.projectId, {
-        clientRequestId: `create-issue-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        action: "create-issue",
-        payload: {
-          title,
-          body,
-          labels,
-          parentIid: parentIid && Number.isInteger(parentIid) && parentIid > 0 ? parentIid : null,
-        },
-        saveAsDraftOnly,
+      let res: CommandExecutionResponse;
+      if (opId) res = await api.verifyOperation(project, opId);
+      else if (draftId && mode === "send") res = await api.submitDraft(project, draftId, {payload: { title, body }});
+      else res = await api.submitCommand(project, {
+        clientRequestId: `create-issue-${mode}-${requestId}`, action: "create-issue",
+        payload: { title, body }, saveAsDraftOnly: mode === "save",
       });
-      byId<HTMLInputElement>("createIssueTitleInput").value = "";
-      byId<HTMLTextAreaElement>("createIssueBodyInput").value = "";
-      byId<HTMLDialogElement>("createIssueDialog").close();
-      await refreshData();
-      if (!saveAsDraftOnly && res.operation.target.kind === "issue" && res.operation.target.displayNumber) {
-        await openReader(ctx, res.operation.target.displayNumber, { mode: "preview" });
+      if (epoch !== ctx.projectEpoch) return;
+      const op = res.operation;
+      if (op.dispatchState === "draft") {
+        draftId = op.operationId;
+        requestId = crypto.randomUUID();
+        saveDraft.textContent = "另存草稿";
+        feedback.textContent = "已保存本地草稿，未提交到平台。";
+      } else if (op.remoteOutcome === "succeeded" && op.projectionState === "applied" &&
+                 op.target.kind === "issue" && op.target.displayNumber) {
+        const iid = op.target.displayNumber;
+        feedback.textContent = `远端已确认创建 #${iid}`;
+        if (!opId || op.clientRequestId.endsWith(requestId)) {
+          titleInput.value = bodyInput.value = "";
+          requestId = crypto.randomUUID();
+          draftId = null;
+          saveDraft.textContent = "存为离线草稿";
+        }
+        const show = dialog.open;
+        dialog.close();
+        await refreshData();
+        if (show && epoch === ctx.projectEpoch) await openReader(ctx, iid, { mode: "preview" });
+        return;
+      } else if (op.remoteOutcome === "failed") {
+        feedback.textContent = op.error?.message ?? "创建失败，请检查草稿。";
+        requestId = crypto.randomUUID();
+      } else {
+        feedback.textContent = "尚未核实创建结果，请勿重复提交。";
       }
+      await loadDrafts();
     } catch (err) {
       feedback.textContent = errorText(err);
+      await loadDrafts();
+    } finally {
+      writing = false;
+      lockForm();
     }
-  };
+  }
 
-  byId<HTMLButtonElement>("submitCreateIssue").onclick = () => void dispatchCreateIssue(false);
-  byId<HTMLButtonElement>("saveCreateIssueDraft").onclick = () => void dispatchCreateIssue(true);
+  publish.onclick = () => void submitCreate("send");
+  saveDraft.onclick = () => void submitCreate("save");
 
   byId<HTMLButtonElement>("filtersButton").onclick = openFilters;
   byId<HTMLButtonElement>("applyFilters").onclick = () => {
@@ -1909,10 +2294,7 @@ function wireEvents(): void {
     armSync();
   });
 
-  window.addEventListener("pagehide", () => {
-    rememberPosition();
-    save();
-  });
+  window.addEventListener("pagehide", rememberPosition);
 
   byId<HTMLElement>("mainContent").addEventListener(
     "scroll",
@@ -1951,10 +2333,11 @@ function readOffline(): OfflineCache | null {
 
 function writeOffline(patch: (cache: OfflineCache) => void): void {
   const info = ctx.backendInfo;
-  if (!info || ctx.offlineSnapshot) return;
+  if (!info || ctx.offlineSnapshot || info.auth.status !== "ready" || !info.identityId) return;
   try {
     let cache = readOffline();
-    if (!cache || cache.backendId !== info.backendId) {
+    if (!cache || cache.backendId !== info.backendId ||
+        cache.backendInfo.identityId !== info.identityId || cache.backendInfo.source.host !== info.source.host) {
       cache = { backendId: info.backendId, backendInfo: info, projects: [], billboards: {} };
     }
     cache.backendInfo = info;
@@ -1983,7 +2366,11 @@ async function loadBackendInfo(): Promise<void> {
       ctx.backendInfo.auth?.status === "error" && ctx.backendInfo.auth.error
         ? { ...ctx.backendInfo.auth.error }
         : null;
-    writeOffline(() => {});
+    if (ctx.authError) {
+      try { localStorage.removeItem(OFFLINE_KEY); } catch {}
+    } else {
+      writeOffline(() => {});
+    }
   } catch (error) {
     ctx.networkError = normalizeError(error);
   }
@@ -1995,6 +2382,9 @@ async function loadProjects(): Promise<void> {
     ctx.projects = list.projects;
     writeOffline((cache) => {
       cache.projects = list.projects;
+      for (const id of Object.keys(cache.billboards)) {
+        if (!list.projects.some(p => String(p.id) === id)) delete cache.billboards[id];
+      }
     });
   } catch (error) {
     const e = normalizeError(error);
@@ -2019,18 +2409,22 @@ function renderBootBar(kind: "connecting" | "timeout" | "fail", elapsedMs: numbe
     bar.textContent = `本机后端仍在启动中…（已等待 ${(elapsedMs / 1000).toFixed(1)}s）`;
   } else {
     bar.classList.add("error");
-    bar.textContent = "无法连接本机后端，正在后台重试…";
+    bar.textContent = "本机服务未响应。请启动 WayfinderGraph.cmd，或运行 WayfinderGraph.cmd --diagnose 生成诊断包。";
+    bar.append(createButton("重新连接", () => location.reload(), "small"));
   }
 }
 
 function renderOfflineSnapshot(): boolean {
   const cache = readOffline();
-  const projectId =
-    state.projectId != null
-      ? String(state.projectId)
-      : new URLSearchParams(location.search).get("project");
+  try {
+    if (!cache || !cache.backendInfo.identityId ||
+        sessionStorage.getItem(STORAGE_KEY) !== positionKey(cache.backendInfo)) return false;
+  } catch { return false; }
+  const projectId = new URLSearchParams(location.search).get("project") ??
+    (state.projectId != null ? String(state.projectId) : null);
   const cached = cache && projectId ? cache.billboards[projectId] : undefined;
-  if (!cache || !cached) return false;
+  if (!cache || !cached || !cache.backendInfo.identityId ||
+      cache.backendInfo.auth.status !== "ready") return false;
   state.projectId = projectId;
   ctx.backendInfo = cache.backendInfo;
   ctx.projects = cache.projects;
@@ -2040,6 +2434,12 @@ function renderOfflineSnapshot(): boolean {
   mountDynamicFilterControls(cached.data);
   render();
   renderBillboard(cached.data);
+  // Only the unfiltered open list is cached. No network-backed action can target a stale identity.
+  byId<HTMLElement>("projectFilters").inert = true;
+  byId<HTMLElement>("mainContent").inert = true;
+  byId<HTMLButtonElement>("newIssueButton").disabled = true;
+  byId<HTMLElement>("updateBar").textContent =
+    `离线数据 · ${new Date(cached.cachedAt).toLocaleString()} · 仅显示上次未关闭事项，连接恢复后可继续操作`;
   return true;
 }
 
@@ -2054,10 +2454,29 @@ async function retryBackend(): Promise<void> {
   }
 }
 
+function watchHub(): void {
+  const banner = document.createElement("section");
+  banner.className = "update error hidden";
+  banner.setAttribute("role", "alert");
+  banner.textContent = "hub 未运行或连接中断。双击 WayfinderGraph.cmd 重启。当前阅读位置会保留。";
+  byId("bootBar").before(banner);
+  async function check(): Promise<void> {
+    try {
+      const response = await fetch("/api/hub/health", { cache: "no-store", signal: AbortSignal.timeout(2500) });
+      banner.classList.toggle("hidden", response.ok);
+    } catch {
+      banner.classList.remove("hidden");
+    }
+    setTimeout(check, 5000);
+  }
+  setTimeout(check, 2500);
+}
+
 async function boot(): Promise<void> {
   ctx.dom.mainContent = byId<HTMLElement>("mainContent");
-  restoreState();
   wireEvents();
+  wireQuickActions();
+  if (connectionId) watchHub();
 
   const bootStarted = Date.now();
   let answered = false;
@@ -2095,6 +2514,10 @@ async function boot(): Promise<void> {
   if (snapshotShown) {
     ctx.offlineSnapshot = false;
     delete document.body.dataset.offlineSnapshot;
+    byId<HTMLElement>("projectFilters").inert = false;
+    byId<HTMLElement>("mainContent").inert = false;
+    byId<HTMLElement>("mainContent").replaceChildren();
+    byId<HTMLButtonElement>("newIssueButton").disabled = false;
   }
   hideBootBar();
 
@@ -2104,7 +2527,9 @@ async function boot(): Promise<void> {
     }
   } catch {}
 
+  restoreState();
   await loadProjects();
+  if (state.projectId != null && !findProjectByRef(state.projectId)) resetForProject(null);
   applyRoute();
 
   try {
@@ -2133,6 +2558,7 @@ async function boot(): Promise<void> {
     renderNoProject();
   }
 
+  save();
   renderUpdates();
   armSync();
 }

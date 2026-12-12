@@ -147,7 +147,7 @@ export function fromProjectStore(
   project: ProjectRecord | null,
   platform: Platform,
 ): DomainProjectInput {
-  const entries = store.issues();
+  const entries = store.issues().filter((entry) => Number.isSafeInteger(entry.iid) && entry.iid > 0);
   const entryById = new Map<number, IssueEntry>(entries.map((e) => [e.iid, e]));
   const edges: DomainEdgeInput[] = [];
 
@@ -239,6 +239,7 @@ export function fromProjectStore(
 
     return {
       iid: entry.iid,
+      relationsIncomplete: !entry.linksFetchedAtKey || entry.linksFetchedAtKey !== entry.updatedAt,
       title: entry.title,
       status: entry.state === "closed" ? "closed" : "open",
       workflowStatus: entry.workflowStatus ?? null,

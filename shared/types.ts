@@ -451,7 +451,15 @@ export interface QueryEnvelope<T> {
   data: T;
 }
 
+export type DecisionView = "ready" | "impact" | "human" | "recent" | "cycle" | "uncertain" | "blocked";
+
 export interface SharedIssueFilterInput {
+  type?: string;
+  map?: string;
+  blocked?: string;
+  sort?: string;
+  action?: string;
+  scope?: string;
   q?: string;
   status?: "open" | "closed" | "all";
   tags?: string[];
@@ -462,6 +470,12 @@ export interface SharedIssueFilterInput {
 }
 
 export interface NormalizedSharedFilter {
+  type: WayfinderTicketKind | "all";
+  map: string;
+  blocked: "yes" | "no" | "all" | "unknown";
+  sort: "updated" | "title" | "id" | "impact";
+  action: DecisionView | "all";
+  scope: "all" | "title";
   q: string;
   status: "open" | "closed" | "all";
   tags: string[];
@@ -472,6 +486,20 @@ export interface NormalizedSharedFilter {
 }
 
 export interface BillboardNodeDto {
+  decision?: {
+    impact: number;
+    cycle: boolean;
+    uncertain: boolean;
+    ready: boolean;
+    human: boolean;
+    progress: { total: number; closed: number; blocked: number; ready: number } | null;
+    topBlocker: { iid: number; title: string; count: number } | null;
+    map: number | null;
+  };
+  match?: {
+    source: "编号" | "标题" | "正文" | "标签" | "负责人";
+    excerpt: string;
+  };
   iid: number;
   title: string;
   status: PrimaryIssueStatus;
@@ -496,6 +524,15 @@ export interface BillboardNodeDto {
 }
 
 export interface BillboardQueryData {
+  overview?: {
+    open: number;
+    targets: number;
+    actions: Record<DecisionView, number>;
+    recentAnchor: string | null;
+    maps: { iid: number; title: string }[];
+    owners: string[];
+    topBlocker: { iid: number; title: string; count: number } | null;
+  };
   filters: NormalizedSharedFilter;
   hasDeepFilter: boolean;
   hasNativeWorkflow: boolean;
@@ -536,6 +573,8 @@ export interface StarMapEdgeDto {
 }
 
 export interface ProjectStarMapData {
+  contextNodes?: StarMapNodeDto[];
+  contextEdges?: StarMapEdgeDto[];
   filters: NormalizedSharedFilter;
   hasNativeWorkflow: boolean;
   matchingIids: number[];
@@ -599,6 +638,7 @@ export interface CapabilityDeclaration {
 }
 
 export interface CapabilityMatrix {
+  createComment?: CapabilityDeclaration;
   createIssue: CapabilityDeclaration;
   editIssue: CapabilityDeclaration;
   closeReopenIssue: CapabilityDeclaration;
@@ -734,4 +774,6 @@ export interface CommandExecutionResponse {
 export interface OperationsListResponse {
   accessContext: AccessContextRef;
   operations: OperationRecord[];
+  capabilities?: CapabilityMatrix;
+  drafts?: { operationId: string; action: OperationActionKind; payload: CommandPayloadMap[OperationActionKind] }[];
 }

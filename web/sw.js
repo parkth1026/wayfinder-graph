@@ -3,18 +3,8 @@
 // A15 实现义务①：「API 不缓存」闸门按注册 scope 相对计算（经 hub 反代时 scope 为 /c/{id}/，
 // 业务 API 路径是 /c/{id}/api/…、hub 端点是 scope 外的 /api/hub/…，两者都不得进缓存）。
 // 策略：网络优先（后端在跑时永远拿最新前端），网络失败回落缓存。
-const CACHE = "wayfinder-graph-shell-v1";
-const SHELL = [
-  "./",
-  "./index.html",
-  "./styles.css",
-  "./app.js",
-  "./api.js",
-  "./events.js",
-  "./graph.js",
-  "./reader.js",
-  "./dom.js",
-];
+const CACHE = "wayfinder-graph-shell-v2";
+const SHELL = ["./","./index.html","./styles.css","./api.js","./app.js","./constellation.js","./dom.js","./events.js","./graph.js","./reader.js","./shell.js"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -30,7 +20,7 @@ self.addEventListener("activate", (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))),
+        Promise.all(keys.filter((key) => key === "wayfinder-graph-shell-v1").map((key) => caches.delete(key))),
       ),
   );
 });

@@ -208,6 +208,10 @@ document.addEventListener("click", (event) => {
   } else if (act === "redetect") void detect();
 });
 
+document.getElementById("githubOrigin").addEventListener("click", () => {
+  els.originInput.value = "https://github.com";
+  els.detectBtn.focus();
+});
 els.detectBtn.addEventListener("click", () => void detect());
 els.originInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter") void detect();

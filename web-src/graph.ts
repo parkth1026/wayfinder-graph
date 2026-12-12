@@ -1,6 +1,6 @@
-// 项目级关系星图（Graph，ADR-0001）：与 Billboard 同级共享筛选集合，默认显示未关闭 Issue。
-// wayfinder:map 固定渲染为亮金色菱形（◆），支持缩放、平移、点星预览原文，以及逐层关闭后精确恢复缩放/平移/高亮焦点。
-import { classifyTagVisual, createTagBadge, safe } from "./dom.js";
+import { safe } from "./dom.js";
+import { arrangeStars, indexProject } from "./constellation.js";
+import type { Box, Mode, Project } from "./constellation.js";
 import type {
   AppContext,
   Camera,
@@ -9,633 +9,559 @@ import type {
   StarMapNodeDto,
 } from "./types.js";
 
-interface Point2D {
-  x: number;
-  y: number;
+type Issue = StarMapNodeDto;
+type Edge = StarMapEdgeDto;
+const origin: Record<Edge["source"], string> = {
+  "native-sub-issues": "平台原生父子",
+  "native-dependencies": "平台原生依赖",
+  "native-links": "平台原生关联",
+  "body-part-of": "正文 Part of",
+  "body-blocked-by": "正文 Blocked by",
+  "fixture-canonical": "快照关系",
+};
+const edgeVerb = { blocks: "blocks", parent: "包含", relates: "关联" };
+const label = (n: Issue) => `#${n.iid} ${n.title}`;
+const pretty = (ids: number[]) => ids.map((id) => "#" + id).join("、");
+const zoom = (z: number) => Math.max(0.5, Math.min(3.5, +z.toFixed(4)));
+function button(text: string, onClick: () => void, name?: string) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = text;
+  b.dataset.slot = "button";
+  if (name) b.className = name;
+  b.onclick = onClick;
+  return b;
+}
+function place(element: HTMLElement, box: Box) {
+  Object.assign(element.style, {
+    left: box.x + "px",
+    top: box.y + "px",
+    width: box.w + "px",
+    height: box.h + "px",
+  });
 }
 
-interface LayoutResult {
-  positions: Map<number, Point2D>;
-  bounds: { minX: number; minY: number; maxX: number; maxY: number };
+// Terminate at the node border so arrowheads remain visible. For long edges
+// between peers in the same lane, route through the gutter above the nodes.
+function connector(a: Box, b: Box) {
+  const dx = b.x - a.x,
+    dy = b.y - a.y;
+  if (!dy && Math.abs(dx) > a.w + 60 && a.h <= 34) {
+    const y = a.y - 22;
+    return `M${a.x} ${a.y - a.h / 2} V${y} H${b.x} V${b.y - b.h / 2}`;
+  }
+  const start = 1 / Math.max((Math.abs(dx) * 2) / a.w, (Math.abs(dy) * 2) / a.h);
+  const end = 1 / Math.max((Math.abs(dx) * 2) / b.w, (Math.abs(dy) * 2) / b.h);
+  return `M${a.x + dx * start} ${a.y + dy * start} L${b.x - dx * end} ${b.y - dy * end}`;
 }
-
-function clampZoom(z: number): number {
-  return Math.max(0.25, Math.min(3.5, Math.round(z * 10000) / 10000));
-}
-
-/** 零依赖确定性星座布局：连通分量聚类 + 有向层级偏置 + 固定迭代弹簧排斥，同输入永远同坐标。 */
-export function computeConstellationLayout(
-  nodes: readonly StarMapNodeDto[],
-  edges: readonly StarMapEdgeDto[],
-): LayoutResult {
-  const positions = new Map<number, Point2D>();
-  if (nodes.length === 0) {
-    return { positions, bounds: { minX: -200, minY: -150, maxX: 200, maxY: 150 } };
-  }
-
-  const sortedNodes = [...nodes].sort((a, b) => a.iid - b.iid);
-  const idSet = new Set(sortedNodes.map((n) => n.iid));
-  const adj = new Map<number, number[]>();
-  const inDegree = new Map<number, number>();
-  for (const n of sortedNodes) {
-    adj.set(n.iid, []);
-    inDegree.set(n.iid, 0);
-  }
-
-  const validEdges = edges.filter((e) => idSet.has(e.from) && idSet.has(e.to) && e.from !== e.to);
-  for (const e of validEdges) {
-    adj.get(e.from)!.push(e.to);
-    adj.get(e.to)!.push(e.from);
-    if (e.directional) {
-      inDegree.set(e.to, (inDegree.get(e.to) ?? 0) + 1);
-    }
-  }
-
-  // 提取连通分量（大簇优先，同规模按最小 iid 排序）
-  const visited = new Set<number>();
-  const connectedComponents: number[][] = [];
-  const isolated: number[] = [];
-
-  for (const n of sortedNodes) {
-    if (visited.has(n.iid)) continue;
-    const neighbors = adj.get(n.iid)!;
-    if (neighbors.length === 0) {
-      visited.add(n.iid);
-      isolated.push(n.iid);
+function drawEdges(project: Project, positions: Map<number, Box>, path: boolean, focus: number) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "star-edges");
+  svg.innerHTML =
+    '<defs><marker id="starArrowBlocks" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#ff987f"/></marker></defs>';
+  const lines = new Map<Edge, SVGPathElement>();
+  for (const edge of project.edges) {
+    const a = positions.get(edge.from),
+      b = positions.get(edge.to);
+    if (!a || !b || a === b) continue;
+    if (
+      path &&
+      edge.kind !== "blocks" &&
+      edge.from !== focus &&
+      edge.to !== focus &&
+      !(a.h === 40 && b.h === 40)
+    )
       continue;
-    }
-    const comp: number[] = [];
-    const queue = [n.iid];
-    visited.add(n.iid);
-    while (queue.length > 0) {
-      const cur = queue.shift()!;
-      comp.push(cur);
-      const nexts = [...(adj.get(cur) ?? [])].sort((a, b) => a - b);
-      for (const nx of nexts) {
-        if (!visited.has(nx)) {
-          visited.add(nx);
-          queue.push(nx);
-        }
-      }
-    }
-    comp.sort((a, b) => a - b);
-    connectedComponents.push(comp);
+    const line = document.createElementNS(ns, "path");
+    line.setAttribute("d", connector(a, b));
+    line.setAttribute("class", "star-edge star-edge-" + edge.kind);
+    line.dataset.from = String(edge.from);
+    line.dataset.to = String(edge.to);
+    if (edge.kind === "blocks") line.setAttribute("marker-end", "url(#starArrowBlocks)");
+    const title = document.createElementNS(ns, "title");
+    title.textContent = `#${edge.from} ${edgeVerb[edge.kind]} #${edge.to} · ${origin[edge.source]} · ${edge.evidence}`;
+    line.append(title);
+    lines.set(edge, line);
+    svg.append(line);
   }
-
-  connectedComponents.sort((a, b) => b.length - a.length || a[0] - b[0]);
-
-  const nodeById = new Map(sortedNodes.map((n) => [n.iid, n]));
-  let cursorX = 0;
-  let cursorY = 0;
-  let rowHeight = 0;
-  const maxRowWidth = Math.max(760, Math.ceil(Math.sqrt(sortedNodes.length)) * 165);
-
-  // 为每个连通星团做确定性局部力导排布
-  for (const comp of connectedComponents) {
-    const count = comp.length;
-    const radius = Math.max(95, Math.sqrt(count) * 62);
-    const boxSize = radius * 2 + 120;
-
-    if (cursorX > 0 && cursorX + boxSize > maxRowWidth) {
-      cursorX = 0;
-      cursorY += rowHeight + 80;
-      rowHeight = 0;
-    }
-
-    const centerX = cursorX + boxSize / 2;
-    const centerY = cursorY + boxSize / 2;
-    const local = new Map<number, Point2D>();
-
-    // 初始位置：Map 菱形或零入度枢纽靠近星团中心，其余按黄金角螺旋展开
-    const goldenAngle = 2.399963229728653;
-    const ranked = [...comp].sort((a, b) => {
-      const na = nodeById.get(a)!;
-      const nb = nodeById.get(b)!;
-      if (na.isMapDiamond !== nb.isMapDiamond) return na.isMapDiamond ? -1 : 1;
-      return (inDegree.get(a) ?? 0) - (inDegree.get(b) ?? 0) || a - b;
-    });
-
-    for (let i = 0; i < ranked.length; i += 1) {
-      const id = ranked[i];
-      if (i === 0 && count > 1) {
-        local.set(id, { x: 0, y: 0 });
-      } else {
-        const r = Math.min(radius, 46 * Math.sqrt(i + 1));
-        const theta = i * goldenAngle;
-        local.set(id, {
-          x: Math.cos(theta) * r,
-          y: Math.sin(theta) * r,
-        });
-      }
-    }
-
-    const compSet = new Set(comp);
-    const compEdges = validEdges.filter((e) => compSet.has(e.from) && compSet.has(e.to));
-
-    // 固定 28 轮确定性弹簧松弛（防止节点重叠）
-    const iterations = count <= 90 ? 28 : 14;
-    for (let step = 0; step < iterations; step += 1) {
-      const disp = new Map<number, Point2D>();
-      for (const id of comp) disp.set(id, { x: 0, y: 0 });
-
-      for (let i = 0; i < comp.length; i += 1) {
-        const a = comp[i];
-        const pa = local.get(a)!;
-        const da = disp.get(a)!;
-        for (let j = i + 1; j < comp.length; j += 1) {
-          const b = comp[j];
-          const pb = local.get(b)!;
-          const db = disp.get(b)!;
-          let dx = pa.x - pb.x;
-          let dy = pa.y - pb.y;
-          const distSq = dx * dx + dy * dy;
-          if (distSq < 1) {
-            dx = 1;
-            dy = ((a + b) % 2 === 0 ? 1 : -1) * 1;
-          }
-          const dist = Math.sqrt(Math.max(1, distSq));
-          if (dist < 130) {
-            const force = ((130 - dist) / dist) * 0.34;
-            const fx = dx * force;
-            const fy = dy * force;
-            da.x += fx;
-            da.y += fy;
-            db.x -= fx;
-            db.y -= fy;
-          }
-        }
-      }
-
-      for (const e of compEdges) {
-        const pa = local.get(e.from)!;
-        const pb = local.get(e.to)!;
-        const dx = pb.x - pa.x;
-        const dy = pb.y - pa.y;
-        const dist = Math.max(1, Math.hypot(dx, dy));
-        const ideal = e.kind === "parent" ? 86 : 104;
-        const pull = ((dist - ideal) / dist) * 0.12;
-        const fx = dx * pull;
-        const fy = dy * pull;
-        disp.get(e.from)!.x += fx;
-        disp.get(e.from)!.y += fy;
-        disp.get(e.to)!.x -= fx;
-        disp.get(e.to)!.y -= fy;
-      }
-
-      for (const id of comp) {
-        const p = local.get(id)!;
-        const d = disp.get(id)!;
-        p.x = Math.max(-radius - 40, Math.min(radius + 40, p.x + Math.max(-18, Math.min(18, d.x))));
-        p.y = Math.max(-radius - 40, Math.min(radius + 40, p.y + Math.max(-18, Math.min(18, d.y))));
-      }
-    }
-
-    for (const id of comp) {
-      const p = local.get(id)!;
-      positions.set(id, {
-        x: Math.round((centerX + p.x) * 10) / 10,
-        y: Math.round((centerY + p.y) * 10) / 10,
-      });
-    }
-
-    cursorX += boxSize + 64;
-    rowHeight = Math.max(rowHeight, boxSize);
-  }
-
-  // 独立无连线星点排在底部星带
-  if (isolated.length > 0) {
-    const beltStartY = connectedComponents.length > 0 ? cursorY + rowHeight + 90 : 60;
-    const cols = Math.max(4, Math.floor(maxRowWidth / 108));
-    for (let i = 0; i < isolated.length; i += 1) {
-      const col = i % cols;
-      const row = Math.floor(i / cols);
-      positions.set(isolated[i], {
-        x: 64 + col * 108 + (row % 2 === 1 ? 24 : 0),
-        y: beltStartY + row * 68,
-      });
-    }
-  }
-
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const p of positions.values()) {
-    if (p.x < minX) minX = p.x;
-    if (p.y < minY) minY = p.y;
-    if (p.x > maxX) maxX = p.x;
-    if (p.y > maxY) maxY = p.y;
-  }
-
-  return {
-    positions,
-    bounds: {
-      minX: minX - 70,
-      minY: minY - 60,
-      maxX: maxX + 70,
-      maxY: maxY + 60,
-    },
-  };
-}
-
-function fitStarMapCamera(
-  bounds: LayoutResult["bounds"],
-  viewportWidth: number,
-  viewportHeight: number,
-): Camera {
-  const contentW = Math.max(240, bounds.maxX - bounds.minX);
-  const contentH = Math.max(200, bounds.maxY - bounds.minY);
-  const vw = Math.max(180, viewportWidth - 84);
-  const vh = Math.max(140, viewportHeight - 84);
-  const z = clampZoom(Math.min(1.25, Math.min(vw / contentW, vh / contentH)));
-  const cx = (bounds.minX + bounds.maxX) / 2;
-  const cy = (bounds.minY + bounds.maxY) / 2;
-  return {
-    x: Math.round((viewportWidth / 2 - cx * z) * 100) / 100,
-    y: Math.round((viewportHeight / 2 - cy * z) * 100) / 100,
-    z,
-  };
-}
-
-function resolveStarAccent(node: StarMapNodeDto): string {
-  if (node.isMapDiamond || node.wayfinderKind === "map") return "#d97706";
-  if (node.wayfinderKind) {
-    return classifyTagVisual(`wayfinder:${node.wayfinderKind}`).accentHex;
-  }
-  if (node.triageLabels.length > 0) {
-    return classifyTagVisual(node.triageLabels[0]).accentHex;
-  }
-  return node.status === "closed" ? "#6e7781" : "#0969da";
+  return { svg, lines };
 }
 
 export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData): void {
   const root = ctx.dom.mainContent;
   if (!root) return;
-  root.replaceChildren();
-
+  const project = indexProject(data);
+  const { hits, byId, groups, incident } = project;
+  const state = ctx.state;
+  const requested = byId.get(state.starFocusIid ?? -1);
+  const active = byId.get(state.activeStarIid ?? -1);
+  const first =
+    requested ??
+    (active && hits.has(active.iid) ? active : undefined) ??
+    groups.find((g) => hits.has(g.root!.iid))?.root ??
+    data.nodes[0];
   const shell = document.createElement("div");
   shell.className = "star-map-shell";
   shell.dataset.testid = "project-star-map";
-
-  if (data.nodes.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "empty";
-    empty.textContent = "当前筛选条件下没有匹配的星图节点。";
-    shell.append(empty);
-    root.append(shell);
+  root.replaceChildren(shell);
+  if (!first) {
+    shell.innerHTML =
+      '<div class="empty">没有符合条件的事项。清除条件可查看项目中的未关闭事项。</div>';
     return;
   }
-
-  const layout = computeConstellationLayout(data.nodes, data.edges);
-  const camKey = `${ctx.state.projectId ?? "default"}:starmap`;
-
-  const toolbar = document.createElement("div");
-  toolbar.className = "star-toolbar";
-
-  const mapCount = data.nodes.filter((n) => n.isMapDiamond).length;
-  const stats = document.createElement("span");
-  stats.className = "star-stats small muted";
-  stats.textContent = `星图 · ${data.nodes.length} 张单${mapCount ? `（◆ ${mapCount} Map）` : ""} · ${data.edges.length} 条关系`;
-
-  const controls = document.createElement("div");
-  controls.className = "star-controls";
-
-  const zoomLabel = document.createElement("span");
-  zoomLabel.id = "starZoomLabel";
-  zoomLabel.className = "star-zoom-readout small";
-  zoomLabel.dataset.testid = "star-zoom-label";
-
-  const zoomOutBtn = document.createElement("button");
-  zoomOutBtn.type = "button";
-  zoomOutBtn.dataset.slot = "button";
-  zoomOutBtn.dataset.starZoom = "out";
-  zoomOutBtn.setAttribute("aria-label", "缩小星图");
-  zoomOutBtn.textContent = "−";
-
-  const zoomInBtn = document.createElement("button");
-  zoomInBtn.type = "button";
-  zoomInBtn.dataset.slot = "button";
-  zoomInBtn.dataset.starZoom = "in";
-  zoomInBtn.setAttribute("aria-label", "放大星图");
-  zoomInBtn.textContent = "+";
-
-  const resetBtn = document.createElement("button");
-  resetBtn.type = "button";
-  resetBtn.dataset.slot = "button";
-  resetBtn.dataset.starZoom = "reset";
-  resetBtn.textContent = "适配视图";
-
-  controls.append(zoomOutBtn, zoomLabel, zoomInBtn, resetBtn);
-  toolbar.append(stats, controls);
-
-  const sky = document.createElement("div");
-  sky.id = "starSky";
-  sky.className = "star-sky graph-scroll";
-  sky.tabIndex = 0;
-  sky.setAttribute("role", "region");
-  sky.setAttribute("aria-label", "项目关系星图");
-
-  const stage = document.createElement("div");
-  stage.id = "starStage";
-  stage.className = "star-stage";
-
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("class", "star-edges");
-  svg.setAttribute("width", "4000");
-  svg.setAttribute("height", "4000");
-  svg.setAttribute("viewBox", "0 0 4000 4000");
-
-  const defs = document.createElementNS(ns, "defs");
-  const marker = document.createElementNS(ns, "marker");
-  marker.setAttribute("id", "starArrowBlocks");
-  marker.setAttribute("viewBox", "0 0 10 10");
-  marker.setAttribute("refX", "9");
-  marker.setAttribute("refY", "5");
-  marker.setAttribute("markerWidth", "6");
-  marker.setAttribute("markerHeight", "6");
-  marker.setAttribute("orient", "auto-start-reverse");
-  const arrowPath = document.createElementNS(ns, "path");
-  arrowPath.setAttribute("d", "M 0 1 L 10 5 L 0 9 z");
-  arrowPath.setAttribute("fill", "currentColor");
-  marker.append(arrowPath);
-  defs.append(marker);
-  svg.append(defs);
-
-  const edgeElements: Array<{ edge: StarMapEdgeDto; line: SVGLineElement }> = [];
-  for (const edge of data.edges) {
-    const pFrom = layout.positions.get(edge.from);
-    const pTo = layout.positions.get(edge.to);
-    if (!pFrom || !pTo) continue;
-    const line = document.createElementNS(ns, "line");
-    line.setAttribute("x1", String(pFrom.x));
-    line.setAttribute("y1", String(pFrom.y));
-    line.setAttribute("x2", String(pTo.x));
-    line.setAttribute("y2", String(pTo.y));
-    line.setAttribute("class", `star-edge star-edge-${edge.kind}`);
-    if (edge.kind === "blocks") {
-      line.setAttribute("marker-end", "url(#starArrowBlocks)");
-    }
-    svg.append(line);
-    edgeElements.push({ edge, line });
+  const mode: Mode =
+    state.starMode ?? (requested || hits.size === 1 ? "path" : hits.size > 90 ? "goals" : "issues");
+  shell.dataset.mode = mode;
+  let selected = first;
+  const focus = first.iid;
+  // Keep pan and zoom independent between a filtered path and the whole project.
+  const key = JSON.stringify([
+    state.projectId,
+    mode,
+    mode === "path" ? focus : null,
+    window.innerWidth,
+    data.filters,
+  ]);
+  const change = (next: Mode, id = selected.iid) => {
+    state.starMode = next;
+    state.starFocusIid = next === "path" ? id : null;
+    state.activeStarIid = id;
+    state.selected = id;
+    ctx.pointerMovedSinceStarLock = false;
+    ctx.save();
+    ctx.persistHistory();
+    renderProjectStarMap(ctx, data);
+  };
+  shell.innerHTML = `
+    <div class="star-toolbar">
+      <div class="star-modes" role="group" aria-label="星图层级"></div>
+      <div class="star-controls">
+        <button type="button" aria-label="缩小星图" data-star-zoom="out">−</button>
+        <span id="starZoomLabel" class="star-zoom-readout" data-testid="star-zoom-label"></span>
+        <button type="button" aria-label="放大星图" data-star-zoom="in">+</button>
+        <button type="button" data-star-zoom="reset" title="重置缩放与平移">适配视图</button>
+      </div>
+    </div>
+    <div class="star-key">
+      <span class="star-stats"></span>
+      <span class="star-legend"><b>◆</b> 目标　<span>→</span> 阻塞　┄ 关联　─ 归属</span>
+    </div>
+    <div id="starSky" class="star-sky graph-scroll" tabindex="0" role="region" aria-label="项目星图，方向键平移，空格聚焦，回车预览">
+      <div id="starStage" class="star-stage"></div>
+    </div>
+    <div class="star-guide"></div>
+    <div id="starHud" class="star-hud" data-testid="star-hud"></div>
+    <dialog class="star-proof" aria-label="关系依据"></dialog>`;
+  const el = <T extends HTMLElement = HTMLElement>(selector: string) =>
+    shell.querySelector<T>(selector)!;
+  const sky = el("#starSky"),
+    stage = el("#starStage"),
+    hud = el("#starHud"),
+    stats = el(".star-stats");
+  const proof = el<HTMLDialogElement>(".star-proof");
+  const buttons = new Map<number, HTMLButtonElement>();
+  for (const [id, title] of [
+    ["goals", "目标概览"],
+    ["issues", "项目星图"],
+    ["path", "依赖路径"],
+  ] as const) {
+    const b = button(title, () => change(id));
+    b.dataset.starMode = id;
+    b.setAttribute("aria-pressed", String(mode === id));
+    el(".star-modes").append(b);
   }
-
-  const nodesLayer = document.createElement("div");
-  nodesLayer.className = "star-nodes";
-
-  const hud = document.createElement("div");
-  hud.id = "starHud";
-  hud.className = "star-hud";
-  hud.dataset.testid = "star-hud";
-
-  const nodeById = new Map<number, StarMapNodeDto>(data.nodes.map((n) => [n.iid, n]));
-  const nodeButtons = new Map<number, HTMLButtonElement>();
-
-  let activeIid: number | null =
-    ctx.state.activeStarIid != null && nodeById.has(ctx.state.activeStarIid)
-      ? ctx.state.activeStarIid
-      : ctx.state.selected != null && nodeById.has(ctx.state.selected)
-        ? ctx.state.selected
-        : data.nodes.find((n) => n.isMapDiamond)?.iid ?? data.nodes[0]?.iid ?? null;
-
-  const updateHudAndHighlight = (targetIid: number | null): void => {
-    activeIid = targetIid;
-    ctx.state.activeStarIid = targetIid;
-    for (const [iid, btn] of nodeButtons) {
-      const isActive = iid === targetIid;
-      btn.dataset.active = isActive ? "true" : "false";
-      btn.classList.toggle("is-active", isActive);
+  const width = sky.clientWidth || 760;
+  const layout = arrangeStars(project, width, mode, first);
+  const { positions, lanes, captions, tiles, path } = layout;
+  const outside = [...positions.keys()].filter((id) => !hits.has(id));
+  stats.textContent = path
+    ? `#${focus} · 前置 ${path.before.size} · 影响 ${path.after.size}${outside.length ? " · 筛选外 " + outside.length : ""}${path.cycle ? " · 依赖环" : ""}`
+    : `${hits.size} 项命中 · ${groups.length} 个目标${outside.length ? " · 筛选外 " + outside.length : ""}`;
+  const guide = el(".star-guide");
+  if (path) {
+    const upstream = [...path.before.keys()];
+    const initial = upstream.filter((id) => !byId.get(id)!.openBlockerIids.length);
+    const actionable = initial.filter((id) => !byId.get(id)!.unknownBlockerCount);
+    const unknown = [focus, ...upstream].filter((id) => byId.get(id)!.unknownBlockerCount);
+    const notes: string[] = [];
+    if (path.cycle) notes.push("存在循环阻塞，请先检查关系依据");
+    if (unknown.length) notes.push("前置未收录 · " + pretty(unknown));
+    if (actionable.length)
+      notes.push(
+        "优先核查 " +
+          pretty(actionable.slice(0, 4)) +
+          (actionable.length > 4 ? " 等 " + actionable.length + " 项" : ""),
+      );
+    if (!notes.length) notes.push("未发现未关闭的直接前置");
+    if (outside.length) notes.push("虚线边框为筛选外事项");
+    guide.textContent = notes.join("　·　");
+  } else {
+    guide.textContent =
+      mode === "goals"
+        ? "点击目标查看依赖与子项　·　进度按全部已收录子项计算"
+        : "点击预览　·　Shift + 点击或空格聚焦　·　拖动平移　·　滚轮缩放";
+  }
+  for (const box of lanes) {
+    const lane = document.createElement("div");
+    lane.className = "star-lane";
+    place(lane, box);
+    stage.append(lane);
+  }
+  for (const { x, y, text } of captions) {
+    const caption = document.createElement("div");
+    caption.className = "star-caption";
+    caption.textContent = text;
+    caption.style.left = x + "px";
+    caption.style.top = y + "px";
+    stage.append(caption);
+  }
+  const { svg, lines } = drawEdges(project, positions, !!path, focus);
+  stage.append(svg);
+  const preview = (n: Issue) => {
+    state.activeStarIid = n.iid;
+    state.selected = n.iid;
+    ctx.pointerMovedSinceStarLock = false;
+    ctx.save();
+    void ctx.openReader(n.iid, {
+      mode: "preview",
+      returnFocusSelector: buttons.has(n.iid)
+        ? `#starStage [data-iid="${n.iid}"]`
+        : `[data-hud-open="${n.iid}"]`,
+    });
+  };
+  function showProof(n: Issue) {
+    const edges = path
+      ? project.edges.filter(
+          (e) =>
+            (path.shown.has(e.from) && path.shown.has(e.to)) || e.from === n.iid || e.to === n.iid,
+        )
+      : (incident.get(n.iid) ?? []);
+    proof.replaceChildren();
+    const header = document.createElement("header");
+    header.append(
+      `关系依据 · #${n.iid}`,
+      button("关闭", () => proof.close()),
+    );
+    proof.append(header);
+    if (n.unknownBlockerCount)
+      proof.append(`未收录/状态未知 ×${n.unknownBlockerCount}，请到原文核实。`);
+    const diagnostics = data.diagnostics.filter((d) => d.issueIid === n.iid);
+    for (const d of diagnostics) proof.append("来源冲突 · " + d.message);
+    if (!edges.length) proof.append("当前快照未检索到已收录的关系。");
+    for (const edge of [...edges].sort(
+      (a, b) => Number(b.kind === "blocks") - Number(a.kind === "blocks"),
+    )) {
+      const row = document.createElement("div");
+      const makePeer = (id: number) => {
+        const peer = byId.get(id)!;
+        const b = button("#" + id + (peer.status === "closed" ? " 已关闭" : ""), () => {
+          proof.close();
+          change("path", id);
+        });
+        b.title = peer.title;
+        return b;
+      };
+      row.append(
+        makePeer(edge.from),
+        " " + edgeVerb[edge.kind] + " ",
+        makePeer(edge.to),
+        " · " + origin[edge.source],
+      );
+      const text = document.createElement("p");
+      text.textContent = edge.evidence;
+      row.append(text);
+      proof.append(row);
     }
-    for (const { edge, line } of edgeElements) {
-      const incident = targetIid != null && (edge.from === targetIid || edge.to === targetIid);
-      line.classList.toggle("is-incident", incident);
-    }
-
-    if (targetIid == null || !nodeById.has(targetIid)) {
-      hud.innerHTML = `<span class="small muted">点击任一星点预览 Issue 原文；滚轮或按钮缩放，拖拽平移画布。</span>`;
-      return;
-    }
-
-    const node = nodeById.get(targetIid)!;
-    hud.replaceChildren();
-
+    proof.showModal();
+  }
+  let last: Issue | undefined;
+  function select(n: Issue) {
+    if (n === last) return;
+    const flag = (issue: Issue, on: boolean) => {
+      const b = buttons.get(issue.iid);
+      if (b) {
+        b.classList.toggle("is-active", on);
+        b.dataset.active = String(on);
+      }
+      for (const e of incident.get(issue.iid) ?? []) {
+        lines.get(e)?.classList.toggle("is-incident", on);
+        buttons.get(e.from === issue.iid ? e.to : e.from)?.classList.toggle("is-neighbor", on);
+      }
+    };
+    if (last) flag(last, false);
+    selected = n;
+    state.activeStarIid = n.iid;
+    last = n;
+    flag(n, true);
     const head = document.createElement("div");
     head.className = "star-hud-head";
-
-    const numBtn = document.createElement("button");
-    numBtn.type = "button";
-    numBtn.dataset.slot = "button";
-    numBtn.className = "star-hud-open";
-    numBtn.dataset.hudOpen = String(node.iid);
-    numBtn.textContent = `${node.isMapDiamond ? "◆ " : ""}#${node.iid} ${node.title}`;
-    numBtn.onclick = () => {
-      ctx.state.activeStarIid = node.iid;
-      ctx.state.selected = node.iid;
-      ctx.pointerMovedSinceStarLock = false;
-      ctx.save();
-      ctx.openReader(node.iid, {
-        mode: "preview",
-        returnFocusSelector: `.star-node[data-iid="${node.iid}"]`,
-      });
-    };
-    head.append(numBtn);
-
+    const open = button(label(n), () => preview(n), "star-hud-open");
+    open.dataset.hudOpen = String(n.iid);
+    open.title = n.title;
+    head.append(open);
+    if (!path || n.iid !== focus)
+      head.append(button("聚焦路径", () => change("path", n.iid), "star-pin"));
+    head.append(button("关系依据", () => showProof(n)));
     const meta = document.createElement("div");
     meta.className = "star-hud-meta";
-
-    const st = document.createElement("span");
-    st.className = `wf-status-pill is-${node.status}`;
-    st.textContent = node.status === "closed" ? "closed" : "open";
-    meta.append(st);
-
-    if (node.openBlockerIids.length > 0) {
-      const blk = document.createElement("span");
-      blk.className = "wf-blocker-inline";
-      blk.textContent = `blocked by ${node.openBlockerIids.map((id) => `#${id}`).join(", ")}`;
-      meta.append(blk);
-    }
-    if (node.unknownBlockerCount > 0) {
-      const unk = document.createElement("span");
-      unk.className = "wf-blocker-unknown";
-      unk.textContent = `blocked by 未收录/状态未知 ×${node.unknownBlockerCount}`;
-      meta.append(unk);
-    }
-    if (node.openBlockingIids.length > 0) {
-      const out = document.createElement("span");
-      out.className = "wf-blocks-inline";
-      out.textContent = `blocks ${node.openBlockingIids.map((id) => `#${id}`).join(", ")}`;
-      meta.append(out);
-    }
-    for (const tag of node.tags) {
-      meta.append(createTagBadge(tag));
-    }
-
-    hud.append(head, meta);
-  };
-
-  for (const node of data.nodes) {
-    const pos = layout.positions.get(node.iid);
-    if (!pos) continue;
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.dataset.slot = "button";
-    btn.className = `star-node graph-node${node.isMapDiamond ? " is-map-diamond" : ""}${
-      node.status === "closed" ? " is-closed" : ""
-    }`;
-    btn.dataset.iid = String(node.iid);
-    btn.dataset.status = node.status;
-    btn.dataset.wayfinderKind = node.wayfinderKind ?? "none";
-    btn.dataset.shape = node.isMapDiamond ? "diamond" : "star";
-    btn.style.left = `${pos.x}px`;
-    btn.style.top = `${pos.y}px`;
-    btn.style.setProperty("--star-accent", resolveStarAccent(node));
-    btn.setAttribute(
-      "aria-label",
-      `${node.isMapDiamond ? "Map " : ""}#${node.iid} ${node.title} (${node.status})`,
-    );
-    btn.innerHTML = `<span class="star-glyph" aria-hidden="true">${
-      node.isMapDiamond ? "◆" : "●"
-    }</span><span class="star-iid">#${safe(node.iid)}</span>`;
-
-    btn.addEventListener("pointerenter", () => {
-      // 关闭浮窗返回星图后，在用户真正移动鼠标前忽略静止光标下其他节点的抢焦
-      if (!ctx.pointerMovedSinceStarLock) return;
-      updateHudAndHighlight(node.iid);
-    });
-
-    btn.addEventListener("focus", () => {
-      updateHudAndHighlight(node.iid);
-    });
-
-    btn.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      ctx.state.activeStarIid = node.iid;
-      ctx.state.selected = node.iid;
-      ctx.pointerMovedSinceStarLock = false;
-      updateHudAndHighlight(node.iid);
-      ctx.save();
-      ctx.openReader(node.iid, {
-        mode: "preview",
-        returnFocusSelector: `.star-node[data-iid="${node.iid}"]`,
-      });
-    });
-
-    nodeButtons.set(node.iid, btn);
-    nodesLayer.append(btn);
+    const info = (str: string, cls = "") => {
+      const span = document.createElement("span");
+      span.textContent = str;
+      span.className = cls;
+      meta.append(span);
+    };
+    info(n.status === "closed" ? "已关闭" : "未关闭");
+    if (!hits.has(n.iid)) info("筛选外", "star-outside");
+    if (n.unknownBlockerCount) info("未收录/状态未知 ×" + n.unknownBlockerCount, "star-alert");
+    if (n.openBlockerIids.length) info("blocked by " + pretty(n.openBlockerIids), "star-alert");
+    if (n.openBlockingIids.length) info("blocks " + pretty(n.openBlockingIids), "star-info");
+    if (n.parentIid) info("父单 #" + n.parentIid);
+    if (data.diagnostics.some((d) => d.issueIid === n.iid)) info("来源冲突", "star-alert");
+    hud.replaceChildren(head, meta);
   }
 
-  stage.append(svg, nodesLayer);
-  sky.append(stage);
-  shell.append(toolbar, sky, hud);
-  root.append(shell);
-
-  let lastPointerOrigin: { x: number; y: number } | null = null;
-  sky.addEventListener("pointermove", (ev) => {
-    if (!ctx.pointerMovedSinceStarLock) {
-      if (!lastPointerOrigin) {
-        lastPointerOrigin = { x: ev.clientX, y: ev.clientY };
-      } else if (Math.hypot(ev.clientX - lastPointerOrigin.x, ev.clientY - lastPointerOrigin.y) > 3) {
-        ctx.pointerMovedSinceStarLock = true;
-        lastPointerOrigin = null;
-      }
+  for (const { group, box } of tiles) {
+    const goal = group.root;
+    const members = goal ? project.goals.get(goal.iid)!.members : group.members;
+    const blocked = members.filter((n) => n.status === "open" && n.openBlockerIids.length).length;
+    const closed = members.filter((n) => n.status === "closed").length;
+    const unknown = members.filter((n) => n.status === "open" && n.unknownBlockerCount).length;
+    const card = button(
+      "",
+      () => (goal ? change("path", goal.iid) : change("issues", group.members[0].iid)),
+      "star-card",
+    );
+    const progress = members.length
+      ? `${goal ? "子项 " : ""}${closed}/${members.length} 完成 · ${blocked} 受阻${unknown ? " · " + unknown + " 未知" : ""}`
+      : "暂无子项";
+    const external = new Set(
+      members.flatMap((n) => n.openBlockerIids).filter((id) => project.owner.get(id) !== goal?.iid),
+    );
+    card.innerHTML = `<strong>${goal ? "◆ #" + goal.iid : "独立事项"} <small>${group.members.length + (goal && hits.has(goal.iid) ? 1 : 0)} 命中</small></strong>
+      <span>${goal ? safe(goal.title) : "未归入目标的事项"}</span>
+      <small>${progress}</small>`;
+    if (external.size) {
+      const note = document.createElement("small");
+      note.className = "star-cross";
+      note.textContent = `跨目标前置 · ${pretty([...external].slice(0, 2))}${external.size > 2 ? " 等 " + external.size + " 项" : ""}`;
+      card.append(note);
     }
-  });
-
-  updateHudAndHighlight(activeIid);
-  const rect = sky.getBoundingClientRect();
-  const vw = rect.width || root.clientWidth || 760;
-  const vh = rect.height || Math.max(420, window.innerHeight - 250);
-  let camera: Camera = ctx.state.cameras[camKey]
-    ? { ...ctx.state.cameras[camKey] }
-    : fitStarMapCamera(layout.bounds, vw, vh);
-
-  const applyCamera = (persist = true): void => {
-    camera.z = clampZoom(camera.z);
-    camera.x = Math.round(camera.x * 100) / 100;
-    camera.y = Math.round(camera.y * 100) / 100;
+    if (goal) {
+      card.title = goal.title;
+      card.onfocus = () => select(goal);
+      card.dataset.goal = String(goal.iid);
+    }
+    place(card, box);
+    stage.append(card);
+  }
+  const tip = document.createElement("div");
+  tip.className = "star-popover";
+  tip.hidden = true;
+  sky.append(tip);
+  for (const [id, box] of positions) {
+    const n = byId.get(id)!;
+    const outside = !hits.has(id);
+    const b = button(
+      "",
+      () => preview(n),
+      (outside ? "context-node" : "star-node graph-node") + " atlas-issue",
+    );
+    b.onclick = (ev) => {
+      select(n);
+      if (ev.shiftKey) change("path", id);
+      else preview(n);
+    };
+    buttons.set(id, b);
+    b.dataset.iid = String(id);
+    b.dataset.shape = n.isMapDiamond ? "diamond" : "star";
+    b.dataset.status = n.status;
+    b.dataset.wayfinderKind = n.wayfinderKind ?? "none";
+    b.classList.toggle("is-map-diamond", n.isMapDiamond);
+    b.classList.toggle("is-closed", n.status === "closed");
+    b.classList.toggle("is-focus", !!path && id === focus);
+    b.classList.toggle("is-blocked", n.openBlockerIids.length > 0);
+    if (outside) b.dataset.context = "outside";
+    const glyph = n.isMapDiamond
+      ? "◆"
+      : n.unknownBlockerCount
+        ? "?"
+        : n.status === "closed"
+          ? "✓"
+          : "●";
+    const note = outside
+      ? "筛选外"
+      : n.status === "closed"
+        ? "已关闭"
+        : n.isMapDiamond
+          ? "目标"
+          : "";
+    b.setAttribute("aria-label", label(n) + " · " + n.status + (outside ? " · 筛选外" : ""));
+    const kind = box.h > 45 ? "detail" : box.w > 90 ? "heading" : "pin";
+    b.dataset.kind = kind;
+    b.innerHTML = `<span class="star-iid"><i>${glyph}</i> #${id}${kind === "detail" && note ? " · " + note : ""}</span><span class="star-title">${safe(n.title)}</span>`;
+    place(b, box);
+    b.onpointerenter = () => {
+      if (sky.classList.contains("is-dragging") || !ctx.pointerMovedSinceStarLock) return;
+      select(n);
+      const text = [label(n)];
+      if (n.openBlockerIids.length) text.push("blocked by " + pretty(n.openBlockerIids));
+      if (n.openBlockingIids.length) text.push("blocks " + pretty(n.openBlockingIids));
+      if (n.unknownBlockerCount) text.push("存在未收录前置 · 状态未知");
+      if (n.parentIid) text.push("父单 #" + n.parentIid);
+      if (outside) text.push("筛选外");
+      tip.textContent = text.join("\n");
+      tip.hidden = false;
+      const r = b.getBoundingClientRect(),
+        frame = sky.getBoundingClientRect();
+      tip.style.left =
+        Math.max(
+          6,
+          Math.min(
+            frame.width - tip.offsetWidth - 6,
+            r.left - frame.left + (r.width - tip.offsetWidth) / 2,
+          ),
+        ) + "px";
+      tip.style.top =
+        (r.top - frame.top > tip.offsetHeight + 12
+          ? r.top - frame.top - tip.offsetHeight - 8
+          : r.bottom - frame.top + 8) + "px";
+    };
+    b.onpointerleave = () => {
+      tip.hidden = true;
+    };
+    b.addEventListener("focus", () => select(n));
+    b.addEventListener("pointerdown", () => select(n));
+    b.addEventListener("keydown", (event) => {
+      if (event.key === " ") {
+        event.preventDefault();
+        change("path", n.iid);
+      }
+    });
+    stage.append(b);
+  }
+  select(first);
+  const height = sky.clientHeight || 440;
+  function fit(): Camera {
+    const z = zoom(Math.max(0.86, Math.min(1, (height - 10) / layout.h, (width - 10) / layout.w)));
+    const a = positions.get(focus);
+    const xy = (size: number, extent: number, pos: number) =>
+      extent * z <= size
+        ? (size - extent * z) / 2
+        : Math.min(6, Math.max(size - extent * z - 6, size / 2 - pos * z));
+    return {
+      x: xy(width, layout.w, a?.x ?? 0),
+      y: xy(height, layout.h, path ? (a?.y ?? 0) : 0),
+      z,
+    };
+  }
+  let camera = { ...(state.cameras[key] ?? fit()) };
+  function apply(save = false) {
+    tip.hidden = true;
     stage.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.z})`;
-    const pct = (camera.z * 100).toFixed(2).replace(/\.00$/, "");
-    zoomLabel.textContent = `${pct}%`;
+    el("#starZoomLabel").textContent = Math.round(camera.z * 100) + "%";
     sky.dataset.zoom = String(camera.z);
     sky.dataset.panX = String(camera.x);
     sky.dataset.panY = String(camera.y);
-    if (persist) {
-      ctx.state.cameras[camKey] = { ...camera };
+    sky.dataset.scale = camera.z >= 1.8 ? "detail" : camera.z < 0.78 ? "compact" : "regular";
+    if (save) {
+      state.cameras[key] = { ...camera };
+      const keys = Object.keys(state.cameras);
+      if (keys.length > 24) delete state.cameras[keys[0]];
       ctx.save();
       ctx.persistHistory();
     }
+  }
+  function zoomAt(factor: number, x = sky.clientWidth / 2, y = sky.clientHeight / 2) {
+    const z = zoom(camera.z * factor);
+    camera.x = x - ((x - camera.x) * z) / camera.z;
+    camera.y = y - ((y - camera.y) * z) / camera.z;
+    camera.z = z;
+    apply(true);
+  }
+  el('[data-star-zoom="in"]').onclick = () => zoomAt(1.35);
+  el('[data-star-zoom="out"]').onclick = () => zoomAt(1 / 1.35);
+  el('[data-star-zoom="reset"]').onclick = () => {
+    camera = fit();
+    apply(true);
   };
-
-  const zoomAround = (factor: number, cx: number, cy: number): void => {
-    const nextZ = clampZoom(camera.z * factor);
-    const ratio = nextZ / camera.z;
-    camera.x = cx - (cx - camera.x) * ratio;
-    camera.y = cy - (cy - camera.y) * ratio;
-    camera.z = nextZ;
-    applyCamera(true);
-  };
-
-  zoomInBtn.onclick = () => {
+  sky.onwheel = (ev) => {
+    ev.preventDefault();
     const r = sky.getBoundingClientRect();
-    zoomAround(1.35, r.width / 2, r.height / 2);
+    zoomAt(ev.deltaY < 0 ? 1.15 : 1 / 1.15, ev.clientX - r.left, ev.clientY - r.top);
   };
-  zoomOutBtn.onclick = () => {
-    const r = sky.getBoundingClientRect();
-    zoomAround(1 / 1.35, r.width / 2, r.height / 2);
+  sky.onkeydown = (ev) => {
+    ctx.pointerMovedSinceStarLock = true;
+    const step = 70;
+    if (ev.key === "ArrowLeft") camera.x += step;
+    else if (ev.key === "ArrowRight") camera.x -= step;
+    else if (ev.key === "ArrowUp") camera.y += step;
+    else if (ev.key === "ArrowDown") camera.y -= step;
+    else if (ev.key === "+" || ev.key === "=") return zoomAt(1.35);
+    else if (ev.key === "-") return zoomAt(1 / 1.35);
+    else return;
+    ev.preventDefault();
+    apply(true);
   };
-  resetBtn.onclick = () => {
-    delete ctx.state.cameras[camKey];
-    const r = sky.getBoundingClientRect();
-    camera = fitStarMapCamera(layout.bounds, r.width || vw, r.height || vh);
-    applyCamera(false);
-    ctx.save();
-    ctx.persistHistory();
-  };
-
-  sky.addEventListener(
-    "wheel",
-    (ev) => {
-      ev.preventDefault();
-      const r = sky.getBoundingClientRect();
-      const factor = ev.deltaY < 0 ? 1.15 : 1 / 1.15;
-      zoomAround(factor, ev.clientX - r.left, ev.clientY - r.top);
-    },
-    { passive: false },
-  );
-
-  let dragState: { id: number; startX: number; startY: number; camX: number; camY: number } | null =
-    null;
-  sky.addEventListener("pointerdown", (ev) => {
-    if ((ev.target as HTMLElement | null)?.closest("button.star-node")) return;
+  let drag: { id: number; x: number; y: number; originX: number; originY: number } | null = null;
+  sky.onpointerdown = (ev) => {
     if (ev.button !== 0) return;
-    dragState = {
-      id: ev.pointerId,
-      startX: ev.clientX,
-      startY: ev.clientY,
-      camX: camera.x,
-      camY: camera.y,
-    };
-    sky.classList.add("is-dragging");
-    try {
-      sky.setPointerCapture(ev.pointerId);
-    } catch {}
-  });
-
-  sky.addEventListener("pointermove", (ev) => {
-    if (!dragState || ev.pointerId !== dragState.id) return;
-    camera.x = dragState.camX + (ev.clientX - dragState.startX);
-    camera.y = dragState.camY + (ev.clientY - dragState.startY);
-    applyCamera(false);
-  });
-
-  const endDrag = (ev: PointerEvent): void => {
-    if (!dragState || ev.pointerId !== dragState.id) return;
-    dragState = null;
-    sky.classList.remove("is-dragging");
-    applyCamera(true);
+    tip.hidden = true;
+    drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, originX: camera.x, originY: camera.y };
   };
-  sky.addEventListener("pointerup", endDrag);
-  sky.addEventListener("pointercancel", endDrag);
-
-  applyCamera(false);
+  sky.onpointermove = (ev) => {
+    if (ev.movementX || ev.movementY) ctx.pointerMovedSinceStarLock = true;
+    if (!drag || ev.pointerId !== drag.id) return;
+    const dx = ev.clientX - drag.x,
+      dy = ev.clientY - drag.y;
+    if (Math.hypot(dx, dy) < 4 && !sky.hasPointerCapture(ev.pointerId)) return;
+    sky.setPointerCapture(ev.pointerId);
+    sky.classList.add("is-dragging");
+    camera.x = drag.originX + dx;
+    camera.y = drag.originY + dy;
+    apply();
+  };
+  sky.onpointerup = sky.onpointercancel = (ev) => {
+    if (drag?.id !== ev.pointerId) return;
+    drag = null;
+    sky.classList.remove("is-dragging");
+    apply(true);
+  };
+  sky.addEventListener("focusin", (ev) => {
+    if (
+      !sky.matches(":focus-within") ||
+      !(ev.target as HTMLElement).matches(":focus-visible") ||
+      !ctx.pointerMovedSinceStarLock
+    )
+      return;
+    const rect = (ev.target as HTMLElement).getBoundingClientRect();
+    const frame = sky.getBoundingClientRect();
+    if (
+      rect.right < frame.left ||
+      rect.left > frame.right ||
+      rect.top > frame.bottom ||
+      rect.bottom < frame.top
+    ) {
+      camera.x += frame.left + frame.width / 2 - rect.left - rect.width / 2;
+      camera.y += frame.top + frame.height / 2 - rect.top - rect.height / 2;
+      apply(true);
+    }
+  });
+  apply();
+  const observer = new ResizeObserver(() => {
+    if (!shell.isConnected) {
+      observer.disconnect();
+      return;
+    }
+    if (
+      !ctx.state.reader &&
+      ctx.state.view === "graph" &&
+      sky.clientWidth > 0 &&
+      sky.clientWidth !== width
+    ) {
+      observer.disconnect();
+      renderProjectStarMap(ctx, data);
+    }
+  });
+  observer.observe(sky);
 }
