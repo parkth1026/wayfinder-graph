@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { createServer } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -201,14 +202,14 @@ test("manifest binds runtime and compiler to production files only", t => {
   assert.equal(manifest.nodeRuntime, process.version);
   assert.equal(manifest.typescript, json(join(dir, "package-lock.json")).packages["node_modules/typescript"].version);
   assert.equal(manifest.productVersion, json(join(dir, "package-lock.json")).version);
+  assert.equal(manifest.productVersion, json(join(dir, "package-lock.json")).packages[""].version);
   assert.equal(manifest.lockHash, hash(join(dir, "package-lock.json")));
   assert.match(manifest.webSourceHash, /^[a-f0-9]{64}$/);
   assert.equal(hash(join(pkg, "runtime/node.exe")), hash(runtime));
 });
 
-function extractPackage(t) {
+function extractPackage(t, archive = process.env.GRAPH_RELEASE_ZIP) {
   const dir = checkout(t);
-  let archive = process.env.GRAPH_RELEASE_ZIP;
   if (!archive) {
     rebuild(dir);
     archive = join(buildRelease(dir), zip);
@@ -240,9 +241,96 @@ function extractPackage(t) {
   assert.deepEqual(files.sort(), ["MANIFEST.json", ...manifest.files.map(f => f.path)].sort());
   for (const item of manifest.files) assert.equal(hash(join(pkg, item.path)), item.sha256, item.path);
   t.diagnostic(JSON.stringify({ sha256: hash(archive), node: manifest.nodeRuntime, web: manifest.webBuildHash, files: files.length }));
-  const cmd = (args, extra) => exec("cmd.exe", ["/d", "/c", join(product, "WayfinderGraph.cmd"), "--no-open", "--data-root", "state", ...args], extra);
+  const cmd = (args, extra, data = "state") => exec("cmd.exe", ["/d", "/c", join(product, "WayfinderGraph.cmd"), "--no-open", "--data-root", data, ...args], extra);
   return { cwd, pkg, cmd, exec, tar, manifest };
 }
+
+test("Windows ZIP replaces the running RC03 Hub and backend, then reuses its own pair", {
+  skip: !process.env.GRAPH_RC03_ZIP && "Set GRAPH_RC03_ZIP to the original 1.3.0 RC03 archive",
+}, async t => {
+  const archive = process.env.GRAPH_RC03_ZIP;
+  assert.equal(hash(archive), "b96df7ad373d5fcb6b9523fb7fee4269ff6e6d7c67968d6850737bbfe120c584");
+  const previous = extractPackage(t, archive);
+  const current = extractPackage(t);
+  assert.equal(current.manifest.productVersion, json(join(root, "package.json")).version);
+  const data = join(previous.cwd, "state");
+  const connectionId = randomUUID();
+  const dir = join(data, "identities", connectionId);
+  mkdirSync(dir, { recursive: true });
+  const { platformApi } = await import("../fixtures/index.mjs");
+  const [{ id, username, name, token }] = platformApi.generateDatasets().users;
+  const source = createServer((req, res) => {
+    if (req.url !== "/api/v4/user" || req.headers["private-token"] !== token)
+      return res.writeHead(403).end();
+    res.end(JSON.stringify({ id, username, name }));
+  });
+  await new Promise(done => source.listen(0, "127.0.0.1", done));
+  const baseUrl = "http://127.0.0.1:" + source.address().port;
+  writeFileSync(join(dir, "backend.json"), JSON.stringify({
+    backendId: connectionId, source: { platform: "gitlab", baseUrl },
+    auth: { adapter: "static-token", token, host: new URL(baseUrl).host,
+      account: connectionId, expectedIdentity: { id, username } },
+    trustProxy: { proxyToken: "rotated-by-hub" },
+  }));
+  let port = 0;
+  let pid;
+  const request = async (path, post) => {
+    const response = await fetch("http://127.0.0.1:" + port + path, {
+      headers: { connection: "close" },
+      method: post ? "POST" : "GET", body: post && JSON.stringify(post), signal: AbortSignal.timeout(6000),
+    });
+    assert.ok(response.ok, path + " " + response.status);
+    return response.json();
+  };
+  const launch = async ({ cmd, manifest }) => {
+    const result = cmd([], { GRAPH_HUB_PORT: String(port) }, data);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const record = json(join(data, "runtime/hub.json"));
+    assert.equal(record.phase, "ready");
+    assert.ok(record.port > 0 && (!port || port === record.port));
+    assert.ok(result.stdout.includes("pid " + record.pid), result.stdout);
+    port = record.port;
+    pid = record.pid;
+    const health = await request("/api/hub/health");
+    assert.equal(health.pid, pid);
+    assert.equal(health.productVersion, manifest.productVersion);
+    await request("/api/hub/connections/start", { connectionId });
+    const deadline = Date.now() + 8000;
+    for (;;) {
+      const status = await request("/api/hub/connections/" + connectionId + "/status");
+      if (status.status === "ready") break;
+      assert.equal(status.status, "starting", JSON.stringify(status));
+      assert.ok(Date.now() < deadline, "backend startup timed out");
+      await delay(50);
+    }
+    const backend = await request("/c/" + connectionId + "/api/diagnostics");
+    assert.equal(backend.identityId, String(id));
+    assert.equal(backend.dataDir, dir);
+    assert.equal(backend.productVersion, manifest.productVersion);
+    assert.ok(backend.pid > 0);
+    const pair = { version: health.productVersion, port, hub: pid, backend: backend.pid };
+    t.diagnostic(JSON.stringify(pair));
+    return pair;
+  };
+  try {
+    const old = await launch(previous);
+    const next = await launch(current);
+    assert.notEqual(next.hub, old.hub, "launcher reused the RC03 Hub");
+    assert.notEqual(next.backend, old.backend, "Hub reused the RC03 backend");
+    assert.notEqual(next.version, old.version);
+    assert.deepEqual(await launch(current), next);
+  } finally {
+    source.close();
+    if (pid && (await request("/api/hub/health")).pid === pid) {
+      assert.equal((await request("/api/hub/shutdown", {})).ok, true);
+      for (let i = 0; i < 100; i++) {
+        if (!await request("/api/hub/health").catch(() => null)) break;
+        await delay(50);
+      }
+      assert.equal(await request("/api/hub/health").catch(() => null), null, "owned Hub did not exit");
+    }
+  }
+});
 
 test("offline ZIP runs from CMD, reuses its own Hub and diagnoses a failed backend", async t => {
   const { cwd, pkg, cmd, exec, tar, manifest } = extractPackage(t);

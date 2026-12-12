@@ -1,6 +1,6 @@
 {
   "name": "wayfinder-graph",
-  "version": "1.3.0",
+  "version": "1.4.0-rc.1",
   "private": true,
   "description": "Windows 本机只读 GitLab Graph 工具：一后端一认证，多窗口独立状态。",
   "type": "module",

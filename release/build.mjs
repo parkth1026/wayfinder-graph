@@ -190,6 +190,7 @@ function assemble(OUT_DIR) {
 
 ## 数据与恢复
 
+- 从 1.3.0 升级时，先保存编辑内容并关闭旧页面。启动新包后，旧版连接管理进程会收到退出请求。重新打开连接，核对连接卡片的版本为 ${metadata.version}。再次运行同一包会复用当前服务。
 - 配置、快照和日志存放在 \`%LOCALAPPDATA%\\AES\\wayfinder-graph\\\`。升级前请备份此目录，解压新包到独立位置。从早期包导入配置可用 \`WayfinderGraph.cmd --import-from "旧包目录"\`。
 - 不启动服务也可以运行 \`WayfinderGraph.cmd --diagnose\`。诊断包写入桌面或数据目录的 diagnostics 子目录。分享前检查身份、项目和本机路径。后端启动失败时，查看数据目录 logs 子目录中的 backend 日志。
 - 如需更换身份，用 \`WayfinderGraph.cmd --pick\`。凭据失效时，请在外部工具更新原身份，再重新检测。
