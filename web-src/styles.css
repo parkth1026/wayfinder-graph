@@ -1146,13 +1146,6 @@ body.mode-fullpage .p-issue-layout {
   padding: 8px 10px;
 }
 
-.reader-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
-}
-
 .reader-prompt-panel {
   display: flex;
   flex-direction: column;

@@ -235,7 +235,11 @@
 }
 .star-map-shell .atlas-issue.context-node {
   border-style: dashed;
+  border-color: #82a1c3;
   background: #122138;
+}
+.star-map-shell .atlas-issue.context-node:hover {
+  border-color: #b6dcff;
 }
 .star-map-shell .atlas-issue.is-closed {
   color: #bacadd;

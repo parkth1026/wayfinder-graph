@@ -27,8 +27,9 @@ body[data-project-id=""] #projectFilters { display: none; }
 .views { display: flex; gap: 14px; margin-right: 14px; }
 .views button, #reader .reader-tabs button {
   border: none; border-radius: 0; color: var(--muted); background: none;
-  border-bottom: 2px solid transparent; padding: 10px 2px; font-weight: 600;
+  border-bottom: 2px solid transparent; font-weight: 600;
 }
+.views button { padding: 10px 2px; }
 .views button[aria-pressed="true"], #reader .reader-tabs button[aria-selected="true"] {
   color: var(--blue); border-bottom-color: currentColor;
 }

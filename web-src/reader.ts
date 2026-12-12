@@ -1241,6 +1241,7 @@ function buildWritebackSection(
   textarea.value = pending.get(iid)?.body ?? "";
   textarea.placeholder = "写评论，或先保存为本地草稿…";
   textarea.disabled = Boolean(barrierOp);
+  textarea.onfocus = () => textarea.scrollIntoView({ block: "nearest", inline: "nearest" });
   textarea.oninput = () => {
     if (textarea.value !== pending.get(iid)?.body) pending.set(iid, { body: textarea.value });
   };

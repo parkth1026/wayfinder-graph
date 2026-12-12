@@ -12,10 +12,10 @@
   overflow: auto;
 }
 #reader .reader-nav-actions { flex: 1; min-width: 0; }
-.reader-context { display: flex; gap: 3px 10px; flex-wrap: wrap; font-size: .86rem; min-width: 0; }
+#reader .reader-context { display: flex; gap: 3px 10px; flex-wrap: wrap; font-size: .86rem; min-width: 0; }
 #readerProject { color: #364961; font-weight: 600; }
 #reader .read-trail { font-variant-numeric: tabular-nums; }
-#reader .reader-tabs { gap: 18px; margin-top: 0; }
+#reader .reader-tabs { display: flex; flex-wrap: wrap; gap: 18px; }
 #readerUpdate { flex: none; font-size: .9rem; }
 @container reader (max-width: 700px) {
   #readerUpdate span { display: none; }
