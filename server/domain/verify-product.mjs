@@ -70,10 +70,13 @@ try {
       await reopened.close();
       await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
       await context.setOffline(true);
+      await page.waitForFunction(() => document.querySelector("#syncButton").innerText.includes("离线快照"), null, { timeout: 1000 });
+      assert.match(await page.innerText("#updateBar"), /本地时间/);
+      await check("disconnected", ["#updateBar"]);
       await page.reload();
       await page.waitForSelector("body[data-offline-snapshot] .record");
       assert.ok(await page.locator("#newIssueButton").isDisabled());
-      assert.match(await page.innerText("#updateBar"), /离线数据/);
+      assert.match(await page.innerText("#updateBar"), /离线数据.*本地时间/);
       await check("offline", ["#updateBar"]);
       await context.setOffline(false);
       await page.waitForSelector(node);

@@ -776,6 +776,65 @@ function capabilityBadgeText(decl) {
             return "权限待核验";
     }
 }
+function describeSource(source) {
+    const label = relationLabel[source.source];
+    if (!source.evidence)
+        return `${label}（未附原始依据）`;
+    return source.evidence.includes(label) ? source.evidence : `${label} · ${source.evidence}`;
+}
+async function appendPathEvidence(ctx, data, lines) {
+    const id = data.issue.iid;
+    const { blockedBy, blocks } = data.navigation;
+    const paths = [];
+    const edges = new Map();
+    const key = (from, to) => `#${from} → #${to}`;
+    const members = new Set();
+    for (const peer of blockedBy.open) {
+        for (const before of peer.openBlockerIids) {
+            paths.push(`间接前置：${key(before, peer.iid)} → #${id}`);
+            edges.set(key(before, peer.iid), null);
+            edges.set(key(peer.iid, id), peer);
+            members.add(before);
+            members.add(peer.iid);
+        }
+        if (peer.unknownBlockerCount)
+            lines.push(`#${peer.iid} 的未知前置：${peer.unknownBlockerCount} 个`);
+    }
+    for (const peer of blocks.open) {
+        for (const after of peer.openBlockingIids) {
+            paths.push(`间接影响：${key(id, peer.iid)} → #${after}`);
+            edges.set(key(id, peer.iid), peer);
+            edges.set(key(peer.iid, after), null);
+            members.add(peer.iid);
+            members.add(after);
+        }
+    }
+    if (!paths.length)
+        return;
+    lines.push("", "## 间接路径（→ 表示 blocks）", ...paths);
+    const project = ctx.state.projectId;
+    if (project != null) {
+        try {
+            const map = ctx.data?.starMap ?? await ctx.api.starMap(project, { status: "all" });
+            for (const edge of [...map.data.edges, ...(map.data.contextEdges ?? [])]) {
+                const pair = key(edge.from, edge.to);
+                if (edge.kind === "blocks" && edges.get(pair) === null)
+                    edges.set(pair, edge);
+            }
+            for (const diagnostic of map.data.diagnostics) {
+                if (diagnostic.issueIid !== id && members.has(diagnostic.issueIid)) {
+                    lines.push(`#${diagnostic.issueIid} 关系需核对：${diagnostic.message}`);
+                }
+            }
+        }
+        catch {
+            lines.push("项目关系图暂不可用，间接路径请回到原单核对。");
+        }
+    }
+    for (const [pair, source] of edges) {
+        lines.push(`${pair} · ${source ? describeSource(source) : "依据缺失，请核对原单"}`);
+    }
+}
 async function buildPromptSection(ctx, reader, currentData) {
     const panel = document.createElement("section");
     panel.className = "reader-prompt-panel";
@@ -850,14 +909,14 @@ async function buildPromptSection(ctx, reader, currentData) {
         `目标：#${targetData.issue.iid} ${targetData.issue.title}`,
         `状态：${targetData.issue.status}`,
         `判断：${readingVerdict(targetData)}`,
-        `来源：${targetData.issue.webUrl || proj?.webUrl || "快照"}`,
+        `来源：${targetData.issue.webUrl || "无法核实原页地址，请在当前项目核对编号"}`,
         `同步时间：${syncWaterline}`,
         `关系检查：${targetData.subResources.relations.lastCheckedAt ?? "尚未检查"}`,
         "",
         "## 直接关系（开放与历史分列）",
     ];
     const describe = (p) => `#${p.iid} ${p.title} (${p.status})` +
-        (evidenceCheck.checked ? ` · ${relationLabel[p.source]} ${p.evidence}` : "");
+        (evidenceCheck.checked ? ` · ${describeSource(p)}` : "");
     const { parent, blockedBy, blocks, diagnostics } = targetData.navigation;
     if (parent)
         lines.push(`所属父单：${describe(parent)}`);
@@ -870,25 +929,12 @@ async function buildPromptSection(ctx, reader, currentData) {
     for (const p of blocks.closed)
         lines.push(`已关闭下游：${describe(p)}`);
     for (const u of blockedBy.unknown) {
-        lines.push(`前置未收录 / 状态未知：${u.projectLocator}#${u.displayNumber} ${u.evidence}`);
+        lines.push(`前置未收录 / 状态未知：${u.projectLocator}#${u.displayNumber}${evidenceCheck.checked ? " " + u.evidence : ""}`);
     }
     for (const d of diagnostics)
         lines.push(`关系需核对：${d.message}`);
-    if (evidenceCheck.checked) {
-        const id = targetData.issue.iid;
-        for (const p of blockedBy.open) {
-            for (const before of p.openBlockerIids) {
-                lines.push(`间接前置：#${before} → #${p.iid} → #${id}（→ 表示 blocks）`);
-            }
-            if (p.unknownBlockerCount)
-                lines.push(`#${p.iid} 的未知前置：${p.unknownBlockerCount} 个`);
-        }
-        for (const p of blocks.open) {
-            for (const after of p.openBlockingIids) {
-                lines.push(`间接影响：#${id} → #${p.iid} → #${after}（→ 表示 blocks）`);
-            }
-        }
-    }
+    if (evidenceCheck.checked)
+        await appendPathEvidence(ctx, targetData, lines);
     lines.push("", "## 正文", targetData.issue.body || "（无正文）");
     if (reader.includeComments) {
         lines.push("", "## 当前Issue讨论");

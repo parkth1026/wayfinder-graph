@@ -5,7 +5,32 @@
 // 4. 鼠标锚点滚轮缩放、拖拽平移、适配重置、视图切换与节点预览关闭后精确恢复相机与焦点；
 // 5. 旧单焦点 /api/projects/:id/graph 路由已彻底退役。
 import { caseWrap, setupSuite, addAndSync, openApp, control } from "../lib/harness.mjs";
-import { waitForProject, waitForGraphNodes } from "../lib/browser.mjs";
+import { newWindow, waitForProject, waitForGraphNodes } from "../lib/browser.mjs";
+
+async function verifyPathGeometry(page) {
+  return page.evaluate(() => {
+    const nodes = [...document.querySelectorAll(".atlas-issue")].map((button) => ({
+      id: button.dataset.iid,
+      box: button.getBoundingClientRect(),
+    }));
+    const edges = [...document.querySelectorAll(".star-edge")];
+    if (!edges.length) throw new Error("Expected visible connectors");
+    for (const edge of edges) {
+      const { from, to } = edge.dataset;
+      const others = nodes.filter(({ id }) => id !== from && id !== to);
+      const transform = edge.getScreenCTM();
+      const length = edge.getTotalLength();
+      for (let i = 0; i <= length; i++) {
+        const { x, y } = edge.getPointAtLength(i).matrixTransform(transform);
+        for (const { id, box } of others) {
+          if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom)
+            throw new Error(`#${from} → #${to} crosses #${id} at ${x},${y}`);
+        }
+      }
+    }
+    return edges.map((edge) => edge.dataset.from + "→" + edge.dataset.to);
+  });
+}
 
 export async function run({ run, fixtures }) {
   const expect = fixtures.expectations;
@@ -289,6 +314,59 @@ export async function run({ run, fixtures }) {
         await run.screenshot(page, "star-map-760-halfscreen.png");
         await win.context.close();
         return { initialFitZoom, zoomLabelAfterWheel, driftX, driftY, resetZoom };
+      }),
+    );
+    cases.push(
+      await caseWrap(run, "path-routing-focus-and-uncertainty", async () => {
+        const { startReviewWorkspace, hasPrivateGitLab } = await import("../lib/review-workspace.mjs");
+        const workspace = await startReviewWorkspace();
+        const viewport = { width: 760, height: 850 };
+        const windows = [];
+        const openPath = async (base, project, id, size = viewport) => {
+          const win = await newWindow(browser, base + "/?project=" + project + "&view=graph", { viewport: size });
+          windows.push(win.context);
+          await waitForProject(win.page, project);
+          await win.page.fill("#query", "#" + id);
+          await win.page.waitForSelector(`.star-map-shell[data-mode="path"] .star-node[data-iid="${id}"]`);
+          return win.page;
+        };
+        try {
+          const page = await openPath(workspace.ghBase, 1001, 141);
+          await page.mouse.move(12, 12);
+          await page.locator('.context-node[data-iid="100"]').hover();
+          await page.waitForSelector(".star-popover:not([hidden])");
+          await page.getByRole("button", { name: "关系依据" }).click();
+          const title = await page.locator(".star-proof header").innerText();
+          if (!title.includes("#141")) throw new Error("Hover changed path focus: " + title);
+          await page.keyboard.press("Escape");
+          await page.fill("#query", "#19");
+          await page.waitForSelector('.star-node[data-iid="19"]');
+          const guide = await page.locator(".star-guide").innerText();
+          if (!guide.includes("来源冲突") || guide.includes("未发现")) throw new Error(guide);
+          const unknown = await openPath(workspace.ghBase, 1002, 171);
+          const stats = await unknown.locator(".star-stats").innerText();
+          if (!stats.includes("已知前置 0") || !stats.includes("未知前置 2")) throw new Error(stats);
+          await run.screenshot(unknown, "unknown-prerequisites.png");
+          const narrow = await openPath(workspace.ghBase, 1001, 141, { width: 375, height: 850 });
+          const chain = await verifyPathGeometry(narrow);
+          const clipped = await narrow.locator(".atlas-issue .star-iid").evaluateAll((ids) =>
+            ids.some((id) => id.getBoundingClientRect().right > id.parentElement.getBoundingClientRect().right),
+          );
+          if (clipped) throw new Error("Issue number or filter context clipped at 375px");
+          await run.screenshot(narrow, "path-375.png");
+          let peers = null;
+          if (hasPrivateGitLab) {
+            const gl = await openPath(workspace.glBase, 2390, 61);
+            peers = await verifyPathGeometry(gl);
+            if (!peers.includes("58→60") || peers.includes("59→60") || !peers.includes("59→61"))
+              throw new Error("Incorrect direct dependency: " + peers);
+            await run.screenshot(gl, "same-tier-routing.png");
+          }
+          return { title, guide, stats, chain, peers, hasPrivateGitLab };
+        } finally {
+          await Promise.all(windows.map((ctx) => ctx.close()));
+          await workspace.close();
+        }
       }),
     );
     cases.push(

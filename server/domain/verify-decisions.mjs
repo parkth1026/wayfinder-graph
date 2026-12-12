@@ -44,6 +44,17 @@ assert(root.isAncestorContext && root.autoExpanded);
 assert.deepEqual(root.decision, full.nodes.find(n => n.iid === 100).decision);
 assert.equal(root.decision.progress.total, 25);
 assert.equal(root.decision.progress.closed, 5);
+assert.equal(root.decision.activity.iid, 100, "the goal itself has the latest update");
+assert.equal(list.nodes.find(n => n.iid === 15).decision.activity.iid, 125);
+assert.equal(list.nodes.find(n => n.iid === 103).decision.activity.iid, 103, "goal without children");
+const gl = load("recorded-gitlab-aes-agent-20261129");
+const goal18 = () => queryBillboard(gl, { q: "#18" }).nodes.find(n => n.iid === 18);
+const closed46 = gl.issuesById.get(46).input;
+assert.equal(closed46.status, "closed");
+assert.deepEqual(goal18().decision.activity, { iid: 46, updatedAt: closed46.updatedAt },
+  "a filtered-out closed child can be the most recent activity");
+closed46.updatedAt = null;
+assert.equal(goal18().decision.activity, null, "incomplete dates must not imply a stale goal");
 assert.deepEqual(queryBillboard(graph, { q: "lease", scope: "title" }).matchingIids, [119]);
 const searched = queryBillboard(graph, { q: "lease" });
 assert.equal(searched.nodes[0].iid, 119);

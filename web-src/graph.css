@@ -153,6 +153,11 @@
   stroke-width: 1.15;
   fill: none;
 }
+.star-casing {
+  fill: none;
+  stroke: #09182b;
+  stroke-width: 7;
+}
 .star-edge-blocks {
   stroke: #ff9279b5;
   stroke-width: 1.7;

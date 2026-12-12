@@ -1,5 +1,5 @@
 import { safe } from "./dom.js";
-import { arrangeStars, indexProject } from "./constellation.js";
+import { arrangeStars, indexProject, pathConnector } from "./constellation.js";
 const origin = {
     "native-sub-issues": "平台原生父子",
     "native-dependencies": "平台原生依赖",
@@ -42,13 +42,15 @@ function connector(a, b) {
     const end = 1 / Math.max((Math.abs(dx) * 2) / b.w, (Math.abs(dy) * 2) / b.h);
     return `M${a.x + dx * start} ${a.y + dy * start} L${b.x - dx * end} ${b.y - dy * end}`;
 }
-function drawEdges(project, positions, path, focus) {
+function drawEdges(project, layout, focus) {
+    const { positions, path, bands } = layout;
     const ns = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(ns, "svg");
     svg.setAttribute("class", "star-edges");
     svg.innerHTML =
         '<defs><marker id="starArrowBlocks" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#ff987f"/></marker></defs>';
     const lines = new Map();
+    const overpasses = document.createDocumentFragment();
     for (const edge of project.edges) {
         const a = positions.get(edge.from), b = positions.get(edge.to);
         if (!a || !b || a === b)
@@ -60,7 +62,7 @@ function drawEdges(project, positions, path, focus) {
             !(a.h === 40 && b.h === 40))
             continue;
         const line = document.createElementNS(ns, "path");
-        line.setAttribute("d", connector(a, b));
+        line.setAttribute("d", path ? pathConnector(a, b, bands) : connector(a, b));
         line.setAttribute("class", "star-edge star-edge-" + edge.kind);
         line.dataset.from = String(edge.from);
         line.dataset.to = String(edge.to);
@@ -70,8 +72,16 @@ function drawEdges(project, positions, path, focus) {
         title.textContent = `#${edge.from} ${edgeVerb[edge.kind]} #${edge.to} · ${origin[edge.source]} · ${edge.evidence}`;
         line.append(title);
         lines.set(edge, line);
-        svg.append(line);
+        if (path && a.x === b.x && edge.kind === "blocks") {
+            const casing = document.createElementNS(ns, "path");
+            casing.setAttribute("d", line.getAttribute("d"));
+            casing.setAttribute("class", "star-casing");
+            overpasses.append(casing, line);
+        }
+        else
+            svg.append(line);
     }
+    svg.append(overpasses);
     return { svg, lines };
 }
 export function renderProjectStarMap(ctx, data) {
@@ -156,16 +166,24 @@ export function renderProjectStarMap(ctx, data) {
     const layout = arrangeStars(project, width, mode, first);
     const { positions, lanes, captions, tiles, path } = layout;
     const outside = [...positions.keys()].filter((id) => !hits.has(id));
-    stats.textContent = path
-        ? `#${focus} · 前置 ${path.before.size} · 影响 ${path.after.size}${outside.length ? " · 筛选外 " + outside.length : ""}${path.cycle ? " · 依赖环" : ""}`
-        : `${hits.size} 项命中 · ${groups.length} 个目标${outside.length ? " · 筛选外 " + outside.length : ""}`;
+    const outsideCount = outside.length ? " · 筛选外 " + outside.length : "";
     const guide = el(".star-guide");
     if (path) {
         const upstream = [...path.before.keys()];
+        const chain = [focus, ...upstream];
+        const unknown = chain.filter((id) => byId.get(id).unknownBlockerCount);
+        const unknownCount = unknown.reduce((sum, id) => sum + byId.get(id).unknownBlockerCount, 0);
+        const conflicts = new Set(data.diagnostics.map((d) => d.issueIid));
+        const disputed = chain.filter((id) => conflicts.has(id));
+        const count = unknownCount
+            ? `已知前置 ${upstream.length} · 未知前置 ${unknownCount}`
+            : `前置 ${upstream.length}`;
+        stats.textContent = `#${focus} · ${count} · 影响 ${path.after.size}${outsideCount}${path.cycle ? " · 依赖环" : ""}`;
         const initial = upstream.filter((id) => !byId.get(id).openBlockerIids.length);
-        const actionable = initial.filter((id) => !byId.get(id).unknownBlockerCount);
-        const unknown = [focus, ...upstream].filter((id) => byId.get(id).unknownBlockerCount);
+        const actionable = initial.filter((id) => !byId.get(id).unknownBlockerCount && !conflicts.has(id));
         const notes = [];
+        if (disputed.length)
+            notes.push(pretty(disputed) + " 来源冲突，请先核实关系依据");
         if (path.cycle)
             notes.push("存在循环阻塞，请先检查关系依据");
         if (unknown.length)
@@ -181,6 +199,7 @@ export function renderProjectStarMap(ctx, data) {
         guide.textContent = notes.join("　·　");
     }
     else {
+        stats.textContent = `${hits.size} 项命中 · ${groups.length} 个目标${outsideCount}`;
         guide.textContent =
             mode === "goals"
                 ? "点击目标查看依赖与子项　·　进度按全部已收录子项计算"
@@ -200,7 +219,7 @@ export function renderProjectStarMap(ctx, data) {
         caption.style.top = y + "px";
         stage.append(caption);
     }
-    const { svg, lines } = drawEdges(project, positions, !!path, focus);
+    const { svg, lines } = drawEdges(project, layout, focus);
     stage.append(svg);
     const preview = (n) => {
         state.activeStarIid = n.iid;
@@ -377,7 +396,8 @@ export function renderProjectStarMap(ctx, data) {
         b.onpointerenter = () => {
             if (sky.classList.contains("is-dragging") || !ctx.pointerMovedSinceStarLock)
                 return;
-            select(n);
+            if (!path)
+                select(n);
             const text = [label(n)];
             if (n.openBlockerIids.length)
                 text.push("blocked by " + pretty(n.openBlockerIids));

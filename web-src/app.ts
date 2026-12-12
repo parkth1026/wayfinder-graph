@@ -625,6 +625,22 @@ function appendHighlight(el: HTMLElement, value: string, needle: string): void {
   el.append(value.slice(0, offset), mark, value.slice(offset + needle.length));
 }
 
+function goalActivity(node: BillboardNodeDto) {
+  const source = node.decision?.activity;
+  const cutoff = Date.parse(ctx.data?.billboard?.resourceState.lastCheckedAt ?? ctx.syncedAt ?? "");
+  const since = Date.parse(source?.updatedAt ?? "");
+  const days = Math.floor((cutoff - since) / 86_400_000);
+  if (!source || !Number.isFinite(days) || days < 0) return null;
+  const local = (ms: number) => new Date(ms).toLocaleString("zh-CN", {
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }) + " 本地";
+  return {
+    since, cutoff: local(cutoff), source: source.iid,
+    label: days ? `${days} 天未更新` : "24 小时内有更新",
+    evidence: `目标及已收录后代最近更新于 ${local(since)}（#${source.iid}），截至 ${local(cutoff)}`,
+  };
+}
+
 function renderOverview(data: BillboardQueryData, root: HTMLElement): void {
   const o = data.overview;
   if (!o) return;
@@ -674,6 +690,36 @@ function renderOverview(data: BillboardQueryData, root: HTMLElement): void {
     lead.append(boardText("优先核对"), boardText(`#${top.iid}  ${top.title}`, "board-focus-title"),
       boardText(`影响 ${top.count} 项 →`));
     section.append(lead);
+  }
+  if (o.targets && !hasDeepFilter && filters.status === "open") {
+    const goals = data.nodes.filter(n => n.wayfinderKind === "map" && n.status === "open")
+      .map(n => ({ node: n, activity: goalActivity(n) }))
+      .sort((a, b) => (a.activity?.since ?? Infinity) - (b.activity?.since ?? Infinity) || a.node.iid - b.node.iid);
+    const oldest = goals[0];
+    if (oldest?.activity) {
+      const panel = document.createElement("details");
+      panel.className = "goal-activity";
+      const heading = document.createElement("summary");
+      heading.append(boardText("目标动态"), boardText(`#${oldest.node.iid} ${oldest.node.title}`, "board-focus-title"),
+        boardText(oldest.activity.label), boardText(`截至 ${oldest.activity.cutoff}`, "goal-cutoff"));
+      heading.title = `按最久未更新排序。 ${oldest.activity.evidence}`;
+      panel.append(heading, boardText("按目标及已收录后代（含已关闭）的最后更新时间排序。每满 24 小时计一天，更新不代表进度。", "board-help"));
+      const list = document.createElement("div");
+      for (const { node, activity } of goals) {
+        const item = createButton("", () => ctx.openReader(node.iid), "goal-item");
+        item.append(boardText(`#${node.iid} ${node.title}`, "board-focus-title"),
+          boardText(activity?.label ?? "更新时间待核实"));
+        if (activity) {
+          item.title = activity.evidence;
+          item.append(boardText(`最近 #${activity.source} · ${new Date(activity.since).toLocaleDateString("zh-CN")}`, "goal-cutoff"));
+        }
+        list.append(item);
+      }
+      panel.append(list);
+      section.append(panel);
+    } else {
+      section.append(boardText("目标动态 · 更新或同步时间待核实", "board-help"));
+    }
   }
   root.append(section);
 
@@ -928,9 +974,19 @@ function buildBillboardRow(
     meta.append(boardText(node.owner && node.owner !== "未分配" ? `@${node.owner}` : "未分配", "board-owner"));
   }
   if (data.filters.map === "none") meta.append(boardText("无所属Map", "board-owner"));
+  if (node.wayfinderKind === "map" && node.status === "open") {
+    const activity = goalActivity(node);
+    if (activity) {
+      const link = createButton(`${activity.label} · 最近 #${activity.source}`,
+        () => ctx.openReader(activity.source), "board-link goal-source");
+      link.title = activity.evidence;
+      link.setAttribute("aria-label", `${link.textContent}。 ${activity.evidence}`);
+      meta.append(link);
+    } else meta.append(boardText("更新时间待核实", "board-note"));
+  }
   if (flatList(data)) {
     if (d?.map) meta.append(createButton(`所属目标 #${d.map}`, () => ctx.openReader(d.map!), "board-link"));
-    if (node.updatedAt) meta.append(boardText(`更新于 ${node.updatedAt.slice(0,10)}`, "board-owner"));
+    if (node.updatedAt) meta.append(boardText(`${node.wayfinderKind === "map" ? "目标本身" : ""}更新于 ${node.updatedAt.slice(0,10)}`, "board-owner"));
   }
 
   if (node.openBlockerIids.length > 0) {
@@ -1428,16 +1484,17 @@ async function syncNow(reason: string): Promise<void> {
 
 function renderSyncButton(): void {
   const b = byId<HTMLButtonElement>("syncButton");
-  if (ctx.syncing) {
+  if (ctx.syncing && navigator.onLine) {
     b.textContent = "同步中…";
     return;
   }
   const time = shortTime(ctx.syncedAt);
-  if (ctx.offline || ctx.backendDropped || ctx.offlineSnapshot) {
+  if (!navigator.onLine || ctx.offline || ctx.backendDropped || ctx.offlineSnapshot) {
+    b.title = "上次同步（本地时间）" + (ctx.syncedAt ? new Date(ctx.syncedAt).toLocaleString() : "未知");
     b.textContent = `离线快照 · ${time || "--:--"}`;
   } else if (ctx.syncedAt) {
     b.textContent = `已同步 · ${time}`;
-    b.title = [new Date(ctx.syncedAt).toLocaleString(), scheduleHint, "点击立即同步"].filter(Boolean).join(" · ");
+    b.title = ["本地时间 " + new Date(ctx.syncedAt).toLocaleString(), scheduleHint, "点击立即同步"].filter(Boolean).join(" · ");
   } else {
     b.textContent = "同步";
   }
@@ -1445,22 +1502,28 @@ function renderSyncButton(): void {
 
 function renderUpdates(): void {
   const bar = byId<HTMLElement>("updateBar");
-  const offlineLike = Boolean(ctx.offline || ctx.backendDropped || ctx.offlineSnapshot);
+  const offlineLike = Boolean(!navigator.onLine || ctx.offline || ctx.backendDropped || ctx.offlineSnapshot);
   bar.classList.toggle("error", offlineLike);
   bar.classList.toggle("hidden", !offlineLike && !ctx.pendingChanges);
   bar.replaceChildren();
   bar.dataset.state = ctx.offlineSnapshot
     ? "offline-snapshot"
-    : ctx.backendDropped
-      ? "backend-dropped"
-      : ctx.offline
-        ? "sync-failed"
-        : ctx.pendingChanges
-          ? "pending"
-          : "";
+    : !navigator.onLine
+      ? "browser-offline"
+      : ctx.backendDropped
+        ? "backend-dropped"
+        : ctx.offline
+          ? "sync-failed"
+          : ctx.pendingChanges
+            ? "pending"
+            : "";
 
   if (ctx.offlineSnapshot) {
-    bar.textContent = `离线数据 · ${shortTime(ctx.syncedAt) || "--:--"} 快照 · 正在连接本机后端…`;
+    bar.textContent = `离线数据 · 本地时间 ${shortTime(ctx.syncedAt) || "--:--"} 快照 · 正在连接本机后端…`;
+  } else if (!navigator.onLine) {
+    bar.textContent = "浏览器已离线 · 上次同步（本地时间）" +
+      (ctx.syncedAt ? new Date(ctx.syncedAt).toLocaleString() : "未知") +
+      " · 当前内容可能过期，恢复网络后请核对更新。";
   } else if (ctx.backendDropped) {
     bar.append(
       document.createTextNode("本机后端连接中断 · 正在自动重连；保留当前快照与阅读位置。 "),
@@ -1959,6 +2022,12 @@ function mountScaleOptions(): void {
 
 // ── 事件接线 ──
 function wireEvents(): void {
+  window.addEventListener("offline", renderUpdates);
+  window.addEventListener("online", () => {
+    if (ctx.offlineSnapshot) return;
+    renderUpdates();
+    if (state.projectId != null && !ctx.backendDropped) void syncNow("manual");
+  });
   document.querySelectorAll<HTMLButtonElement>("[data-close]").forEach((b) => {
     b.onclick = () => byId<HTMLDialogElement>(b.dataset.close ?? "").close();
   });
@@ -2439,7 +2508,7 @@ function renderOfflineSnapshot(): boolean {
   byId<HTMLElement>("mainContent").inert = true;
   byId<HTMLButtonElement>("newIssueButton").disabled = true;
   byId<HTMLElement>("updateBar").textContent =
-    `离线数据 · ${new Date(cached.cachedAt).toLocaleString()} · 仅显示上次未关闭事项，连接恢复后可继续操作`;
+    `离线数据 · 缓存于本地时间 ${new Date(cached.cachedAt).toLocaleString()} · 仅显示上次未关闭事项，连接恢复后可继续操作`;
   return true;
 }
 

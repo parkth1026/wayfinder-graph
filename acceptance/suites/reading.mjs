@@ -288,6 +288,36 @@ export async function run({ run }) {
         return { link, promptChars: expectedPayload.length };
       }),
     );
+    cases.push(
+      await caseWrap(run, "handoff-indirect-edge-sources", async () => {
+        await addAndSync(backend, mock, "team/beta");
+        for (const [target, path] of [[15, [13, 14, 15]], [12, [12, 13, 14]]]) {
+          const win = await openApp(browser, backend, { path: `/?project=102&show=${target}` });
+          try {
+            const { page } = win;
+            await page.locator('[data-reader-tab="prompt"]').click();
+            const prompt = await page.locator(".prompt-text").inputValue();
+            const chain = path.map(iid => "#" + iid).join(" → ");
+            if (!prompt.includes(chain)) throw new Error(`Missing path ${chain}`);
+            for (const [i, from] of path.slice(0, -1).entries()) {
+              const to = path[i + 1];
+              const line = prompt.split("\n").find(text => text.startsWith(`#${from} → #${to} · `));
+              if (!line?.includes(`#${to} 正文 Blocked by #${from}`)) {
+                throw new Error(`Missing edge evidence for #${from} → #${to}: ${line}`);
+              }
+            }
+            await page.locator("#promptIncludeEvidence").uncheck();
+            await page.waitForFunction(iid => {
+              const text = document.querySelector(".prompt-text")?.value;
+              return text?.includes(`目标：#${iid} `) && !text.includes("间接路径") && !text.includes("正文 Blocked by");
+            }, target);
+          } finally {
+            await win.context.close();
+          }
+        }
+        return { project: 102, targets: [15, 12] };
+      }),
+    );
   } finally {
     await cleanup();
   }

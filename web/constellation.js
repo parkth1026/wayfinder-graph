@@ -1,3 +1,37 @@
+// Within each band, columns have a clear vertical gutter on either side.
+// Between bands, horizontal gutters run the full width of the stage.
+export function pathConnector(a, b, bands) {
+    const from = bands.get(a);
+    const to = bands.get(b);
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const side = Math.sign(dx) || -1;
+    const down = Math.sign(dy);
+    const ax = a.x + side * a.w / 2;
+    const bx = b.x - side * b.w / 2;
+    if (from === to && !dx) {
+        const gap = Math.abs(dy) - (a.h + b.h) / 2;
+        if (gap >= 12 && gap <= 24)
+            return `M${a.x} ${a.y + down * a.h / 2} V${b.y - down * b.h / 2}`;
+        // Offset both ports away from the incoming dependency arrows.
+        const y1 = a.y - down * a.h / 4;
+        const y2 = b.y + down * b.h / 4;
+        return `M${ax} ${y1} H${a.x - from.pitch / 2} V${y2} H${ax}`;
+    }
+    if (from === to && Math.abs(dx) <= from.pitch + 0.01) {
+        const tilt = 0.4 * dy / (Math.abs(dy) + 50);
+        return `M${ax} ${a.y + tilt * a.h} L${bx} ${b.y - tilt * b.h}`;
+    }
+    if (!dx && from.pitch === to.pitch) {
+        return `M${a.x + a.w / 2} ${a.y + down * a.h / 4} H${a.x + from.pitch / 2} V${b.y - down * b.h / 4} H${b.x + b.w / 2}`;
+    }
+    const start = a.x + side * from.pitch / 2;
+    const end = b.x - side * to.pitch / 2;
+    const y1 = from === to || down > 0 ? from.bottom : from.top;
+    const y2 = from === to || down < 0 ? to.bottom : to.top;
+    const bypass = y1 === y2 ? "" : ` H-4 V${y2}`;
+    return `M${ax} ${a.y} H${start} V${y1}${bypass} H${end} V${b.y} H${bx}`;
+}
 export function indexProject(data) {
     const hits = new Set(data.matchingIids);
     const byId = new Map([...data.nodes, ...(data.contextNodes ?? [])].map((n) => [n.iid, n]));
@@ -95,6 +129,7 @@ export function dependencyPath(project, target) {
 }
 export function arrangeStars(project, width, mode, focus) {
     const positions = new Map();
+    const bands = new Map();
     const tiles = [];
     const lanes = [];
     const captions = [];
@@ -123,18 +158,22 @@ export function arrangeStars(project, width, mode, focus) {
     };
     if (path) {
         const ordered = [...path.tiers.keys()].sort((a, b) => a - b);
-        const step = Math.max(128, Math.min(285, extent / Math.min(4, ordered.length)));
+        const vertical = width < 510 && [...path.tiers.values()].every((tier) => tier.length === 1);
+        const step = vertical ? extent - 82 : Math.max(154, Math.min(285, extent / Math.min(4, ordered.length)));
         const stride = (count) => (count > 5 ? 39 : 90);
         const height = Math.max(...[...path.tiers.values()].map((items) => items.length * stride(items.length)));
-        w = Math.max(extent, ordered.length * step);
+        w = vertical ? extent : Math.max(extent, ordered.length * step);
         const left = (w - ordered.length * step) / 2;
-        const center = left + (ordered.indexOf(0) + 0.5) * step;
+        const center = vertical ? extent - step / 2 : left + (ordered.indexOf(0) + 0.5) * step;
+        const ancestors = { top: 0, bottom: path.parents.length * 61 - 8, pitch: step };
         for (const p of path.parents) {
-            positions.set(p.iid, { x: center, y: y + 22, w: Math.min(264, step - 4), h: 40 });
+            positions.set(p.iid, { x: center, y: y + 22, w: Math.min(264, step - 24), h: 40 });
+            bands.set(positions.get(p.iid), ancestors);
             y += 61;
         }
+        const main = { top: ancestors.bottom, bottom: y + (vertical ? ordered.length * 95 : height + 32) + 5, pitch: step };
         ordered.forEach((level, i) => {
-            const x = left + (i + 0.5) * step;
+            const x = vertical ? center : left + (i + 0.5) * step;
             const label = level === 0
                 ? "当前事项"
                 : Math.abs(level) === 1
@@ -142,23 +181,29 @@ export function arrangeStars(project, width, mode, focus) {
                         ? "直接前置"
                         : "直接影响"
                     : (level < 0 ? "间接前置" : "间接影响") + " · " + Math.abs(level) + " 层";
-            captions.push({ x, y: y + 14, text: label });
+            captions.push(vertical
+                ? { x: 40, y: y + i * 95 + 47, text: label.replace(" · ", " ") }
+                : { x, y: y + 14, text: label });
             const nodes = path.tiers.get(level);
             const pitchY = stride(nodes.length);
             nodes.forEach((n, r) => {
                 positions.set(n.iid, {
                     x,
-                    y: y + 32 + (height - nodes.length * pitchY) / 2 + (r + 0.5) * pitchY,
+                    y: vertical ? y + i * 95 + 47 : y + 32 + (height - nodes.length * pitchY) / 2 + (r + 0.5) * pitchY,
                     w: step - (step < 165 ? 22 : 36),
                     h: pitchY > 40 ? 76 : 32,
                 });
+                bands.set(positions.get(n.iid), main);
             });
         });
-        y += height + 36;
+        y = main.bottom + 4;
         if (path.members.length) {
             captions.push({ x: extent / 2, y: y + 10, text: `目标内命中 · ${path.members.length} 项` });
             y += 30;
             y += compact(path.members, 0, cols) * row;
+            const members = { top: main.bottom, bottom: y, pitch };
+            for (const n of path.members)
+                bands.set(positions.get(n.iid), members);
         }
     }
     else if (mode === "goals") {
@@ -214,5 +259,5 @@ export function arrangeStars(project, width, mode, focus) {
             y += compact(project.independent, 0, cols) * row;
         }
     }
-    return { positions, tiles, lanes, captions, w, h: y, path };
+    return { positions, tiles, lanes, captions, w, h: y, path, bands };
 }

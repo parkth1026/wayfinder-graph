@@ -18,8 +18,10 @@ export function safe(text) {
     return String(text ?? "").replace(/[&<>"']/g, (c) => map[c]);
 }
 export function shortTime(iso) {
-    const match = String(iso ?? "").match(/T(\d{2}:\d{2})/);
-    return match ? match[1] : "";
+    const date = new Date(String(iso ?? ""));
+    return Number.isFinite(date.getTime())
+        ? date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+        : "";
 }
 export function timeOrRaw(iso) {
     const match = String(iso ?? "").match(/T(\d{2}:\d{2})/);

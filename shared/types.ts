@@ -493,6 +493,8 @@ export interface BillboardNodeDto {
     ready: boolean;
     human: boolean;
     progress: { total: number; closed: number; blocked: number; ready: number } | null;
+    /** Latest known update across the goal and all descendants. Null if dates are incomplete. */
+    activity?: { iid: number; updatedAt: string } | null;
     topBlocker: { iid: number; title: string; count: number } | null;
     map: number | null;
   };

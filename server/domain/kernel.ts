@@ -782,8 +782,10 @@ function projectDecisions(graph: DomainGraph, filters: NormalizedSharedFilter) {
     const human = item.triageLabels.includes("ready-for-human") || item.wayfinderKind === "grilling";
     const uncertain = !!(item.unknownBlockers.length || item.conflicts.length || item.input.relationsIncomplete);
     const progress = item.childIids.length ? { total: 0, closed: 0, blocked: 0, ready: 0 } : null;
+    const timestamp = Date.parse(updatedAt ?? "");
     decisions.set(iid, {
       impact: downstream.size, cycle, human, uncertain, progress, ready: false,
+      activity: Number.isFinite(timestamp) ? { iid, updatedAt: new Date(timestamp).toISOString() } : null,
       topBlocker: null, map: null,
       recent: Boolean(latest && updatedAt && Date.parse(updatedAt) >= latest - 7 * 86400000),
       match: searchHit(item.input, filters),
@@ -812,6 +814,8 @@ function projectDecisions(graph: DomainGraph, filters: NormalizedSharedFilter) {
     }
     if (item.parentIid == null) continue;
     const parent = decisions.get(item.parentIid)!;
+    if (!d.activity || !parent.activity) parent.activity = null;
+    else if (d.activity.updatedAt > parent.activity.updatedAt) parent.activity = d.activity;
     const rollup = parent.progress!;
     rollup.total += 1 + (p?.total ?? 0);
     rollup.closed += Number(!open) + (p?.closed ?? 0);
@@ -913,6 +917,7 @@ export function queryBillboard(
     const isHit = hitSet.has(iid);
 
     const { match, recent: _recent, ...decision } = decisions.get(iid)!;
+    if (item.wayfinderKind !== "map") delete decision.activity;
     nodes.push({
       decision,
       match: isHit ? match : undefined,
