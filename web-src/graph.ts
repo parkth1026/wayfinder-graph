@@ -1,6 +1,6 @@
 import { safe } from "./dom.js";
-import { arrangeStars, indexProject, pathConnector } from "./constellation.js";
-import type { Box, Mode, Project } from "./constellation.js";
+import { arrangeStars, indexProject, pathConnector, rowConnector } from "./constellation.js";
+import type { Box, Mode } from "./constellation.js";
 import type {
   AppContext,
   Camera,
@@ -22,7 +22,7 @@ const origin: Record<Edge["source"], string> = {
 const edgeVerb = { blocks: "blocks", parent: "包含", relates: "关联" };
 const label = (n: Issue) => `#${n.iid} ${n.title}`;
 const pretty = (ids: number[]) => ids.map((id) => "#" + id).join("、");
-const zoom = (z: number) => Math.max(0.5, Math.min(3.5, +z.toFixed(4)));
+const zoom = (z: number) => Math.max(0.86, Math.min(3.5, +z.toFixed(4)));
 function button(text: string, onClick: () => void, name?: string) {
   const b = document.createElement("button");
   b.type = "button";
@@ -41,20 +41,7 @@ function place(element: HTMLElement, box: Box) {
   });
 }
 
-// Terminate at the node border so arrowheads remain visible. For long edges
-// between peers in the same lane, route through the gutter above the nodes.
-function connector(a: Box, b: Box) {
-  const dx = b.x - a.x,
-    dy = b.y - a.y;
-  if (!dy && Math.abs(dx) > a.w + 60 && a.h <= 34) {
-    const y = a.y - 22;
-    return `M${a.x} ${a.y - a.h / 2} V${y} H${b.x} V${b.y - b.h / 2}`;
-  }
-  const start = 1 / Math.max((Math.abs(dx) * 2) / a.w, (Math.abs(dy) * 2) / a.h);
-  const end = 1 / Math.max((Math.abs(dx) * 2) / b.w, (Math.abs(dy) * 2) / b.h);
-  return `M${a.x + dx * start} ${a.y + dy * start} L${b.x - dx * end} ${b.y - dy * end}`;
-}
-function drawEdges(project: Project, layout: ReturnType<typeof arrangeStars>, focus: number) {
+function drawEdges(edges: Iterable<Edge>, layout: ReturnType<typeof arrangeStars>, focus: number) {
   const { positions, path, bands } = layout;
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
@@ -63,7 +50,7 @@ function drawEdges(project: Project, layout: ReturnType<typeof arrangeStars>, fo
     '<defs><marker id="starArrowBlocks" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#ff987f"/></marker></defs>';
   const lines = new Map<Edge, SVGPathElement>();
   const overpasses = document.createDocumentFragment();
-  for (const edge of project.edges) {
+  for (const edge of edges) {
     const a = positions.get(edge.from),
       b = positions.get(edge.to);
     if (!a || !b || a === b) continue;
@@ -76,7 +63,8 @@ function drawEdges(project: Project, layout: ReturnType<typeof arrangeStars>, fo
     )
       continue;
     const line = document.createElementNS(ns, "path");
-    line.setAttribute("d", path ? pathConnector(a, b, bands) : connector(a, b));
+    line.setAttribute("d", !path || layout.vertical ? rowConnector(a, b, layout.w) :
+      pathConnector(a, b, bands));
     line.setAttribute("class", "star-edge star-edge-" + edge.kind);
     line.dataset.from = String(edge.from);
     line.dataset.to = String(edge.to);
@@ -104,9 +92,11 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
   const state = ctx.state;
   const requested = byId.get(state.starFocusIid ?? -1);
   const active = byId.get(state.activeStarIid ?? -1);
+  const priority = data.overview?.topBlocker?.iid;
   const first =
     requested ??
     (active && hits.has(active.iid) ? active : undefined) ??
+    (priority && hits.has(priority) ? byId.get(priority) : undefined) ??
     groups.find((g) => hits.has(g.root!.iid))?.root ??
     data.nodes[0] ?? groups[0]?.root;
   const shell = document.createElement("div");
@@ -159,7 +149,11 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     </div>
     <div class="star-key">
       <span class="star-stats"></span>
-      <span class="star-legend"><b>◆</b> 目标　<span>→</span> 阻塞　┄ 关联　─ 归属</span>
+      <span class="star-legend">
+        <span><b>◆</b> 目标</span><span>○ 未关闭</span><span>✓ 已关闭</span>
+        <span class="star-unknown">? 前置未知</span><span class="star-alert">! 受阻</span>
+        <span class="star-alert">→ 阻塞</span><span>┄ 关联</span><span>─ 归属</span>
+      </span>
     </div>
     <div id="starSky" class="star-sky graph-scroll" tabindex="0" role="region" aria-label="项目星图，方向键平移，空格聚焦，回车预览">
       <div id="starStage" class="star-stage"></div>
@@ -220,7 +214,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
       );
     if (!notes.length) notes.push("未发现未关闭的直接前置");
     if (outside.length) notes.push("虚线边框为筛选外事项");
-    guide.textContent = `#${focus} · ` + notes.join("　·　");
+    guide.textContent = `路径起点 #${focus} · ` + notes.join("　·　");
   } else {
     stats.textContent = `${data.matchingCount} 项命中 · ${groups.length} 个目标${outsideCount}`;
     guide.textContent =
@@ -242,7 +236,34 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     caption.style.top = y + "px";
     stage.append(caption);
   }
-  const { svg, lines } = drawEdges(project, layout, focus);
+  const dense = mode === "issues" && positions.size > 20;
+  let allEdges = !dense;
+  let { svg, lines } = drawEdges([], layout, focus);
+  function refreshEdges() {
+    const visible = new Set<Edge>();
+    const candidates = allEdges ? buttons.keys() : [selected.iid];
+    for (const id of candidates) {
+      for (const edge of incident.get(id) ?? []) {
+        if (buttons.has(edge.from) && buttons.has(edge.to)) visible.add(edge);
+      }
+    }
+    const next = drawEdges(visible, layout, focus);
+    for (const edge of incident.get(selected.iid) ?? []) next.lines.get(edge)?.classList.add("is-incident");
+    svg.replaceWith(next.svg);
+    ({ svg, lines } = next);
+  }
+  const prev = button("上一屏", () => turn(-1));
+  const next = button("下一屏", () => turn(1));
+  const range = document.createElement("span");
+  if (dense) {
+    const toggle = button("完整关系", () => {
+      allEdges = !allEdges;
+      toggle.textContent = allEdges ? "只看一跳" : "完整关系";
+      refreshEdges();
+    });
+    guide.classList.add("star-guide-pages");
+    guide.replaceChildren(toggle, range, prev, next);
+  }
   stage.append(svg);
   const preview = (n: Issue) => {
     state.activeStarIid = n.iid;
@@ -302,6 +323,11 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     }
     proof.showModal();
   }
+  function highlight(id: number) {
+    for (const [edge, line] of lines) {
+      line.classList.toggle("is-incident", edge.from === id || edge.to === id);
+    }
+  }
   let last: Issue | undefined;
   function select(n: Issue) {
     if (n === last) return;
@@ -312,7 +338,6 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
         b.dataset.active = String(on);
       }
       for (const e of incident.get(issue.iid) ?? []) {
-        lines.get(e)?.classList.toggle("is-incident", on);
         buttons.get(e.from === issue.iid ? e.to : e.from)?.classList.toggle("is-neighbor", on);
       }
     };
@@ -320,10 +345,12 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     selected = n;
     state.activeStarIid = n.iid;
     last = n;
+    if (allEdges) highlight(n.iid);
+    else refreshEdges();
     flag(n, true);
     const head = document.createElement("div");
     head.className = "star-hud-head";
-    const open = button(label(n), () => preview(n), "star-hud-open");
+    const open = button("当前查看 " + label(n), () => preview(n), "star-hud-open");
     open.dataset.hudOpen = String(n.iid);
     open.title = n.title;
     head.append(open);
@@ -338,9 +365,9 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
       span.className = cls;
       meta.append(span);
     };
-    info(n.status === "closed" ? "已关闭" : "未关闭");
+    info(n.status === "closed" ? "✓ 已关闭" : "○ 未关闭");
     if (!hits.has(n.iid)) info("筛选外", "star-outside");
-    if (n.unknownBlockerCount) info("未收录/状态未知 ×" + n.unknownBlockerCount, "star-alert");
+    if (n.unknownBlockerCount) info("未收录/状态未知 ×" + n.unknownBlockerCount, "star-unknown");
     if (n.relationsIncomplete) info("关系待核实", "star-alert");
     if (n.openBlockerIids.length) info("blocked by " + pretty(n.openBlockerIids), "star-alert");
     if (n.openBlockingIids.length) info("blocks " + pretty(n.openBlockingIids), "star-info");
@@ -391,6 +418,12 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
   tip.className = "star-popover";
   tip.hidden = true;
   sky.append(tip);
+  const prefixes = new Map<string, number>();
+  const prefixOf = (title: string) => title.match(/^[^:：]{2,28}(?:：|:\s+)\s*(?=.{5})/u)?.[0];
+  for (const id of positions.keys()) {
+    const prefix = prefixOf(byId.get(id)!.title);
+    if (prefix) prefixes.set(prefix, (prefixes.get(prefix) ?? 0) + 1);
+  }
   function mount(id: number, box: Box) {
     const n = byId.get(id)!;
     const outside = !hits.has(id);
@@ -418,13 +451,10 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     b.classList.toggle("is-neighbor", (incident.get(id) ?? []).some(e =>
       e.from === selected.iid || e.to === selected.iid));
     if (outside) b.dataset.context = "outside";
-    const glyph = n.isMapDiamond
-      ? "◆"
-      : n.unknownBlockerCount
-        ? "?"
-        : n.status === "closed"
-          ? "✓"
-          : "●";
+    const glyph = (n.isMapDiamond ? "◆ " : "") + (n.status === "closed" ? "✓" : "○") +
+      (n.unknownBlockerCount ? " ?" : "") +
+      (n.status === "open" && n.openBlockerIids.length ? " !" : "");
+    b.classList.toggle("is-unknown", !!n.unknownBlockerCount);
     const note = outside
       ? "筛选外"
       : n.status === "closed"
@@ -433,13 +463,22 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
           ? "目标"
           : "";
     b.setAttribute("aria-label", label(n) + " · " + n.status + (outside ? " · 筛选外" : ""));
-    const kind = box.h > 45 ? "detail" : box.w > 90 ? "heading" : "pin";
+    const kind = box.h > 45 ? "detail" : "heading";
     b.dataset.kind = kind;
-    b.innerHTML = `<span class="star-iid"><i>${glyph}</i> #${id}${kind === "detail" && note ? " · " + note : ""}</span><span class="star-title">${safe(n.title)}</span>`;
+    const prefix = prefixOf(n.title);
+    const topic = !n.isMapDiamond && prefix && prefixes.get(prefix)! > 1 ? n.title.slice(prefix.length) : n.title;
+    b.innerHTML = `<span class="star-iid"><i>${glyph}</i> #${id}${kind === "detail" && box.w > 130 && note ? " · " + note : ""}</span><span class="star-title">${safe(topic)}</span>`;
+    if (mode === "issues" && n.isMapDiamond) {
+      const count = document.createElement("span");
+      count.className = "star-group-count";
+      count.textContent = (groups.find(g => g.root?.iid === id)?.members.length ?? 0) + " 项";
+      b.append(count);
+    }
     place(b, box);
     b.onpointerenter = () => {
       if (sky.classList.contains("is-dragging") || !ctx.pointerMovedSinceStarLock) return;
       if (!path) select(n);
+      else highlight(id);
       const text = [label(n)];
       if (n.openBlockerIids.length) text.push("blocked by " + pretty(n.openBlockerIids));
       if (n.openBlockingIids.length) text.push("blocks " + pretty(n.openBlockingIids));
@@ -465,6 +504,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     };
     b.onpointerleave = () => {
       tip.hidden = true;
+      if (path) highlight(selected.iid);
     };
     b.addEventListener("focus", () => select(n));
     b.addEventListener("pointerdown", () => select(n));
@@ -476,9 +516,10 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     });
     stage.append(b);
   }
+  select(first);
   const height = sky.clientHeight || 440;
   function fit(): Camera {
-    const z = zoom(Math.max(0.86, Math.min(1, (height - 10) / layout.h, (width - 10) / layout.w)));
+    const z = dense ? 1 : zoom(Math.min(1, (height - 10) / layout.h, (width - 10) / layout.w));
     const a = positions.get(focus);
     const xy = (size: number, extent: number, pos: number) =>
       extent * z <= size
@@ -491,9 +532,16 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     };
   }
   let camera = { ...(state.cameras[key] ?? fit()) };
-  const virtual = positions.size > 400;
+  function turn(direction: number) {
+    const remaining = height - layout.h * camera.z - 6;
+    const step = Math.max(70, height - 92 * camera.z);
+    camera.y = Math.min(6, Math.max(remaining, camera.y - direction * step));
+    apply(true);
+  }
+  const virtual = positions.size > 20;
   function updateNodes() {
-    const margin = 86;
+    const margin = 88;
+    let changed = false;
     const top = -camera.y / camera.z - margin;
     const bottom = (height - camera.y) / camera.z + margin;
     const left = -camera.x / camera.z - margin;
@@ -502,15 +550,19 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
       const mounted = buttons.get(id);
       const visible = !virtual || (box.y + box.h / 2 >= top && box.y - box.h / 2 <= bottom &&
         box.x + box.w / 2 >= left && box.x - box.w / 2 <= right);
-      if (visible && !mounted) mount(id, box);
+      if (visible && !mounted) {
+        mount(id, box);
+        changed = true;
+      }
       if (!visible && mounted && mounted !== document.activeElement) {
         buttons.delete(id);
         mounted.remove();
+        changed = true;
       }
     }
+    if (changed) refreshEdges();
   }
   updateNodes();
-  select(first);
   function apply(save = false) {
     tip.hidden = true;
     if (virtual) updateNodes();
@@ -519,19 +571,25 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     sky.dataset.zoom = String(camera.z);
     sky.dataset.panX = String(camera.x);
     sky.dataset.panY = String(camera.y);
-    sky.dataset.scale = camera.z >= 1.8 ? "detail" : camera.z < 0.78 ? "compact" : "regular";
+    if (dense) {
+      prev.disabled = camera.y >= 6;
+      next.disabled = camera.y + layout.h * camera.z <= height - 5;
+      const visible = [...buttons.keys()].filter(id => {
+        const box = positions.get(id)!;
+        const y = camera.y + camera.z * box.y;
+        const x = camera.x + camera.z * box.x;
+        return hits.has(id) && y > 0 && y < height && x > 0 && x < width;
+      });
+      range.textContent = (allEdges ? "全部关系" : "当前一跳") + " · 屏内 " + visible.length + " 项";
+    }
+    el<HTMLButtonElement>('[data-star-zoom="out"]').disabled = camera.z <= zoom(0);
+    el<HTMLButtonElement>('[data-star-zoom="in"]').disabled = camera.z >= zoom(4);
     if (save) {
       state.cameras[key] = { ...camera };
       const keys = Object.keys(state.cameras);
       if (keys.length > 24) delete state.cameras[keys[0]];
-      if (cameraSaveTimer) clearTimeout(cameraSaveTimer);
-      const commitCamera = () => {
-        if (!shell.isConnected) return;
-        ctx.save();
-        ctx.persistHistory();
-      };
-      if (wheeling) cameraSaveTimer = window.setTimeout(commitCamera, 100);
-      else commitCamera();
+      ctx.persistHistory();
+      ctx.save();
     }
   }
   function zoomAt(factor: number, x = sky.clientWidth / 2, y = sky.clientHeight / 2) {
@@ -547,14 +605,10 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     camera = fit();
     apply(true);
   };
-  let cameraSaveTimer = 0;
-  let wheeling = false;
   sky.onwheel = (ev) => {
     ev.preventDefault();
     const r = sky.getBoundingClientRect();
-    wheeling = true;
     zoomAt(ev.deltaY < 0 ? 1.15 : 1 / 1.15, ev.clientX - r.left, ev.clientY - r.top);
-    wheeling = false;
   };
   sky.onkeydown = (ev) => {
     ctx.pointerMovedSinceStarLock = true;
@@ -597,26 +651,29 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     if (
       !sky.matches(":focus-within") ||
       !(ev.target as HTMLElement).matches(":focus-visible") ||
-      !ctx.pointerMovedSinceStarLock
+      !ctx.pointerMovedSinceStarLock ||
+      ev.target === sky
     )
       return;
     const rect = (ev.target as HTMLElement).getBoundingClientRect();
     const frame = sky.getBoundingClientRect();
     if (
-      rect.right < frame.left ||
-      rect.left > frame.right ||
-      rect.top > frame.bottom ||
-      rect.bottom < frame.top
+      rect.left < frame.left + 4 ||
+      rect.right > frame.right - 4 ||
+      rect.top < frame.top + 4 ||
+      rect.bottom > frame.bottom - 4
     ) {
-      camera.x += frame.left + frame.width / 2 - rect.left - rect.width / 2;
-      camera.y += frame.top + frame.height / 2 - rect.top - rect.height / 2;
+      const x = (rect.left + rect.width / 2 - frame.left - camera.x) / camera.z;
+      const y = (rect.top + rect.height / 2 - frame.top - camera.y) / camera.z;
+      camera.z = zoom(camera.z * Math.min(1, (frame.width - 10) / rect.width, (frame.height - 10) / rect.height));
+      camera.x = frame.width / 2 - x * camera.z;
+      camera.y = frame.height / 2 - y * camera.z;
       apply(true);
     }
   });
   apply();
   const observer = new ResizeObserver(() => {
     if (!shell.isConnected) {
-      clearTimeout(cameraSaveTimer);
       observer.disconnect();
       return;
     }
