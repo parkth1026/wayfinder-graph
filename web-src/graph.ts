@@ -108,7 +108,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     requested ??
     (active && hits.has(active.iid) ? active : undefined) ??
     groups.find((g) => hits.has(g.root!.iid))?.root ??
-    data.nodes[0];
+    data.nodes[0] ?? groups[0]?.root;
   const shell = document.createElement("div");
   shell.className = "star-map-shell";
   shell.dataset.testid = "project-star-map";
@@ -119,7 +119,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     return;
   }
   const mode: Mode =
-    state.starMode ?? (requested || hits.size === 1 ? "path" : hits.size > 90 ? "goals" : "issues");
+    state.starMode ?? (requested || data.matchingCount === 1 ? "path" : data.matchingCount > 90 ? "goals" : "issues");
   shell.dataset.mode = mode;
   let selected = first;
   const focus = first.iid;
@@ -139,6 +139,12 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     ctx.pointerMovedSinceStarLock = false;
     ctx.save();
     ctx.persistHistory();
+    if ((data.groups && next !== "goals") || (data.focusIid !== null && state.starFocusIid !== data.focusIid) ||
+        (next === "path" && !hits.has(id))) {
+      shell.replaceChildren("正在查询关系…");
+      void ctx.refreshWorkspace();
+      return;
+    }
     renderProjectStarMap(ctx, data);
   };
   shell.innerHTML = `
@@ -197,9 +203,13 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
       : `前置 ${upstream.length}`;
     stats.textContent = `#${focus} · ${count} · 影响 ${path.after.size}${outsideCount}${path.cycle ? " · 依赖环" : ""}`;
     const initial = upstream.filter((id) => !byId.get(id)!.openBlockerIids.length);
-    const actionable = initial.filter((id) => !byId.get(id)!.unknownBlockerCount && !conflicts.has(id));
+    const incomplete = chain.filter((id) => byId.get(id)!.relationsIncomplete);
+    const actionable = initial.filter((id) => !byId.get(id)!.unknownBlockerCount &&
+      !byId.get(id)!.relationsIncomplete && !conflicts.has(id));
     const notes: string[] = [];
+    if (first.status === "closed") notes.push("已关闭，历史依赖见关系依据");
     if (disputed.length) notes.push(pretty(disputed) + " 来源冲突，请先核实关系依据");
+    if (incomplete.length) notes.push(pretty(incomplete) + " 关系待核实");
     if (path.cycle) notes.push("存在循环阻塞，请先检查关系依据");
     if (unknown.length) notes.push("前置未收录 · " + pretty(unknown));
     if (actionable.length)
@@ -210,9 +220,9 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
       );
     if (!notes.length) notes.push("未发现未关闭的直接前置");
     if (outside.length) notes.push("虚线边框为筛选外事项");
-    guide.textContent = notes.join("　·　");
+    guide.textContent = `#${focus} · ` + notes.join("　·　");
   } else {
-    stats.textContent = `${hits.size} 项命中 · ${groups.length} 个目标${outsideCount}`;
+    stats.textContent = `${data.matchingCount} 项命中 · ${groups.length} 个目标${outsideCount}`;
     guide.textContent =
       mode === "goals"
         ? "点击目标查看依赖与子项　·　进度按全部已收录子项计算"
@@ -280,7 +290,8 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
       };
       row.append(
         makePeer(edge.from),
-        " " + edgeVerb[edge.kind] + " ",
+        (edge.kind === "blocks" && (byId.get(edge.from)?.status === "closed" ||
+          byId.get(edge.to)?.status === "closed") ? " 历史 " : " ") + edgeVerb[edge.kind] + " ",
         makePeer(edge.to),
         " · " + origin[edge.source],
       );
@@ -318,7 +329,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     head.append(open);
     if (!path || n.iid !== focus)
       head.append(button("聚焦路径", () => change("path", n.iid), "star-pin"));
-    head.append(button("关系依据", () => showProof(n)));
+    if (!data.groups) head.append(button("关系依据", () => showProof(n)));
     const meta = document.createElement("div");
     meta.className = "star-hud-meta";
     const info = (str: string, cls = "") => {
@@ -330,6 +341,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     info(n.status === "closed" ? "已关闭" : "未关闭");
     if (!hits.has(n.iid)) info("筛选外", "star-outside");
     if (n.unknownBlockerCount) info("未收录/状态未知 ×" + n.unknownBlockerCount, "star-alert");
+    if (n.relationsIncomplete) info("关系待核实", "star-alert");
     if (n.openBlockerIids.length) info("blocked by " + pretty(n.openBlockerIids), "star-alert");
     if (n.openBlockingIids.length) info("blocks " + pretty(n.openBlockingIids), "star-info");
     if (n.parentIid) info("父单 #" + n.parentIid);
@@ -339,22 +351,26 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
 
   for (const { group, box } of tiles) {
     const goal = group.root;
-    const members = goal ? project.goals.get(goal.iid)!.members : group.members;
-    const blocked = members.filter((n) => n.status === "open" && n.openBlockerIids.length).length;
-    const closed = members.filter((n) => n.status === "closed").length;
-    const unknown = members.filter((n) => n.status === "open" && n.unknownBlockerCount).length;
+    const members = group.members;
+    const summary = data.groups?.[goal?.iid ?? 0];
+    const { total, blocked, closed, unknown } = goal?.progress ?? (summary ? { ...summary, total: goal ? 0 : summary.hits } : {
+      total: members.length,
+      blocked: members.filter((n) => n.status === "open" && n.openBlockerIids.length).length,
+      closed: members.filter((n) => n.status === "closed").length,
+      unknown: members.filter((n) => n.status === "open" && n.unknownBlockerCount).length,
+    });
     const card = button(
       "",
       () => (goal ? change("path", goal.iid) : change("issues", group.members[0].iid)),
       "star-card",
     );
-    const progress = members.length
-      ? `${goal ? "子项 " : ""}${closed}/${members.length} 完成 · ${blocked} 受阻${unknown ? " · " + unknown + " 未知" : ""}`
+    const progress = total
+      ? `${goal ? "子项 " : "命中 "}${closed}/${total} 已关闭 · ${blocked} 受阻${unknown ? " · " + unknown + " 未知" : ""}`
       : "暂无子项";
     const external = new Set(
-      members.flatMap((n) => n.openBlockerIids).filter((id) => project.owner.get(id) !== goal?.iid),
+      summary?.external ?? members.flatMap((n) => n.openBlockerIids).filter((id) => project.owner.get(id) !== goal?.iid),
     );
-    card.innerHTML = `<strong>${goal ? "◆ #" + goal.iid : "独立事项"} <small>${group.members.length + (goal && hits.has(goal.iid) ? 1 : 0)} 命中</small></strong>
+    card.innerHTML = `<strong>${goal ? "◆ #" + goal.iid : "独立事项"} <small>${summary?.hits ?? group.members.length + (goal && hits.has(goal.iid) ? 1 : 0)} 命中</small></strong>
       <span>${goal ? safe(goal.title) : "未归入目标的事项"}</span>
       <small>${progress}</small>`;
     if (external.size) {
@@ -375,7 +391,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
   tip.className = "star-popover";
   tip.hidden = true;
   sky.append(tip);
-  for (const [id, box] of positions) {
+  function mount(id: number, box: Box) {
     const n = byId.get(id)!;
     const outside = !hits.has(id);
     const b = button(
@@ -397,6 +413,10 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     b.classList.toggle("is-closed", n.status === "closed");
     b.classList.toggle("is-focus", !!path && id === focus);
     b.classList.toggle("is-blocked", n.openBlockerIids.length > 0);
+    b.classList.toggle("is-active", selected.iid === id);
+    b.dataset.active = String(selected.iid === id);
+    b.classList.toggle("is-neighbor", (incident.get(id) ?? []).some(e =>
+      e.from === selected.iid || e.to === selected.iid));
     if (outside) b.dataset.context = "outside";
     const glyph = n.isMapDiamond
       ? "◆"
@@ -456,7 +476,6 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     });
     stage.append(b);
   }
-  select(first);
   const height = sky.clientHeight || 440;
   function fit(): Camera {
     const z = zoom(Math.max(0.86, Math.min(1, (height - 10) / layout.h, (width - 10) / layout.w)));
@@ -472,8 +491,29 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     };
   }
   let camera = { ...(state.cameras[key] ?? fit()) };
+  const virtual = positions.size > 400;
+  function updateNodes() {
+    const margin = 86;
+    const top = -camera.y / camera.z - margin;
+    const bottom = (height - camera.y) / camera.z + margin;
+    const left = -camera.x / camera.z - margin;
+    const right = (width - camera.x) / camera.z + margin;
+    for (const [id, box] of positions) {
+      const mounted = buttons.get(id);
+      const visible = !virtual || (box.y + box.h / 2 >= top && box.y - box.h / 2 <= bottom &&
+        box.x + box.w / 2 >= left && box.x - box.w / 2 <= right);
+      if (visible && !mounted) mount(id, box);
+      if (!visible && mounted && mounted !== document.activeElement) {
+        buttons.delete(id);
+        mounted.remove();
+      }
+    }
+  }
+  updateNodes();
+  select(first);
   function apply(save = false) {
     tip.hidden = true;
+    if (virtual) updateNodes();
     stage.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.z})`;
     el("#starZoomLabel").textContent = Math.round(camera.z * 100) + "%";
     sky.dataset.zoom = String(camera.z);
@@ -484,8 +524,14 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
       state.cameras[key] = { ...camera };
       const keys = Object.keys(state.cameras);
       if (keys.length > 24) delete state.cameras[keys[0]];
-      ctx.save();
-      ctx.persistHistory();
+      if (cameraSaveTimer) clearTimeout(cameraSaveTimer);
+      const commitCamera = () => {
+        if (!shell.isConnected) return;
+        ctx.save();
+        ctx.persistHistory();
+      };
+      if (wheeling) cameraSaveTimer = window.setTimeout(commitCamera, 100);
+      else commitCamera();
     }
   }
   function zoomAt(factor: number, x = sky.clientWidth / 2, y = sky.clientHeight / 2) {
@@ -501,10 +547,14 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     camera = fit();
     apply(true);
   };
+  let cameraSaveTimer = 0;
+  let wheeling = false;
   sky.onwheel = (ev) => {
     ev.preventDefault();
     const r = sky.getBoundingClientRect();
+    wheeling = true;
     zoomAt(ev.deltaY < 0 ? 1.15 : 1 / 1.15, ev.clientX - r.left, ev.clientY - r.top);
+    wheeling = false;
   };
   sky.onkeydown = (ev) => {
     ctx.pointerMovedSinceStarLock = true;
@@ -566,6 +616,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
   apply();
   const observer = new ResizeObserver(() => {
     if (!shell.isConnected) {
+      clearTimeout(cameraSaveTimer);
       observer.disconnect();
       return;
     }

@@ -9,6 +9,7 @@ import type {
   IssueNavGroupDto,
   IssueNavigationDto,
   IssueNavPeerDto,
+  IssueReaderQueryData,
   NormalizedSharedFilter,
   Platform,
   PrimaryIssueStatus,
@@ -582,10 +583,10 @@ export function buildDomainGraph(project: DomainProjectInput): DomainGraph {
     const outBlk = (outgoingBlocks.get(iid) ?? []).sort((a, b) => a.to - b.to);
     const rels = (incidentRelates.get(iid) ?? []).sort((a, b) => (a.from - b.from) || (a.to - b.to));
 
-    const openBlockerIids = inBlk
+    const openBlockerIids = item.status === "closed" ? [] : inBlk
       .map((e) => e.from)
       .filter((fromId) => rawById.get(fromId)?.status === "open");
-    const openBlockingIids = outBlk
+    const openBlockingIids = item.status === "closed" ? [] : outBlk
       .map((e) => e.to)
       .filter((toId) => rawById.get(toId)?.status === "open");
 
@@ -721,7 +722,6 @@ export function parseSharedFilterInput(
 
 type Decision = NonNullable<BillboardNodeDto["decision"]> & {
   recent: boolean;
-  match: BillboardNodeDto["match"];
 };
 
 function normalizeOwner(owner: string): string {
@@ -764,7 +764,7 @@ function isAction(issue: ResolvedDomainIssue, decision: Decision, action: Decisi
 
 // Compute on all committed issues before filtering. Closed intermediates break an active
 // dependency path. A diamond contributes each reachable downstream issue only once.
-function projectDecisions(graph: DomainGraph, filters: NormalizedSharedFilter) {
+function projectDecisions(graph: DomainGraph) {
   const decisions = new Map<number, Decision>();
   const items = [...graph.issuesById.values()];
   const latest = items.reduce((t, it) => Math.max(t, Date.parse(it.input.updatedAt ?? "") || 0), 0);
@@ -790,16 +790,16 @@ function projectDecisions(graph: DomainGraph, filters: NormalizedSharedFilter) {
       }
     }
     const cycle = downstream.delete(iid);
-    const human = item.triageLabels.includes("ready-for-human") || item.wayfinderKind === "grilling";
+    const human = status === "open" &&
+      (item.triageLabels.includes("ready-for-human") || item.wayfinderKind === "grilling");
     const uncertain = !!(item.unknownBlockers.length || item.conflicts.length || item.input.relationsIncomplete);
-    const progress = item.childIids.length ? { total: 0, closed: 0, blocked: 0, ready: 0 } : null;
+    const progress = item.childIids.length ? { total: 0, closed: 0, blocked: 0, ready: 0, unknown: 0 } : null;
     const timestamp = Date.parse(updatedAt ?? "");
     decisions.set(iid, {
       impact: downstream.size, cycle, human, uncertain, progress, ready: false,
       activity: Number.isFinite(timestamp) ? { iid, updatedAt: new Date(timestamp).toISOString() } : null,
       topBlocker: null, map: null,
       recent: Boolean(latest && updatedAt && Date.parse(updatedAt) >= latest - 7 * 86400000),
-      match: searchHit(item.input, filters),
     });
     if (downstream.size > (overview.topBlocker?.count ?? 0)) {
       overview.topBlocker = { iid, title, count: downstream.size };
@@ -832,6 +832,7 @@ function projectDecisions(graph: DomainGraph, filters: NormalizedSharedFilter) {
     rollup.closed += Number(!open) + (p?.closed ?? 0);
     rollup.blocked += Number(open && item.openBlockerIids.length > 0) + (p?.blocked ?? 0);
     rollup.ready += Number(d.ready) + (p?.ready ?? 0);
+    rollup.unknown += Number(open && item.unknownBlockers.length > 0) + (p?.unknown ?? 0);
     if (d.impact > (parent.topBlocker?.count ?? 0)) {
       parent.topBlocker = { iid: item.input.iid, title: item.input.title, count: d.impact };
     }
@@ -873,18 +874,53 @@ function matchesSharedFilter(
     if (!ok) return false;
   }
 
-  if (filter.q && !decision.match) return false;
-
   return true;
+}
+
+type FilterInput = SharedIssueFilterInput | Record<string, unknown>;
+
+function selectIssues(graph: DomainGraph, filters: NormalizedSharedFilter, index: ReturnType<typeof projectDecisions>) {
+  const hitSet = new Set<number>();
+  const matches = new Map<number, BillboardNodeDto["match"]>();
+  const candidates = /^#?\d+$/.test(filters.q) ? [Number(filters.q.replace("#", ""))] : graph.orderedIids;
+  for (const iid of candidates) {
+    const resolved = graph.issuesById.get(iid);
+    if (!resolved || !matchesSharedFilter(graph, resolved, filters, index.decisions.get(iid)!)) continue;
+    if (filters.q) {
+      const match = searchHit(resolved.input, filters);
+      if (!match) continue;
+      matches.set(iid, match);
+    }
+    hitSet.add(iid);
+  }
+  return { ...index, filters, hitSet, matches };
+}
+
+// A selector lives for one committed graph. Keep just the most recent selection,
+// never a collection of user search strings or serialized responses.
+export function createIssueSelector(graph: DomainGraph) {
+  let index: ReturnType<typeof projectDecisions> | undefined;
+  let previous: ReturnType<typeof selectIssues> | undefined;
+  let key: string;
+  return (raw: FilterInput) => {
+    const filters = parseSharedFilterInput(raw);
+    const nextKey = JSON.stringify(filters);
+    if (!previous || nextKey !== key) {
+      index ??= projectDecisions(graph);
+      previous = selectIssues(graph, filters, index);
+      key = nextKey;
+    }
+    return previous;
+  };
 }
 
 /** Billboard 归属层级查询：跨全层级筛选，深层过滤生效时自动保留并展开通向命中子项的祖先路径。 */
 export function queryBillboard(
   graph: DomainGraph,
-  rawFilter: SharedIssueFilterInput | Record<string, unknown> = {},
+  rawFilter: FilterInput = {},
+  select = createIssueSelector(graph),
 ): BillboardQueryData {
-  const filters = parseSharedFilterInput(rawFilter);
-  const { overview, decisions } = projectDecisions(graph, filters);
+  const { filters, hitSet, matches, overview, decisions } = select(rawFilter);
   const hasDeepFilter = Boolean(
     filters.map !== "all" || filters.type !== "all" || filters.action !== "all" || filters.blocked !== "all" ||
     filters.q !== "" ||
@@ -893,14 +929,6 @@ export function queryBillboard(
       (filters.workflow !== null && graph.hasNativeWorkflow) ||
       filters.owner !== null,
   );
-
-  const hitSet = new Set<number>();
-  for (const iid of graph.orderedIids) {
-    const resolved = graph.issuesById.get(iid)!;
-    if (matchesSharedFilter(graph, resolved, filters, decisions.get(iid)!)) {
-      hitSet.add(iid);
-    }
-  }
 
   const ancestorSet = new Set<number>();
   for (const hitIid of hitSet) {
@@ -916,46 +944,15 @@ export function queryBillboard(
   const visibleSet = new Set<number>([...hitSet, ...(hasDeepFilter ? ancestorSet : [])]);
   // 若仅按状态过滤（无深层过滤），父事项未命中（如父已关闭而子仍开启）时子事项提升为可见根，绝不丢单。
   const visibleRoots: number[] = [];
-  const nodes: BillboardNodeDto[] = [];
-
-  for (const iid of graph.orderedIids) {
-    if (!visibleSet.has(iid)) continue;
+  const branches = new Map<number, number[]>();
+  for (const iid of visibleSet) {
     const item = graph.issuesById.get(iid)!;
-    const visibleParent =
-      item.parentIid !== null && visibleSet.has(item.parentIid) ? item.parentIid : null;
-    if (visibleParent === null) visibleRoots.push(iid);
-    const visibleChildren = item.childIids.filter((c) => visibleSet.has(c));
-    const isHit = hitSet.has(iid);
-
-    const { match, recent: _recent, ...decision } = decisions.get(iid)!;
-    if (item.wayfinderKind !== "map") delete decision.activity;
-    nodes.push({
-      decision,
-      match: isHit ? match : undefined,
-      iid,
-      title: item.input.title,
-      status: item.input.status,
-      workflowStatus: graph.hasNativeWorkflow ? item.input.workflowStatus : null,
-      tags: [...item.input.tags],
-      wayfinderKind: item.wayfinderKind,
-      triageLabels: [...item.triageLabels],
-      owner: item.input.owner,
-      updatedAt: item.input.updatedAt,
-      webUrl: item.input.webUrl,
-      parentIid: visibleParent,
-      parentSource: item.parentSource,
-      childIids: visibleChildren,
-      depth: item.depth,
-      isHit,
-      isAncestorContext: !isHit && ancestorSet.has(iid),
-      autoExpanded: hasDeepFilter && ancestorSet.has(iid) && visibleChildren.length > 0,
-      openBlockerIids: [...item.openBlockerIids],
-      openBlockingIids: [...item.openBlockingIids],
-      unknownBlockers: [...item.unknownBlockers],
-      conflicts: [...item.conflicts],
-    });
+    if (item.parentIid === null || !visibleSet.has(item.parentIid)) visibleRoots.push(iid);
+    else {
+      if (!branches.has(item.parentIid)) branches.set(item.parentIid, []);
+      branches.get(item.parentIid)!.push(iid);
+    }
   }
-
   const matchingIids = [...hitSet].sort((a, b) => a - b);
   const visibleIids = [...visibleSet].sort((a, b) => a - b);
 
@@ -971,7 +968,7 @@ export function queryBillboard(
   // A hit buried in a subtree should lift its ancestor above body-only matches.
   const ranks = new Map<number, number>();
   if (filters.q) for (const iid of hitSet) {
-    const source = decisions.get(iid)!.match?.source;
+    const source = matches.get(iid)?.source;
     const rank = source === "标题" || source === "编号" ? 0 : source === "正文" ? 2 : 1;
     let id: number | null = iid;
     while (id !== null && (ranks.get(id) ?? 3) > rank) {
@@ -981,17 +978,79 @@ export function queryBillboard(
   }
   const sortTree = (a: number, b: number) => (ranks.get(a) ?? 3) - (ranks.get(b) ?? 3) || order(a, b);
   visibleRoots.sort(sortTree);
-  for (const node of nodes) node.childIids.sort(sortTree);
-  nodes.sort((a,b) => {
+  for (const ids of branches.values()) ids.sort(sortTree);
+  const sorted = [...visibleSet].sort((a, b) => {
     if (filters.q && filters.sort === "updated") {
-      const primary = (n: BillboardNodeDto) => Number(n.match?.source === "标题" || n.match?.source === "编号");
-      return primary(b) - primary(a) || order(a.iid, b.iid);
+      const primary = (id: number) => Number(["标题", "编号"].includes(matches.get(id)?.source ?? ""));
+      return primary(b) - primary(a) || order(a, b);
     }
-    return order(a.iid, b.iid);
+    return order(a, b);
   });
-
+  const expanded = (iid: number) => hasDeepFilter && ancestorSet.has(iid) && branches.has(iid);
+  const maxRows = 300;
+  let selected = sorted;
+  let rowIndex: BillboardQueryData["rowIndex"];
+  if (rawFilter.rows != null && sorted.length > maxRows) {
+    const flat = sorted.filter(id => hitSet.has(id));
+    rowIndex = {
+      flat,
+      branches: [...branches].map(([iid, childIids]) => ({ iid, childIids, autoExpanded: expanded(iid) })),
+      goals: overview.maps.filter(({ iid }) => graph.issuesById.get(iid)!.input.status === "open")
+        .map(goal => ({ ...goal, decision: decisions.get(goal.iid) })),
+    };
+    if (rawFilter.rows === "flat") selected = flat.slice(0, maxRows);
+    else if (rawFilter.rows === "first") {
+      selected = [];
+      const pending = [...visibleRoots].reverse();
+      while (pending.length && selected.length < maxRows) {
+        const iid = pending.pop()!;
+        selected.push(iid);
+        if (expanded(iid)) {
+          const children = branches.get(iid)!;
+          for (let i = children.length - 1; i >= 0; --i) pending.push(children[i]);
+        }
+      }
+    } else {
+      selected = String(rawFilter.rows).split(",").map(Number);
+      if (selected.length > maxRows || selected.some(id => !Number.isSafeInteger(id) || !visibleSet.has(id))) {
+        throw new DomainValidationError("列表已变化，请重新查询。");
+      }
+    }
+  }
+  const nodes: BillboardNodeDto[] = selected.map(iid => {
+    const item = graph.issuesById.get(iid)!;
+    const isHit = hitSet.has(iid);
+    const { recent: _recent, ...decision } = decisions.get(iid)!;
+    if (item.wayfinderKind !== "map") delete decision.activity;
+    return {
+      decision,
+      match: matches.get(iid),
+      iid,
+      title: item.input.title,
+      status: item.input.status,
+      workflowStatus: graph.hasNativeWorkflow ? item.input.workflowStatus : null,
+      tags: [...item.input.tags],
+      wayfinderKind: item.wayfinderKind,
+      triageLabels: [...item.triageLabels],
+      owner: item.input.owner,
+      updatedAt: item.input.updatedAt,
+      webUrl: item.input.webUrl,
+      parentIid: item.parentIid !== null && visibleSet.has(item.parentIid) ? item.parentIid : null,
+      parentSource: item.parentSource,
+      childIids: branches.get(iid) ?? [],
+      depth: item.depth,
+      isHit,
+      isAncestorContext: !isHit && ancestorSet.has(iid),
+      autoExpanded: expanded(iid),
+      openBlockerIids: [...item.openBlockerIids],
+      openBlockingIids: [...item.openBlockingIids],
+      unknownBlockers: [...item.unknownBlockers],
+      conflicts: [...item.conflicts],
+    };
+  });
   return {
     overview,
+    rowIndex,
     filters,
     hasDeepFilter,
     hasNativeWorkflow: graph.hasNativeWorkflow,
@@ -1011,24 +1070,72 @@ export function queryBillboard(
 /** 项目级关系星图查询：与 Billboard 共用完全一致的命中集合，保留金色菱形 wayfinder:map。 */
 export function queryProjectStarMap(
   graph: DomainGraph,
-  rawFilter: SharedIssueFilterInput | Record<string, unknown> = {},
+  rawFilter: FilterInput = {},
+  select = createIssueSelector(graph),
 ): ProjectStarMapData {
-  const filters = parseSharedFilterInput(rawFilter);
-  const { decisions } = projectDecisions(graph, filters);
-  const matchingSet = new Set<number>();
-  for (const iid of graph.orderedIids) {
-    const resolved = graph.issuesById.get(iid)!;
-    if (matchesSharedFilter(graph, resolved, filters, decisions.get(iid)!)) {
-      matchingSet.add(iid);
+  const { filters, hitSet: matchingSet, decisions, overview } = select(rawFilter);
+  const focus = rawFilter.focus === undefined ? null : Number(rawFilter.focus);
+  if (focus !== null && (!Number.isSafeInteger(focus) || focus < 1)) throw new DomainValidationError("非法 focus 参数");
+  const focusIid = focus && graph.issuesById.has(focus) ? focus : null;
+  const compact = !focusIid && String(rawFilter.compact) === "true" && matchingSet.size > 90;
+  const groups: ProjectStarMapData["groups"] = compact ? {} : undefined;
+  const seeds = focusIid ? new Set([focusIid]) : compact ? new Set<number>() : matchingSet;
+  if (groups) {
+    const external = new Map<number, Set<number>>();
+    for (const iid of matchingSet) {
+      const item = graph.issuesById.get(iid)!;
+      const goal = item.wayfinderKind === "map" ? iid : decisions.get(iid)!.map ?? 0;
+      if (!groups[goal]) {
+        groups[goal] = { hits: 0, closed: 0, blocked: 0, unknown: 0, external: [] };
+        seeds.add(goal || iid);
+        external.set(goal, new Set());
+      }
+      const group = groups[goal];
+      group.hits++;
+      if (item.input.status === "closed") group.closed++;
+      else {
+        if (item.unknownBlockers.length) group.unknown++;
+        if (item.openBlockerIids.length) group.blocked++;
+        for (const peer of item.openBlockerIids) {
+          const owner = graph.issuesById.get(peer)?.wayfinderKind === "map" ? peer : decisions.get(peer)?.map ?? 0;
+          if (owner !== goal) external.get(goal)!.add(peer);
+        }
+      }
+    }
+    for (const [goal, ids] of external) groups[goal].external = [...ids];
+  }
+  const scope = new Set(seeds);
+  // Walk each direction separately so a shared ancestor or blocker never pulls
+  // all its unrelated children into a focused query.
+  for (const direction of compact ? [] : ["openBlockerIids", "openBlockingIids"] as const) {
+    const queue = new Set(seeds);
+    for (const iid of queue) {
+      const node = graph.issuesById.get(iid)!;
+      if (node.input.status !== "open") continue;
+      for (const peer of node[direction]) {
+        queue.add(peer);
+        scope.add(peer);
+      }
     }
   }
-
-  const matchingIids = [...matchingSet].sort((a, b) => a - b);
+  if (!compact) for (const iid of seeds) {
+    const node = graph.issuesById.get(iid)!;
+    for (const edge of [...node.blockedByEdges, ...node.blocksEdges, ...node.relatesEdges]) {
+      scope.add(edge.from);
+      scope.add(edge.to);
+    }
+    for (const child of node.childIids) scope.add(child);
+  }
+  if (!compact) for (const iid of scope) {
+    const parent = graph.issuesById.get(iid)!.parentIid;
+    if (parent !== null) scope.add(parent);
+  }
+  const matchingIids = [...scope].filter(id => matchingSet.has(id)).sort((a, b) => a - b);
   const nodes: StarMapNodeDto[] = [];
   const contextNodes: StarMapNodeDto[] = [];
   const unknownEndpoints: UnresolvedLocator[] = [];
 
-  for (const iid of graph.orderedIids) {
+  for (const iid of [...scope].sort((a, b) => a - b)) {
     const item = graph.issuesById.get(iid)!;
     (matchingSet.has(iid) ? nodes : contextNodes).push({
       iid,
@@ -1039,13 +1146,15 @@ export function queryProjectStarMap(
       wayfinderKind: item.wayfinderKind,
       triageLabels: [...item.triageLabels],
       isMapDiamond: item.wayfinderKind === "map",
+      map: decisions.get(iid)!.map,
+      relationsIncomplete: Boolean(item.input.relationsIncomplete),
+      progress: item.wayfinderKind === "map" ? decisions.get(iid)!.progress : undefined,
       parentIid: item.parentIid,
       openBlockerIids: [...item.openBlockerIids],
       openBlockingIids: [...item.openBlockingIids],
       unknownBlockerCount: item.unknownBlockers.length,
     });
 
-    if (!matchingSet.has(iid)) continue;
     for (const loc of [item.input.unknownParent, ...item.unknownBlockers, ...item.unknownBlocks, ...item.unknownRelates]) {
       if (!loc) continue;
       if (
@@ -1058,21 +1167,68 @@ export function queryProjectStarMap(
     }
   }
 
-  const edges = graph.allEdges.filter(
-    (edge) => matchingSet.has(edge.from) && matchingSet.has(edge.to),
-  );
-
+  const edges: StarMapEdgeDto[] = [];
+  const contextEdges: StarMapEdgeDto[] = [];
+  for (const edge of graph.allEdges) {
+    if (!scope.has(edge.from) || !scope.has(edge.to)) continue;
+    (matchingSet.has(edge.from) && matchingSet.has(edge.to) ? edges : contextEdges).push(edge);
+  }
   return {
-    filters,
+    filters, overview, focusIid, groups,
+    totalCount: graph.orderedIids.length,
+    matchingCount: matchingSet.size,
     hasNativeWorkflow: graph.hasNativeWorkflow,
-    matchingIids,
-    nodes,
-    edges,
-    contextNodes,
-    contextEdges: graph.allEdges.filter(e => !matchingSet.has(e.from) || !matchingSet.has(e.to)),
-    unknownEndpoints,
-    diagnostics: [...graph.diagnostics],
+    availableWorkflows: [...graph.availableWorkflows],
+    availableTags: [...graph.availableTags],
+    presetWayfinderTags: [...graph.presetWayfinderTags],
+    matchingIids, nodes, edges, contextNodes, contextEdges, unknownEndpoints,
+    diagnostics: graph.diagnostics.filter(d => scope.has(d.issueIid)),
   };
+}
+
+// Keep all reachable edges, including alternate routes. Only the illustrative
+// route needs a predecessor tree. Enumerating all paths can be exponential.
+export function queryDependencies(graph: DomainGraph, target: number): IssueReaderQueryData["dependencies"] {
+  const edges = new Set<StarMapEdgeDto>();
+  const members = new Set([target]);
+  const historical = graph.issuesById.get(target)!.input.status === "closed";
+  let cycle = false;
+  const traverse = (before: boolean) => {
+    const seen = new Map<number, number>([[target, target]]);
+    let last = target;
+    for (const iid of seen.keys()) {
+      const issue = graph.issuesById.get(iid)!;
+      if (iid !== target && issue.input.status !== "open") continue;
+      for (const edge of before ? issue.blockedByEdges : issue.blocksEdges) {
+        const peer = before ? edge.from : edge.to;
+        if (graph.issuesById.get(peer)?.input.status !== "open") continue;
+        edges.add(edge);
+        if (peer === target) cycle = true;
+        if (seen.has(peer)) continue;
+        members.add(peer);
+        seen.set(peer, iid);
+        last = peer;
+      }
+    }
+    const chain = [last];
+    while (last !== target) chain.push(last = seen.get(last)!);
+    return { count: historical ? 0 : seen.size - 1, example: before ? chain : chain.reverse() };
+  };
+  const before = traverse(true);
+  const after = traverse(false);
+  const incomplete: number[] = [];
+  const unknown: IssueReaderQueryData["dependencies"]["unknown"] = [];
+  const diagnostics: RelationConflictDiagnostic[] = [];
+  for (const iid of members) {
+    const item = graph.issuesById.get(iid)!;
+    if (item.input.relationsIncomplete) incomplete.push(iid);
+    if (iid !== target) {
+      diagnostics.push(...item.conflicts);
+      for (const locator of item.unknownBlockers) unknown.push({ iid, direction: "blocked by", locator });
+    }
+    for (const locator of item.unknownBlocks) unknown.push({ iid, direction: "blocks", locator });
+  }
+  return { before, after, edges: [...edges], diagnostics, incomplete, unknown, cycle };
 }
 
 function toNavPeer(

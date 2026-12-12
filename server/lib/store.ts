@@ -184,6 +184,10 @@ export class ProjectStore {
     return this.data.revision;
   }
 
+  get commitSerial(): number { return this.serial; }
+
+  get accessContext(): Readonly<AccessContextRef> { return this.partition.accessContext; }
+
   get lastSuccessAt(): string | null {
     return this.data.lastSuccessAt;
   }

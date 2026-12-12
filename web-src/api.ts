@@ -136,6 +136,9 @@ function queryString(params: Record<string, unknown>): string {
 
 function sharedFilterQuery(params: SharedIssueFilterInput = {}): string {
   return queryString({
+    focus: params.focus,
+    rows: params.rows,
+    compact: params.compact,
     type: params.type,
     blocked: params.blocked,
     map: params.map,

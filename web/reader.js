@@ -385,6 +385,15 @@ function relationEvidence(peer) {
     details.append(summary, evidence);
     return details;
 }
+function offlineReader(ctx) {
+    return !navigator.onLine || ctx.offline || !!ctx.backendDropped || !!ctx.offlineSnapshot;
+}
+const updateFreshness = new WeakMap();
+export function refreshReaderStatus() {
+    const element = document.querySelector("#reader[open] .resource-state-strip, #reader[open] .prompt-text");
+    if (element)
+        updateFreshness.get(element)?.();
+}
 function readingVerdict(data) {
     const { blockedBy, blocks, children, diagnostics } = data.navigation;
     const facts = [];
@@ -394,10 +403,12 @@ function readingVerdict(data) {
         facts.push(`${blockedBy.closed.length} 个前置已关闭`);
     if (blockedBy.unknown.length)
         facts.push(`${blockedBy.unknown.length} 个前置状态未知`);
-    if (blocks.open.length)
+    if (data.issue.status === "closed")
+        facts.push("已关闭，历史依赖不计当前影响");
+    else if (blocks.open.length)
         facts.push(`直接影响 ${blocks.open.length} 个未关闭事项`);
     if (children.total)
-        facts.push(`子项已关闭 ${children.closed.length}/${children.total}`);
+        facts.push(`已收录后代已关闭 ${children.closed.length}/${children.total}`);
     const relations = data.subResources.relations;
     if (relations.coverage !== "complete" || !relations.available || relations.permissionState !== "verified") {
         facts.push("关系尚未完整核对");
@@ -790,57 +801,32 @@ function describeSource(source) {
         return `${label}（未附原始依据）`;
     return source.evidence.includes(label) ? source.evidence : `${label} · ${source.evidence}`;
 }
-async function appendPathEvidence(ctx, data, lines) {
-    const id = data.issue.iid;
-    const { blockedBy, blocks } = data.navigation;
-    const paths = [];
-    const edges = new Map();
-    const key = (from, to) => `#${from} → #${to}`;
-    const members = new Set();
-    for (const peer of blockedBy.open) {
-        for (const before of peer.openBlockerIids) {
-            paths.push(`间接前置：${key(before, peer.iid)} → #${id}`);
-            edges.set(key(before, peer.iid), null);
-            edges.set(key(peer.iid, id), peer);
-            members.add(before);
-            members.add(peer.iid);
-        }
-        if (peer.unknownBlockerCount)
-            lines.push(`#${peer.iid} 的未知前置：${peer.unknownBlockerCount} 个`);
-    }
-    for (const peer of blocks.open) {
-        for (const after of peer.openBlockingIids) {
-            paths.push(`间接影响：${key(id, peer.iid)} → #${after}`);
-            edges.set(key(id, peer.iid), peer);
-            edges.set(key(peer.iid, after), null);
-            members.add(peer.iid);
-            members.add(after);
-        }
-    }
-    if (!paths.length)
+function appendPathEvidence(data, lines) {
+    const path = data.dependencies;
+    if (!path) {
+        lines.push("当前快照缺少路径依据，请重新加载后核对。");
         return;
-    lines.push("", "## 间接路径（→ 表示 blocks）", ...paths);
-    const project = ctx.state.projectId;
-    if (project != null) {
-        try {
-            const map = ctx.data?.starMap ?? await ctx.api.starMap(project, { status: "all" });
-            for (const edge of [...map.data.edges, ...(map.data.contextEdges ?? [])]) {
-                const pair = key(edge.from, edge.to);
-                if (edge.kind === "blocks" && edges.get(pair) === null)
-                    edges.set(pair, edge);
-            }
-            for (const diagnostic of map.data.diagnostics) {
-                if (diagnostic.issueIid !== id && members.has(diagnostic.issueIid)) {
-                    lines.push(`#${diagnostic.issueIid} 关系需核对：${diagnostic.message}`);
-                }
-            }
-        }
-        catch {
-            lines.push("项目关系图暂不可用，间接路径请回到原单核对。");
-        }
     }
-    for (const [pair, source] of edges) {
-        lines.push(`${pair} · ${source ? describeSource(source) : "依据缺失，请核对原单"}`);
+    lines.push("", "## 间接路径（→ 表示 blocks）", `范围：本项目已收录的未关闭事项，含筛选外。按编号去重，前置 ${path.before.count} 项，影响 ${path.after.count} 项。`);
+    const historical = data.issue.status === "closed";
+    if (historical)
+        lines.push("以下历史路径从已关闭目标向未关闭相邻事项追溯，不计入当前前置和影响。");
+    if (path.cycle)
+        lines.push("目标处于依赖环，请核对各条边。");
+    if (path.incomplete.length)
+        lines.push(`关系尚未完整核对：${path.incomplete.map(id => "#" + id).join("、")}`);
+    for (const d of path.diagnostics)
+        lines.push(`#${d.issueIid} 关系需核对：${d.message}`);
+    for (const { iid, direction, locator } of path.unknown) {
+        lines.push(`#${iid} ${direction} ${locator.projectLocator}#${locator.displayNumber} 状态未知 · ${locator.evidence}`);
+    }
+    for (const [label, route] of [["前置", path.before], ["影响", path.after]]) {
+        if (route.example.length > 2)
+            lines.push(`间接${label}示例：${route.example.map(id => "#" + id).join(" → ")}`);
+    }
+    lines.push(`${historical ? "历史" : "开放"}依赖依据（共 ${path.edges.length} 条，含多路径）`);
+    for (const edge of path.edges) {
+        lines.push(`#${edge.from} → #${edge.to} · ${describeSource(edge)}`);
     }
 }
 async function buildPromptSection(ctx, reader, currentData) {
@@ -928,10 +914,11 @@ async function buildPromptSection(ctx, reader, currentData) {
     const { parent, blockedBy, blocks, diagnostics } = targetData.navigation;
     if (parent)
         lines.push(`所属父单：${describe(parent)}`);
+    const prefix = targetData.issue.status === "closed" ? "历史 " : "";
     for (const p of blockedBy.open)
-        lines.push(`blocked by ${describe(p)}`);
+        lines.push(`${prefix}blocked by ${describe(p)}`);
     for (const p of blocks.open)
-        lines.push(`blocks ${describe(p)}`);
+        lines.push(`${prefix}blocks ${describe(p)}`);
     for (const p of blockedBy.closed)
         lines.push(`已关闭前置：${describe(p)}`);
     for (const p of blocks.closed)
@@ -942,7 +929,7 @@ async function buildPromptSection(ctx, reader, currentData) {
     for (const d of diagnostics)
         lines.push(`关系需核对：${d.message}`);
     if (evidenceCheck.checked)
-        await appendPathEvidence(ctx, targetData, lines);
+        appendPathEvidence(targetData, lines);
     lines.push("", "## 正文", targetData.issue.body || "（无正文）");
     if (reader.includeComments) {
         lines.push("", "## 当前Issue讨论");
@@ -956,13 +943,23 @@ async function buildPromptSection(ctx, reader, currentData) {
             lines.push(`- ${c.author || "匿名"} (${c.createdAt}): ${c.body}`);
         }
     }
-    const payload = lines.join("\n");
+    const payload = () => {
+        const warning = offlineReader(ctx) || targetData.subResources.body.refreshState === "offline"
+            ? "离线快照，内容可能过期。请联网后再核对。\n"
+            : ctx.pendingChanges ? "有更新待应用，请先核对当前版本。\n" : "";
+        return warning + lines.join("\n");
+    };
     const textarea = document.createElement("textarea");
     textarea.className = "prompt-text";
     textarea.setAttribute("aria-label", "交接内容预览");
     textarea.readOnly = true;
     textarea.rows = 12;
-    textarea.value = payload;
+    textarea.value = payload();
+    updateFreshness.set(textarea, () => {
+        const text = payload();
+        if (textarea.value !== text)
+            textarea.value = text;
+    });
     panel.append(textarea);
     const actionRow = document.createElement("div");
     actionRow.className = "row";
@@ -973,7 +970,7 @@ async function buildPromptSection(ctx, reader, currentData) {
     copyBtn.textContent = "复制 prompt";
     copyBtn.onclick = async () => {
         try {
-            await navigator.clipboard.writeText(payload);
+            await navigator.clipboard.writeText(payload());
             const statusEl = maybeById("readerStatus");
             if (statusEl)
                 statusEl.textContent = "prompt 已复制";
@@ -1439,16 +1436,20 @@ export async function renderReader(ctx, options = {}) {
     const rsStrip = document.createElement("div");
     rsStrip.className = "resource-state-strip";
     rsStrip.dataset.testid = "resource-state-strip";
-    const bodyChip = document.createElement("span");
-    bodyChip.className = "rs-chip";
-    bodyChip.textContent = formatResourceStateSummary("正文", data.subResources.body);
-    const relChip = document.createElement("span");
-    relChip.className = "rs-chip";
-    relChip.textContent = formatResourceStateSummary("关系", data.subResources.relations);
-    const cmtChip = document.createElement("span");
-    cmtChip.className = "rs-chip";
-    cmtChip.textContent = formatResourceStateSummary("讨论", data.subResources.comments);
-    rsStrip.append(bodyChip, relChip, cmtChip);
+    const updateStrip = () => {
+        rsStrip.replaceChildren();
+        for (const [label, key] of [["正文", "body"], ["关系", "relations"], ["讨论", "comments"]]) {
+            const resource = data.subResources[key];
+            const chip = document.createElement("span");
+            chip.className = "rs-chip";
+            chip.textContent = formatResourceStateSummary(label, offlineReader(ctx) ? { ...resource, refreshState: "offline" } : resource);
+            chip.title = [`检查时间 ${resource.lastCheckedAt ?? "未知"}`, `更新时间 ${resource.lastChangedAt ?? "未知"}`,
+                resource.deferredReason, resource.error?.message].filter(Boolean).join(" · ");
+            rsStrip.append(chip);
+        }
+    };
+    updateStrip();
+    updateFreshness.set(rsStrip, updateStrip);
     bodyEl.append(rsStrip);
     // 顶部 Issue 导航（替代单票局部图）
     bodyEl.append(buildIssueNavigationSection(ctx, reader, data));

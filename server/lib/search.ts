@@ -2,7 +2,7 @@
 // 筛选删掉的不从图解释中消失（图保留上下文，由 graph.ts 单独处理）。
 import type { IssueEntry } from "./model.ts";
 import { queryBillboard } from "../domain/kernel.ts";
-import { projectGraph, toBoundaryApiError } from "./query-service.ts";
+import { projectQueries, toBoundaryApiError } from "./query-service.ts";
 import type { IssueRow, ProjectRecord } from "../../shared/types.ts";
 import type { ProjectStore } from "./store.ts";
 
@@ -40,14 +40,14 @@ function matchingRows(
   params: SearchParams,
   project: ProjectRecord | null,
 ) {
-  const graph = projectGraph(store, project, project?.platform ?? "gitlab");
+  const { graph, select } = projectQueries(store, project, project?.platform ?? "gitlab");
   try {
     return queryBillboard(graph, {
       ...params,
       status: params.state || "all",
       tagMatch: params.tagMatch || "all",
       owner: params.owner === "@me" ? identityUsername : params.owner,
-    }).nodes.filter(node => node.isHit);
+    }, select).nodes.filter(node => node.isHit);
   } catch (error) {
     throw toBoundaryApiError(error);
   }

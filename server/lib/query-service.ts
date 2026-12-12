@@ -18,9 +18,11 @@ import type {
 } from "../../shared/types.ts";
 import {
   buildDomainGraph,
+  createIssueSelector,
   deriveCapabilityMatrix,
   DomainValidationError,
   queryBillboard,
+  queryDependencies,
   queryIssueNavigation,
   queryProjectStarMap,
 } from "../domain/kernel.ts";
@@ -256,7 +258,7 @@ export function fromProjectStore(
 
     return {
       iid: entry.iid,
-      relationsIncomplete: !entry.linksFetchedAtKey || entry.linksFetchedAtKey !== entry.updatedAt,
+      relationsIncomplete: !!entry.linksError || !entry.linksFetchedAtKey || entry.linksFetchedAtKey !== entry.updatedAt,
       title: entry.title,
       status: entry.state === "closed" ? "closed" : "open",
       workflowStatus: entry.workflowStatus ?? null,
@@ -404,8 +406,23 @@ export class IssueSubresourceRefresher {
   }
 }
 
-export function projectGraph(store: ProjectStore, project: ProjectRecord | null, platform: Platform) {
-  return buildDomainGraph(fromProjectStore(store, project, platform));
+const projections = new WeakMap<ProjectStore, {
+  key: string;
+  snapshot: ProjectStore["data"];
+  graph: ReturnType<typeof buildDomainGraph>;
+  select: ReturnType<typeof createIssueSelector>;
+}>();
+
+export function projectQueries(store: ProjectStore, project: ProjectRecord | null, platform: Platform,
+  access: AccessContextRef = store.accessContext) {
+  const key = JSON.stringify([access, platform, store.projectId, project?.path, project?.webUrl,
+    store.commitSerial, store.revision, store.lastSuccessAt]);
+  const cached = projections.get(store);
+  if (cached && !store.dirty && cached.key === key && cached.snapshot === store.data) return cached;
+  const graph = buildDomainGraph(fromProjectStore(store, project, platform));
+  const result = { graph, select: createIssueSelector(graph), key, snapshot: store.data };
+  if (!store.dirty) projections.set(store, result);
+  return result;
 }
 
 export function executeBillboardQuery(params: {
@@ -416,15 +433,16 @@ export function executeBillboardQuery(params: {
   serviceEpoch: number;
   rawQuery: Record<string, string>;
 }): QueryEnvelope<BillboardQueryData> {
-  const graph = projectGraph(params.store, params.project, params.platform);
-  const data = queryBillboard(graph, params.rawQuery);
+  const { graph, select } = projectQueries(params.store, params.project, params.platform, params.accessContext);
+  const data = queryBillboard(graph, params.rawQuery, select);
   const resourceState = deriveSnapshotResourceState(params.store);
-  const resourceKey = `project:${params.store.projectId}:billboard:${JSON.stringify(data.filters)}`;
+  const resourceKey = `project:${params.store.projectId}:billboard:${JSON.stringify([data.filters, params.rawQuery.rows])}`;
 
   return {
     contractVersion: "v2",
     accessContext: params.accessContext,
     serviceEpoch: params.serviceEpoch,
+    commitSerial: params.store.commitSerial,
     revision: params.store.revision,
     resourceKey,
     resourceState,
@@ -441,15 +459,16 @@ export function executeProjectStarMapQuery(params: {
   serviceEpoch: number;
   rawQuery: Record<string, string>;
 }): QueryEnvelope<ProjectStarMapData> {
-  const graph = projectGraph(params.store, params.project, params.platform);
-  const data = queryProjectStarMap(graph, params.rawQuery);
+  const { graph, select } = projectQueries(params.store, params.project, params.platform, params.accessContext);
+  const data = queryProjectStarMap(graph, params.rawQuery, select);
   const resourceState = deriveSnapshotResourceState(params.store);
-  const resourceKey = `project:${params.store.projectId}:star-map:${JSON.stringify(data.filters)}`;
+  const resourceKey = `project:${params.store.projectId}:star-map:${JSON.stringify([data.filters, data.focusIid, !!data.groups])}`;
 
   return {
     contractVersion: "v2",
     accessContext: params.accessContext,
     serviceEpoch: params.serviceEpoch,
+    commitSerial: params.store.commitSerial,
     revision: params.store.revision,
     resourceKey,
     resourceState,
@@ -471,7 +490,7 @@ export function executeIssueReaderQuery(params: {
   const entry = params.store.issue(params.iid);
   if (!entry) return null;
 
-  const graph = projectGraph(params.store, params.project, params.platform);
+  const { graph } = projectQueries(params.store, params.project, params.platform, params.accessContext);
   const resolved = graph.issuesById.get(params.iid)!;
   const navigation = queryIssueNavigation(graph, params.iid, { tag: params.navTag ?? null })!;
   const baseState = deriveSnapshotResourceState(params.store);
@@ -531,6 +550,7 @@ export function executeIssueReaderQuery(params: {
     contractVersion: "v2",
     accessContext: params.accessContext,
     serviceEpoch: params.serviceEpoch,
+    commitSerial: params.store.commitSerial,
     revision: params.store.revision,
     resourceKey: `project:${params.store.projectId}:issue:${params.iid}`,
     resourceState: bodyState,
@@ -554,6 +574,7 @@ export function executeIssueReaderQuery(params: {
         unknownBlockers: [...resolved.unknownBlockers],
       },
       comments,
+      dependencies: queryDependencies(graph, params.iid),
       commentsCount: entry.notes !== null ? entry.notes.length : entry.notesCount,
       navigation,
       subResources: {

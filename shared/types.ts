@@ -64,6 +64,7 @@ export interface ConnectionEntry {
 
 /** GET /api/hub/connections 条目（hub 首屏与反代形态的切换对话框，api-mock §1a）。 */
 export interface HubConnectionCard {
+  credentialAccount?: string;
   connectionId: string;
   platform: string;
   host: string;
@@ -446,6 +447,7 @@ export interface RefreshHandle {
 }
 
 export interface QueryEnvelope<T> {
+  commitSerial?: number;
   contractVersion: "v2";
   accessContext: AccessContextRef;
   serviceEpoch: number;
@@ -459,6 +461,9 @@ export interface QueryEnvelope<T> {
 export type DecisionView = "ready" | "impact" | "human" | "recent" | "cycle" | "uncertain" | "blocked";
 
 export interface SharedIssueFilterInput {
+  focus?: number;
+  rows?: "first" | "flat" | number[];
+  compact?: boolean;
   type?: string;
   map?: string;
   blocked?: string;
@@ -497,7 +502,7 @@ export interface BillboardNodeDto {
     uncertain: boolean;
     ready: boolean;
     human: boolean;
-    progress: { total: number; closed: number; blocked: number; ready: number } | null;
+    progress: { total: number; closed: number; blocked: number; ready: number; unknown: number } | null;
     /** Latest known update across the goal and all descendants. Null if dates are incomplete. */
     activity?: { iid: number; updatedAt: string } | null;
     topBlocker: { iid: number; title: string; count: number } | null;
@@ -531,6 +536,11 @@ export interface BillboardNodeDto {
 }
 
 export interface BillboardQueryData {
+  rowIndex?: {
+    flat: number[];
+    branches: Pick<BillboardNodeDto, "iid" | "childIids" | "autoExpanded">[];
+    goals: Pick<BillboardNodeDto, "iid" | "title" | "decision">[];
+  };
   overview?: {
     open: number;
     targets: number;
@@ -556,6 +566,9 @@ export interface BillboardQueryData {
 }
 
 export interface StarMapNodeDto {
+  map: number | null;
+  relationsIncomplete: boolean;
+  progress?: NonNullable<BillboardNodeDto["decision"]>["progress"];
   iid: number;
   title: string;
   status: PrimaryIssueStatus;
@@ -579,7 +592,17 @@ export interface StarMapEdgeDto {
   evidence: string;
 }
 
-export interface ProjectStarMapData {
+export interface ProjectStarMapData extends Pick<BillboardQueryData,
+  "totalCount" | "overview" | "availableTags" | "availableWorkflows" | "presetWayfinderTags"> {
+  groups?: Record<number, {
+    hits: number;
+    external: number[];
+    closed: number;
+    blocked: number;
+    unknown: number;
+  }>;
+  focusIid: number | null;
+  matchingCount: number;
   contextNodes?: StarMapNodeDto[];
   contextEdges?: StarMapEdgeDto[];
   filters: NormalizedSharedFilter;
@@ -670,6 +693,15 @@ export interface CommentItemDto {
 }
 
 export interface IssueReaderQueryData {
+  dependencies: {
+    before: { count: number; example: number[] };
+    after: { count: number; example: number[] };
+    edges: StarMapEdgeDto[];
+    diagnostics: RelationConflictDiagnostic[];
+    incomplete: number[];
+    unknown: { iid: number; direction: "blocks" | "blocked by"; locator: UnresolvedLocator }[];
+    cycle: boolean;
+  };
   issue: {
     iid: number;
     title: string;

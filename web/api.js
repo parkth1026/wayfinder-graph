@@ -90,6 +90,9 @@ function queryString(params) {
 }
 function sharedFilterQuery(params = {}) {
     return queryString({
+        focus: params.focus,
+        rows: params.rows,
+        compact: params.compact,
         type: params.type,
         blocked: params.blocked,
         map: params.map,

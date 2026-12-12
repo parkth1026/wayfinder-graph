@@ -63,7 +63,7 @@ export function indexProject(data) {
     const goals = new Map();
     const independent = [];
     for (const node of byId.values()) {
-        const goal = node.isMapDiamond ? node : ancestry(node).find((n) => n.isMapDiamond);
+        const goal = node.isMapDiamond ? node : node.map == null ? undefined : byId.get(node.map);
         if (!goal) {
             if (hits.has(node.iid))
                 independent.push(node);
@@ -80,8 +80,9 @@ export function indexProject(data) {
         root,
         members: members.filter((n) => hits.has(n.iid)),
     }))
-        .filter((g) => g.members.length || hits.has(g.root.iid))
-        .sort((a, b) => b.members.length - a.members.length || a.root.iid - b.root.iid);
+        .filter((g) => data.groups?.[g.root.iid] || g.members.length || hits.has(g.root.iid))
+        .sort((a, b) => (data.groups?.[b.root.iid]?.hits ?? b.members.length) -
+        (data.groups?.[a.root.iid]?.hits ?? a.members.length) || a.root.iid - b.root.iid);
     return { hits, byId, edges, incident, ancestry, owner, goals, groups, independent };
 }
 export function dependencyPath(project, target) {

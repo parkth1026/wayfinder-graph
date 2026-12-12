@@ -9,8 +9,9 @@ import { clearWriteIntents } from "./write-intent.js";
 import { wireCreate } from "./create.js";
 import { wireQuickActions } from "./shell.js";
 import { connectEvents, disconnectEvents } from "./events.js";
+import { mountBillboardRows } from "./billboard.js";
 import { renderProjectStarMap } from "./graph.js";
-import { openReader, popOrCloseReader, renderReader, returnToWorkspaceFromReader, syncReaderDialogPresentation, upgradePreviewToFullPage, } from "./reader.js";
+import { openReader, popOrCloseReader, renderReader, refreshReaderStatus, returnToWorkspaceFromReader, syncReaderDialogPresentation, upgradePreviewToFullPage, } from "./reader.js";
 import { byId, classifyTagVisual, createButton, createTagBadge, errorText, labelPlatform, maybeById, normalizeError, shortTime, } from "./dom.js";
 const STORAGE_KEY = connectionId
     ? `graph-window-state-v2:${connectionId}`
@@ -178,8 +179,9 @@ function applyRoute() {
         updateFilter(state.filters, "sort", sort);
     if (explicitView) {
         state.view = normalizeView(explicitView);
-        // 显式指定一级视图（如 ?view=graph）且未带 issue/show 时，清除上次遗留的全屏阅读态
-        if (!route.has("issue") && !route.has("show")) {
+        const navigation = performance.getEntriesByType("navigation")[0];
+        const restorePreview = navigation?.type === "reload" && state.reader?.mode === "preview";
+        if (!restorePreview && !route.has("issue") && !route.has("show")) {
             state.reader = null;
         }
     }
@@ -294,6 +296,10 @@ function onFilterMutated(debounce = false) {
         void refreshData();
 }
 // ── 数据刷新（缓存优先 v2 接口 + epoch 守卫）──
+function sameSnapshot(a, b) {
+    return a.revision === b.revision && a.serviceEpoch === b.serviceEpoch && a.commitSerial === b.commitSerial &&
+        a.resourceState.lastCheckedAt === b.resourceState.lastCheckedAt && accessKey(a.accessContext) === accessKey(b.accessContext);
+}
 async function refreshData(reason = "refresh") {
     if (!state.projectId) {
         renderNoProject();
@@ -306,46 +312,55 @@ async function refreshData(reason = "refresh") {
     const { signal } = queryController;
     try {
         const sharedParams = buildSharedFilterParams(state);
-        const queryKey = JSON.stringify(sharedParams);
+        const queryKey = JSON.stringify([accessKey(ctx.backendInfo?.accessContext), projectId, sharedParams]);
         const reusable = reason === "navigate" && ctx.data?.queryKey === queryKey && !ctx.pendingChanges
             ? ctx.data : null;
-        const [board, starMapEnv] = await Promise.all([
-            reusable?.billboard ?? api.billboard(projectId, sharedParams, signal),
-            state.view === "graph"
-                ? reusable?.starMap ?? api.starMap(projectId, sharedParams, signal) : undefined,
-        ]);
+        const focus = state.starFocusIid ?? undefined;
+        const graph = state.view === "graph";
+        let starMap = reusable?.starMap;
+        let billboard = reusable?.billboard;
+        if (graph && (!starMap || starMap.data.focusIid !== (focus ?? null))) {
+            const compact = state.starMode !== "issues" && state.starMode !== "path";
+            starMap = await api.starMap(projectId, { ...sharedParams, focus, compact }, signal);
+        }
+        else if (!graph && !billboard) {
+            const flat = state.flat ?? (sharedParams.action === "impact" || sharedParams.action === "recent");
+            billboard = await api.billboard(projectId, { ...sharedParams, rows: flat ? "flat" : "first" }, signal);
+        }
         if (myEpoch !== ctx.epoch)
             return;
-        const consistent = (candidate) => !starMapEnv ||
-            (candidate.revision === starMapEnv.revision && candidate.serviceEpoch === starMapEnv.serviceEpoch);
-        const billboardEnv = consistent(board) ? board : await api.billboard(projectId, sharedParams, signal);
-        if (myEpoch !== ctx.epoch)
-            return;
-        if (!consistent(billboardEnv))
-            throw new Error("项目已更新，请重新查询。");
-        if (ctx.data?.billboard !== billboardEnv)
+        if (billboard && starMap && !sameSnapshot(billboard, starMap)) {
+            if (graph)
+                billboard = undefined;
+            else
+                starMap = undefined;
+        }
+        const current = graph ? starMap : billboard;
+        if (!reusable ||
+            (reusable.billboard && !billboard) || (reusable.starMap && !starMap))
             ctx.readerEnvelopeCache.clear();
-        ctx.data = { queryKey, billboard: billboardEnv, starMap: starMapEnv ?? reusable?.starMap };
-        ctx.syncedAt = billboardEnv.resourceState.lastCheckedAt ?? ctx.syncedAt;
-        // 维护同仓已知编号集合供 Markdown #iid 内跳使用
-        for (const n of billboardEnv.data.nodes) {
+        ctx.data = { queryKey, billboard, starMap };
+        ctx.syncedAt = current.resourceState.lastCheckedAt ?? ctx.syncedAt;
+        if (billboard)
+            for (const iid of billboard.data.visibleIids)
+                ctx.knownIids.add(iid);
+        for (const n of current.data.nodes)
             ctx.knownIids.add(n.iid);
-        }
-        if (!billboardEnv.data.hasDeepFilter) {
+        for (const n of starMap?.data.contextNodes ?? [])
+            ctx.knownIids.add(n.iid);
+        if (billboard && !billboard.data.hasDeepFilter)
             state.filterExpandOverrides = {};
-        }
-        mountDynamicFilterControls(billboardEnv.data);
+        mountDynamicFilterControls(current.data);
         render();
         renderSummary();
         renderSyncButton();
-        if (state.view === "graph" && starMapEnv) {
-            renderProjectStarMap(ctx, starMapEnv.data);
+        if (graph)
+            renderProjectStarMap(ctx, starMap.data);
+        else if (billboard) {
+            renderBillboard(billboard.data);
+            if (billboard !== reusable?.billboard)
+                cacheOfflineBillboard(billboard.data);
         }
-        else {
-            renderBillboard(billboardEnv.data);
-        }
-        if (billboardEnv !== reusable?.billboard)
-            cacheOfflineBillboard(billboardEnv.data);
         if (state.pendingReaderOpen) {
             const targetIid = state.pendingReaderOpen;
             const targetMode = state.pendingReaderMode ?? "preview";
@@ -567,7 +582,7 @@ function renderOverview(data, root) {
         section.append(lead);
     }
     if (o.targets && !hasDeepFilter && filters.status === "open") {
-        const goals = data.nodes.filter(n => n.wayfinderKind === "map" && n.status === "open")
+        const goals = (data.rowIndex?.goals ?? data.nodes.filter(n => n.wayfinderKind === "map" && n.status === "open"))
             .map(n => ({ node: n, activity: goalActivity(n) }))
             .sort((a, b) => (a.activity?.since ?? Infinity) - (b.activity?.since ?? Infinity) || a.node.iid - b.node.iid);
         const oldest = goals[0];
@@ -601,7 +616,7 @@ function renderOverview(data, root) {
     const roots = data.rootIids.length;
     const flat = flatList(data);
     control.append(boardText(flat ? `${data.matchingIids.length} 项` :
-        hasDeepFilter ? `${data.matchingIids.length} 个命中 · ${data.nodes.length - data.matchingIids.length} 个祖先` :
+        hasDeepFilter ? `${data.matchingIids.length} 个命中 · ${data.visibleIids.length - data.matchingIids.length} 个祖先` :
             `${roots} 个根事项`, "board-caption"));
     if (filters.q && !/^#?\d+$|^https?:\/\//i.test(filters.q)) {
         const narrow = filters.scope === "title";
@@ -612,18 +627,19 @@ function renderOverview(data, root) {
         control.append(scope);
     }
     if (!flat) {
-        const parents = data.nodes.filter(n => n.childIids.length > 0);
+        const parents = data.rowIndex?.branches ?? data.nodes.filter(n => n.childIids.length > 0);
         const collapsed = parents.some(n => !isParentExpandedInBillboard(n, hasDeepFilter));
-        if (parents.length && (!hasDeepFilter || collapsed)) {
+        if (parents.length) {
             const expand = createButton(hasDeepFilter ? "展开命中路径" : collapsed ? "全部展开" : "全部折叠", () => {
                 if (hasDeepFilter)
                     state.filterExpandOverrides = {};
                 else
-                    state.expanded = collapsed ? parents.map(n => n.iid) : [];
+                    state.expanded = parents.some(n => !isParentExpandedInBillboard(n, false)) ? parents.map(n => n.iid) : [];
                 save();
                 renderBillboard(data);
             }, "board-link");
             expand.id = "expandBoard";
+            expand.hidden = hasDeepFilter && !collapsed;
             control.append(expand);
         }
     }
@@ -654,6 +670,37 @@ function renderOverview(data, root) {
     control.append(sort);
     root.append(control);
 }
+async function loadBoardRange(ids) {
+    const previous = ctx.data?.billboard;
+    if (state.projectId == null || !previous || ctx.offlineSnapshot)
+        return;
+    const epoch = ctx.epoch;
+    byId("resultSummary").textContent = "正在读取列表…";
+    try {
+        const result = await api.billboard(state.projectId, { ...buildSharedFilterParams(state), rows: ids }, queryController?.signal);
+        if (epoch !== ctx.epoch || previous !== ctx.data?.billboard)
+            return;
+        if (!sameSnapshot(result, previous) ||
+            ids.some(id => !result.data.nodes.some(node => node.iid === id))) {
+            showPendingQuery();
+            void refreshData();
+            return;
+        }
+        renderSummary();
+        return result.data.nodes;
+    }
+    catch (error) {
+        if (epoch !== ctx.epoch)
+            return;
+        const e = normalizeError(error);
+        if (isAccessDenied(e)) {
+            revokeProject(e);
+            return;
+        }
+        byId("resultSummary").textContent = "列表范围已变化或读取失败";
+        renderErrorState({ ...e, retryable: true });
+    }
+}
 function renderBillboard(data) {
     const root = byId("mainContent");
     root.replaceChildren();
@@ -672,53 +719,13 @@ function renderBillboard(data) {
         root.append(empty);
         return;
     }
-    const nodeMap = new Map(data.nodes.map((n) => [n.iid, n]));
-    const listWrap = document.createElement("div");
-    listWrap.className = "billboard-list";
-    listWrap.dataset.testid = "billboard-list";
-    const rows = [];
-    if (flatList(data)) {
-        for (const node of data.nodes) {
-            if (node.isHit)
-                rows.push([node, 0, false, false]);
-        }
-    }
-    else {
-        const pending = data.rootIids.map(id => [id, 0]);
-        pending.reverse();
-        while (pending.length) {
-            const [id, depth] = pending.pop();
-            const node = nodeMap.get(id);
-            const { childIids } = node;
-            const expanded = childIids.length > 0 && isParentExpandedInBillboard(node, data.hasDeepFilter);
-            rows.push([node, depth, childIids.length > 0, expanded]);
-            if (expanded) {
-                for (let i = childIids.length - 1; i >= 0; --i)
-                    pending.push([childIids[i], depth + 1]);
-            }
-        }
-    }
-    const more = createButton("", () => {
-        const next = rows[cursor][0].iid;
-        state.listLimit += PAGE;
-        appendBatch();
-        listWrap.querySelector(`[data-row-open="${next}"]`)?.focus({ preventScroll: true });
-        save();
+    mountBillboardRows(root, {
+        state, data, flat: flatList(data),
+        load: loadBoardRange,
+        expanded: node => isParentExpandedInBillboard(node, data.hasDeepFilter),
+        render: (refresh, ...row) => buildBillboardRow(...row, data, refresh),
+        save: () => { rememberPosition(); persistHistorySnapshot(); },
     });
-    more.id = "loadMoreRows";
-    let cursor = 0;
-    const appendBatch = () => {
-        const batch = document.createDocumentFragment();
-        while (cursor < Math.min(state.listLimit, rows.length)) {
-            batch.append(buildBillboardRow(...rows[cursor++], data));
-        }
-        listWrap.append(batch);
-        more.hidden = cursor >= rows.length;
-        more.textContent = `加载更多 · 已显示 ${cursor} / ${rows.length}`;
-    };
-    appendBatch();
-    root.append(listWrap);
-    root.append(more);
     if (state.projectId != null) {
         const savedTop = state.scroll[`${state.projectId}:${state.view}`];
         if (typeof savedTop === "number") {
@@ -726,7 +733,7 @@ function renderBillboard(data) {
         }
     }
 }
-function buildBillboardRow(node, visualDepth, hasChildren, expanded, data) {
+function buildBillboardRow(node, visualDepth, hasChildren, expanded, data, refresh) {
     const row = document.createElement("article");
     row.className =
         "record" +
@@ -763,9 +770,15 @@ function buildBillboardRow(node, visualDepth, hasChildren, expanded, data) {
                     manual.add(node.iid);
                 state.expanded = [...manual];
             }
+            refresh();
+            const toggleAll = maybeById("expandBoard");
+            if (toggleAll) {
+                const collapsed = (data.rowIndex?.branches ?? data.nodes).some(n => n.childIids.length > 0 && !isParentExpandedInBillboard(n, data.hasDeepFilter));
+                toggleAll.hidden = data.hasDeepFilter && !collapsed;
+                if (!data.hasDeepFilter)
+                    toggleAll.textContent = collapsed ? "全部展开" : "全部折叠";
+            }
             rememberPosition();
-            save();
-            renderBillboard(data);
             document.querySelector(`[data-toggle-expand="${node.iid}"]`)?.focus({ preventScroll: true });
         };
         indent.append(expBtn);
@@ -815,7 +828,7 @@ function buildBillboardRow(node, visualDepth, hasChildren, expanded, data) {
     const statusBadge = document.createElement("span");
     statusBadge.className = `badge wf-status-pill is-${node.status}`;
     statusBadge.textContent = node.status === "closed" ? "已关闭" : "未关闭";
-    if (data.filters.status === "all" || !node.isHit)
+    if (node.status === "closed" || data.filters.status === "all" || !node.isHit)
         meta.append(statusBadge);
     if (data.hasNativeWorkflow && node.workflowStatus) {
         const wf = document.createElement("span");
@@ -936,6 +949,8 @@ function buildBillboardRow(node, visualDepth, hasChildren, expanded, data) {
     row.append(indent, dot, main, locate);
     // 点击整行空白区域同样打开右侧预览（不篡改列表网址）
     row.onclick = (ev) => {
+        if (!row.isConnected || ctx.data?.billboard?.data !== data)
+            return;
         const target = ev.target;
         if (target?.closest("button, a, input, select, summary"))
             return;
@@ -991,6 +1006,11 @@ function render() {
 }
 function renderSummary() {
     const summary = byId("resultSummary");
+    const graph = ctx.data?.starMap?.data;
+    if (state.view === "graph" && graph) {
+        summary.textContent = `命中 ${graph.matchingCount} / ${graph.totalCount} 条${ctx.offline ? " · 离线快照" : ""}`;
+        return;
+    }
     const bb = ctx.data?.billboard?.data;
     if (!bb) {
         summary.textContent = "";
@@ -1367,6 +1387,8 @@ function renderSyncButton() {
     }
 }
 function renderUpdates() {
+    if (state.reader)
+        refreshReaderStatus();
     const bar = byId("updateBar");
     const offlineLike = Boolean(!navigator.onLine || ctx.offline || ctx.backendDropped || ctx.offlineSnapshot);
     bar.classList.toggle("error", offlineLike);
@@ -1533,7 +1555,7 @@ async function previewFilters() {
     }
     preview.textContent = "正在核对命中…";
     try {
-        const { data } = await api.billboard(state.projectId, buildSharedFilterParams(state, draftFilters));
+        const { data } = await api.billboard(state.projectId, { ...buildSharedFilterParams(state, draftFilters), rows: "first" });
         if (request === previewEpoch) {
             preview.textContent = `应用后命中 ${data.matchingIids.length} 条；当前主视图尚未改变。`;
         }
@@ -1546,7 +1568,7 @@ async function previewFilters() {
 function mountFiltersModal() {
     if (!draftFilters)
         return;
-    const bb = ctx.data?.billboard?.data;
+    const bb = ctx.data?.billboard?.data ?? ctx.data?.starMap?.data;
     const owners = bb?.overview?.owners ?? [];
     const mapSelect = byId("fMap");
     mapSelect.replaceChildren(new Option("全部目标", "all"), new Option("无所属 Map", "none"));
