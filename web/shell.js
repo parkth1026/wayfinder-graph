@@ -6,8 +6,8 @@ export function wireQuickActions() {
     const query = document.querySelector("#query");
     const commands = [
         ["查找事项", "#query"],
-        ["切换到 Billboard · 项目列表", '[data-view="billboard"]'],
-        ["切换到 Graph · 项目星图", '[data-view="graph"]'],
+        ["切换到 Billboard · 项目列表", 'button[data-view="billboard"]'],
+        ["切换到 Graph · 项目星图", 'button[data-view="graph"]'],
         ["更多筛选与排序", "#filtersButton"],
         ["清除全部筛选", "#clearFiltersBtn"],
         ["选择或添加项目", "#repository"],
@@ -54,7 +54,6 @@ export function wireQuickActions() {
         input.focus();
     }
     document.querySelector("#actionsButton").addEventListener("click", open);
-    document.querySelector("#shortcutHint").addEventListener("click", open);
     input.oninput = renderActions;
     dialog.onkeydown = (event) => {
         if (event.isComposing)

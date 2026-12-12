@@ -8,9 +8,8 @@
   </head>
   <body>
     <main class="app" id="app">
-      <header class="sourcebar">
-        <div class="row wrap-sm">
-          <button class="brand-mark" id="actionsButton" aria-label="快捷操作" title="Wayfinder Graph · 快捷操作 (Ctrl K)">
+      <header class="sourcebar row">
+        <div class="brand-mark" title="Wayfinder Graph">
             <svg width="27" height="27" viewBox="0 0 32 32" fill="none" aria-hidden="true">
               <rect width="32" height="32" rx="9" fill="#1546ac"/>
               <path stroke="white" stroke-width="2" d="m8 10 6 13 10-14M14 23l10-3"/>
@@ -18,64 +17,28 @@
               <path d="m14 17 5 6-5 5-5-5Z" fill="#ffca55"/>
             </svg>
             <strong>Wayfinder</strong>
-          </button>
-          <button
-            type="button"
-            data-slot="button"
-            id="repository"
-            class="repo quiet"
-            aria-label="选择项目"
-          ></button>
-          <span id="identity" class="identity grow"></span>
-          <button
-            type="button"
-            data-slot="button"
-            id="newIssueButton"
-            class="primary small"
-            title="在当前项目新建 Issue"
-          >
-            + 新建 Issue
-          </button>
-          <button
-            type="button"
-            data-slot="button"
-            id="connectionButton"
-            class="quiet small"
-            title="一个连接 = 平台 + 实例 + 身份；本窗口切换或另开窗口"
-          >
-            切换连接…
-          </button>
-          <button type="button" data-slot="button" id="settingsButton" class="quiet small">
-            显示
-          </button>
         </div>
+        <button type="button" id="repository" class="repo quiet" aria-label="选择项目"></button>
+        <span id="identity" class="identity grow"></span>
+        <button type="button" data-slot="button" id="syncButton" class="quiet small"></button>
       </header>
 
       <section id="projectFilters" class="toolbar" aria-label="项目共享筛选栏">
-        <div class="row between toolbar-top">
-          <div class="row brand-heading">
-            <h1 id="pageTitle">Issues</h1>
-            <span id="resultSummary" class="summary-inline small muted"></span>
-          </div>
-          <div class="row">
-            <nav class="views" aria-label="项目一级视图">
-              <button type="button" data-slot="button" data-view="billboard">Billboard</button>
-              <button type="button" data-slot="button" data-view="graph">Graph</button>
-            </nav>
-            <button type="button" data-slot="button" id="syncButton" class="quiet small"></button>
-          </div>
-        </div>
-
+        <h1 id="pageTitle" class="sr-only">Issues</h1>
+        <div id="boardIntro"></div>
         <div class="filter-bar-row">
-          <input
-            data-slot="input"
-            class="query grow"
-            id="query"
-            type="search"
-            aria-label="查找 Issue"
-            placeholder="搜索标题、正文、#编号或链接…"
-          />
-
+          <nav class="views" aria-label="项目一级视图">
+            <button type="button" data-view="billboard">列表 <span>Billboard</span></button>
+            <button type="button" data-view="graph">星图 <span>Graph</span></button>
+          </nav>
+          <label class="query-field grow">
+            <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8">
+              <circle cx="8" cy="8" r="5.75"/><path d="m12 12 5 5"/>
+            </svg>
+            <input data-slot="input" class="query" id="query" type="search" aria-label="查找 Issue"
+              placeholder="搜索标题、正文、编号或链接" title="/ 查找事项，↓ 进入结果，Enter 阅读，Esc 返回"/>
+            <kbd>/</kbd>
+          </label>
           <div class="status-segmented" role="group" aria-label="主状态筛选">
             <button type="button" data-slot="button" data-filter-status="open">未关闭</button>
             <button type="button" data-slot="button" data-filter-status="closed">已关闭</button>
@@ -93,20 +56,19 @@
                   满足全部标签 (AND)
                 </button>
               </div>
+              <button type="button" id="untaggedToggle" data-filter-untagged="true" aria-pressed="false">无标签</button>
+
               <div id="inlineTagList" class="inline-tag-list"></div>
             </div>
           </details>
 
-          <button
-            type="button"
-            data-slot="button"
-            id="untaggedToggle"
-            data-filter-untagged="true"
-            aria-pressed="false"
-          >
-            无标签
+          <button type="button" id="filtersButton" aria-label="更多筛选" title="负责人、目标、阻塞、标签及排序">
+            <svg width="16" height="16" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1 5h3m4 0h7M1 11h7m4 0h3"/><circle cx="6" cy="5" r="2"/><circle cx="10" cy="11" r="2"/></svg>
+            筛选
           </button>
-
+        </div>
+        <div class="result-line row">
+          <span id="resultSummary" class="muted small"></span>
           <label id="workflowFilterWrap" class="workflow-filter-wrap" hidden>
             <span class="sr-only">工作流状态</span>
             <select data-slot="select" id="workflowSelect" aria-label="原生工作流筛选">
@@ -114,28 +76,9 @@
             </select>
           </label>
 
-          <button type="button" data-slot="button" id="filtersButton" class="quiet small">
-            更多筛选
-          </button>
-
-          <button
-            type="button"
-            data-slot="button"
-            id="clearFiltersBtn"
-            data-clear-filters="true"
-            class="quiet small"
-          >
-            清除条件
-          </button>
+          <div id="chips" class="chips"></div>
+          <button type="button" id="clearFiltersBtn" data-clear-filters="true" class="quiet small">清除条件</button>
         </div>
-
-        <div
-          id="presetTags"
-          class="project-presets"
-          role="group"
-          aria-label="Wayfinder 快捷标签"
-        ></div>
-        <div id="chips" class="chips"></div>
       </section>
 
       <section id="bootBar" class="update hidden" aria-live="polite"></section>
@@ -154,7 +97,10 @@
                 <button type="button" data-slot="button" id="readerBack" class="small" hidden>
                   ← 返回
                 </button>
-                <span id="trail" class="read-trail small muted"></span>
+                <div class="reader-context">
+                  <strong id="readerProject"></strong>
+                  <span id="trail" class="read-trail muted"></span>
+                </div>
               </div>
               <div class="row reader-window-actions">
                 <button type="button" data-slot="button" id="readerFullPage" class="small">
@@ -178,6 +124,7 @@
             <h2 id="readerTitle"></h2>
             <div id="readerMeta" class="reader-meta-bar"></div>
             <div id="readerTabs" class="reader-tabs" role="tablist" aria-label="阅读器视图"></div>
+            <div id="readerConnectivity" role="status" hidden></div>
             <div id="readerUpdate" class="notice hidden"></div>
           </header>
 
@@ -195,7 +142,14 @@
       </div>
 
       <footer class="footer" id="footer">
-        <span><kbd>/</kbd> 查找事项</span><button id="shortcutHint"><kbd>Ctrl K</kbd> 快捷操作</button><span><kbd>Esc</kbd> 返回上一步</span>
+        <div class="board-tools" id="boardTools"></div>
+        <div id="presetTags" class="project-presets" role="group" aria-label="Wayfinder 快捷标签"></div>
+        <div class="utilities row">
+          <button id="actionsButton" class="quiet small" aria-label="快捷操作" title="快捷操作 (Ctrl K)"><kbd>Ctrl K</kbd></button>
+          <button id="connectionButton" class="quiet small" title="切换连接">连接</button>
+          <button id="settingsButton" class="quiet small">显示</button>
+          <button id="newIssueButton" class="small" title="在当前项目新建 Issue">＋ 新建</button>
+        </div>
       </footer>
     </main>
 
@@ -341,7 +295,7 @@
         <h3>当前连接</h3>
         <p id="connectionInfo" class="small muted"></p>
         <p class="small muted">
-          切换身份或平台：用顶部「切换连接…」；尚未启动的连接运行
+          切换身份或平台：用底部「连接」；尚未启动的连接运行
           <code>WayfinderGraph.cmd --pick</code> 选择。各连接独立并行，互不影响。
         </p>
         <h3 style="margin-top: 16px">诊断</h3>

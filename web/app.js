@@ -264,6 +264,14 @@ function clearAllSharedFilters() {
     state.filters = defaultFilters();
     onFilterMutated();
 }
+let enterResults = false;
+function focusResult() {
+    if (!enterResults || document.activeElement !== byId("query"))
+        return;
+    const first = byId("mainContent").querySelector('.record[data-hit="true"] [data-row-open], .star-node, .star-card');
+    if (first)
+        first.focus();
+}
 let queryDebounce;
 let queryController;
 function invalidateQuery() {
@@ -272,7 +280,13 @@ function invalidateQuery() {
     queryController?.abort();
     queryController = undefined;
 }
+function clearListActions() {
+    document.querySelector(".result-line").prepend(byId("resultSummary"));
+    byId("boardIntro").replaceChildren();
+    byId("boardTools").replaceChildren();
+}
 function showPendingQuery() {
+    clearListActions();
     byId("resultSummary").textContent = "正在查询…";
     byId("mainContent").replaceChildren();
 }
@@ -354,13 +368,16 @@ async function refreshData(reason = "refresh") {
         render();
         renderSummary();
         renderSyncButton();
-        if (graph)
+        if (graph) {
+            clearListActions();
             renderProjectStarMap(ctx, starMap.data);
+        }
         else if (billboard) {
             renderBillboard(billboard.data);
             if (billboard !== reusable?.billboard)
                 cacheOfflineBillboard(billboard.data);
         }
+        focusResult();
         if (state.pendingReaderOpen) {
             const targetIid = state.pendingReaderOpen;
             const targetMode = state.pendingReaderMode ?? "preview";
@@ -385,11 +402,12 @@ async function refreshData(reason = "refresh") {
 // ── 动态共享筛选栏挂载（预置 Wayfinder 标签、标签下拉面板、原生工作流条件显隐）──
 function mountDynamicFilterControls(data) {
     // 1. Wayfinder 快捷标签（map 固定排第一且独占金色菱形）
+    const previous = document.activeElement;
     const presetRoot = byId("presetTags");
     presetRoot.replaceChildren();
     const lead = document.createElement("span");
     lead.className = "project-presets-label";
-    lead.textContent = "Wayfinder";
+    lead.textContent = "快捷";
     presetRoot.append(lead);
     for (const tag of data.presetWayfinderTags) {
         const spec = classifyTagVisual(tag, true);
@@ -439,6 +457,12 @@ function mountDynamicFilterControls(data) {
         };
         labelEl.append(cb, createTagBadge(tag));
         inlineList.append(labelEl);
+    }
+    if (previous instanceof HTMLInputElement && previous.type === "checkbox" && !previous.isConnected) {
+        inlineList.querySelector(`input[value="${CSS.escape(previous.value)}"]`)?.focus({ preventScroll: true });
+    }
+    else if (previous instanceof HTMLButtonElement && previous.dataset.presetTag) {
+        presetRoot.querySelector(`[data-preset-tag="${CSS.escape(previous.dataset.presetTag)}"]`)?.focus();
     }
     const tagSummary = byId("tagPopoverSummary");
     tagSummary.textContent =
@@ -528,7 +552,8 @@ function goalActivity(node) {
         evidence: `目标及已收录后代最近更新于 ${local(since)}（#${source.iid}），截至 ${local(cutoff)}`,
     };
 }
-function renderOverview(data, root) {
+function renderOverview(data) {
+    clearListActions();
     const o = data.overview;
     if (!o)
         return;
@@ -536,11 +561,46 @@ function renderOverview(data, root) {
     const section = document.createElement("section");
     section.id = "boardSummary";
     section.setAttribute("aria-label", "项目概览");
+    if (o.topBlocker && !hasDeepFilter && filters.status === "open" && filters.action === "all") {
+        const top = o.topBlocker;
+        const lead = createButton("", () => navigate("graph", top.iid), "board-focus");
+        const context = boardText("优先核对", "focus-kicker");
+        if (top.goal) {
+            const progress = (data.rowIndex?.goals ?? data.nodes).find(n => n.iid === top.goal)?.decision?.progress;
+            context.append(boardText(`◆ 目标 #${top.goal}`, "focus-goal"));
+            if (progress)
+                context.append(boardText(`已收录后代中已关闭 ${progress.closed} / ${progress.total}`, "focus-progress"));
+        }
+        if (top.uncertain)
+            context.append(boardText("关系待核实", "board-note"));
+        const title = boardText("", "board-focus-title");
+        title.append(boardText(`#${top.iid}`), " ", top.title);
+        const refs = (ids, count) => ids.map(id => "#" + id).join("、") + (ids.length < count ? ` 等 ${count} 项` : "");
+        const reason = boardText("", "focus-reason");
+        if (top.direct && top.indirect) {
+            reason.append(boardText("直接阻塞 " + refs(top.direct, top.directCount)));
+            if (top.indirect.length)
+                reason.append(boardText("间接影响 " + refs(top.indirect, top.count - top.directCount)));
+        }
+        reason.append(boardText(`去重后共影响 ${top.count} 项未关闭事项`));
+        lead.append(context, title, reason, boardText("查看路径 →", "focus-go"));
+        section.append(lead);
+    }
+    const drawer = document.createElement("details");
+    drawer.className = "project-overview";
+    const headline = document.createElement("summary");
+    const count = boardText(`未关闭 ${o.open} / ${data.totalCount}`);
+    headline.append(boardText(`开放目标 ${o.targets}`), count, boardText(`受阻 ${o.actions.blocked}`, o.actions.blocked ? "board-risk" : ""), boardText(`阻塞其他事项 ${o.actions.impact}`), boardText(`待决策 ${o.actions.human}`));
+    if (o.actions.uncertain)
+        headline.append(boardText(`待核实 ${o.actions.uncertain}`, "board-note"));
+    if (o.actions.cycle)
+        headline.append(boardText(`依赖环 ${o.actions.cycle}`, "board-risk"));
+    headline.append(boardText("项目概览", "overview-toggle"));
     const line = document.createElement("div");
     line.className = "board-overview-line";
-    const summary = createButton(`项目概览 · ${o.targets} 个开放目标 · ${o.open} 项未关闭`, () => showDecision("all"), "board-heading");
-    summary.title = "恢复项目默认视图";
+    const summary = createButton("恢复项目默认视图", () => showDecision("all"), "board-heading");
     line.append(summary);
+    drawer.append(headline, boardText("以下分组可重叠。选择分组会重置当前筛选。", "board-help"));
     const windowEnd = o.recentAnchor?.slice(0, 10);
     const help = {
         ready: "未关闭、非目标、没有开放子项及已知阻塞。排除关系不完整、冲突和待人工处理的事项。仅供筛选候选工作。",
@@ -565,22 +625,15 @@ function renderOverview(data, root) {
         line.append(actionButton("uncertain"));
     if (o.actions.cycle)
         line.append(actionButton("cycle"));
-    section.append(line);
+    drawer.append(line);
     const actions = document.createElement("div");
     actions.className = "board-actions";
     for (const action of ["ready", "impact", "human", "recent"])
         actions.append(actionButton(action));
-    section.append(actions);
-    if (filters.action !== "all") {
+    drawer.append(actions);
+    section.append(drawer);
+    if (filters.action !== "all")
         section.append(boardText(help[filters.action], "board-help"));
-    }
-    else if (o.topBlocker && !hasDeepFilter && filters.status === "open") {
-        const top = o.topBlocker;
-        const lead = createButton("", () => navigate("graph", top.iid), "board-focus");
-        lead.title = `在星图查看 #${top.iid} 对 ${top.count} 个未关闭事项的影响路径`;
-        lead.append(boardText("优先核对"), boardText(`#${top.iid}  ${top.title}`, "board-focus-title"), boardText(`影响 ${top.count} 项 →`));
-        section.append(lead);
-    }
     if (o.targets && !hasDeepFilter && filters.status === "open") {
         const goals = (data.rowIndex?.goals ?? data.nodes.filter(n => n.wayfinderKind === "map" && n.status === "open"))
             .map(n => ({ node: n, activity: goalActivity(n) }))
@@ -604,20 +657,20 @@ function renderOverview(data, root) {
                 list.append(item);
             }
             panel.append(list);
-            section.append(panel);
+            drawer.append(panel);
         }
         else {
-            section.append(boardText("目标动态 · 更新或同步时间待核实", "board-help"));
+            drawer.append(boardText("目标动态 · 更新或同步时间待核实", "board-help"));
         }
     }
-    root.append(section);
+    byId("boardIntro").replaceChildren(section);
     const control = document.createElement("div");
     control.className = "board-control";
     const roots = data.rootIids.length;
     const flat = flatList(data);
-    control.append(boardText(flat ? `${data.matchingIids.length} 项` :
+    const caption = boardText(flat ? `${data.matchingIids.length} 项` :
         hasDeepFilter ? `${data.matchingIids.length} 个命中 · ${data.visibleIids.length - data.matchingIids.length} 个祖先` :
-            `${roots} 个根事项`, "board-caption"));
+            `${roots} 个根事项`, "board-caption");
     if (filters.q && !/^#?\d+$|^https?:\/\//i.test(filters.q)) {
         const narrow = filters.scope === "title";
         const scope = createButton(narrow ? "搜索全文" : "只看标题", () => {
@@ -637,6 +690,7 @@ function renderOverview(data, root) {
                     state.expanded = parents.some(n => !isParentExpandedInBillboard(n, false)) ? parents.map(n => n.iid) : [];
                 save();
                 renderBillboard(data);
+                byId("expandBoard").focus({ preventScroll: true });
             }, "board-link");
             expand.id = "expandBoard";
             expand.hidden = hasDeepFilter && !collapsed;
@@ -668,7 +722,13 @@ function renderOverview(data, root) {
         onFilterMutated();
     };
     control.append(sort);
-    root.append(control);
+    byId("boardTools").replaceChildren(control);
+    if (!hasAnyNonDefaultFilter(state)) {
+        count.replaceWith(byId("resultSummary"), caption);
+    }
+    else if (!flat && !hasDeepFilter) {
+        control.prepend(caption);
+    }
 }
 async function loadBoardRange(ids) {
     const previous = ctx.data?.billboard;
@@ -704,18 +764,29 @@ async function loadBoardRange(ids) {
 function renderBillboard(data) {
     const root = byId("mainContent");
     root.replaceChildren();
-    renderOverview(data, root);
+    renderOverview(data);
     if (data.nodes.length === 0) {
         const empty = document.createElement("div");
         empty.className = "empty";
-        empty.textContent = "没有匹配的事项。筛选可能隐藏了其他状态或范围的结果。";
+        const link = /^https?:\/\//i.test(data.filters.q);
+        const heading = document.createElement("h2");
+        heading.textContent = "没有匹配的事项";
+        const hint = document.createElement("p");
+        hint.textContent = link
+            ? `链接仅匹配当前项目 ${currentProject()?.path}。请核对仓库、编号和状态。`
+            : data.filters.status === "all"
+                ? "请检查编号或关键词，也可以清除其他筛选条件。"
+                : "其他状态中可能有匹配项。查看全部状态会保留关键词和其他条件。";
+        empty.append(heading, hint);
+        if (link)
+            empty.append(createButton("选择项目", openRepositoryDialog, "small"));
         if (data.filters.status !== "all")
             empty.append(createButton("查看全部状态", () => {
                 state.filters.state = "all";
                 onFilterMutated();
-            }, "board-link"));
+            }, "small"));
         if (hasAnyNonDefaultFilter(state))
-            empty.append(createButton("清除条件", clearAllSharedFilters, "board-link"));
+            empty.append(createButton("清除条件", clearAllSharedFilters, "small"));
         root.append(empty);
         return;
     }
@@ -791,6 +862,9 @@ function buildBillboardRow(node, visualDepth, hasChildren, expanded, data, refre
     const dot = document.createElement("span");
     dot.className = `record-status-dot${node.status === "closed" ? " is-closed" : ""}`;
     dot.title = node.status === "closed" ? "已关闭" : "未关闭";
+    dot.setAttribute("aria-label", dot.title);
+    dot.setAttribute("role", "img");
+    dot.textContent = node.status === "closed" ? "✓" : "○";
     const main = document.createElement("div");
     main.className = "record-main";
     const head = document.createElement("div");
@@ -830,47 +904,6 @@ function buildBillboardRow(node, visualDepth, hasChildren, expanded, data, refre
     statusBadge.textContent = node.status === "closed" ? "已关闭" : "未关闭";
     if (node.status === "closed" || data.filters.status === "all" || !node.isHit)
         meta.append(statusBadge);
-    if (data.hasNativeWorkflow && node.workflowStatus) {
-        const wf = document.createElement("span");
-        wf.className = "wf-workflow-pill";
-        wf.textContent = node.workflowStatus;
-        meta.append(wf);
-    }
-    for (const tag of node.tags) {
-        meta.append(createTagBadge(tag));
-    }
-    const d = node.decision;
-    if (d?.ready)
-        meta.append(boardText("可推进", "board-ready"));
-    if (d?.human)
-        meta.append(boardText("待决策", "board-note"));
-    if (d?.cycle)
-        meta.append(boardText("依赖环", "board-risk"));
-    if (d?.uncertain && !node.conflicts.length && !node.unknownBlockers.length) {
-        meta.append(boardText("关系待核实", "board-note"));
-    }
-    if (node.owner || data.filters.owner === "none") {
-        meta.append(boardText(node.owner && node.owner !== "未分配" ? `@${node.owner}` : "未分配", "board-owner"));
-    }
-    if (data.filters.map === "none")
-        meta.append(boardText("无所属Map", "board-owner"));
-    if (node.wayfinderKind === "map" && node.status === "open") {
-        const activity = goalActivity(node);
-        if (activity) {
-            const link = createButton(`${activity.label} · 最近 #${activity.source}`, () => ctx.openReader(activity.source), "board-link goal-source");
-            link.title = activity.evidence;
-            link.setAttribute("aria-label", `${link.textContent}。 ${activity.evidence}`);
-            meta.append(link);
-        }
-        else
-            meta.append(boardText("更新时间待核实", "board-note"));
-    }
-    if (flatList(data)) {
-        if (d?.map)
-            meta.append(createButton(`所属目标 #${d.map}`, () => ctx.openReader(d.map), "board-link"));
-        if (node.updatedAt)
-            meta.append(boardText(`${node.wayfinderKind === "map" ? "目标本身" : ""}更新于 ${node.updatedAt.slice(0, 10)}`, "board-owner"));
-    }
     if (node.openBlockerIids.length > 0) {
         const blkGroup = document.createElement("span");
         blkGroup.className = "nav-inline-blockers";
@@ -901,7 +934,7 @@ function buildBillboardRow(node, visualDepth, hasChildren, expanded, data, refre
         const unkBadge = document.createElement("span");
         unkBadge.className = "rel-iid-unknown";
         unkBadge.title = unk.evidence;
-        unkBadge.textContent = `blocked by #${unk.displayNumber}（未收录 / 状态未知）`;
+        unkBadge.textContent = `blocked by #${unk.displayNumber}（未收录 / 状态未知）· ${unk.projectLocator}`;
         meta.append(unkBadge);
     }
     if (node.conflicts.length > 0) {
@@ -910,6 +943,48 @@ function buildBillboardRow(node, visualDepth, hasChildren, expanded, data, refre
         cBadge.dataset.rowConflict = String(node.iid);
         cBadge.textContent = `关系冲突 ×${node.conflicts.length}`;
         meta.append(cBadge);
+    }
+    const d = node.decision;
+    if (d?.ready)
+        meta.append(boardText("可推进", "board-ready"));
+    if (d?.human)
+        meta.append(boardText("待决策", "board-note"));
+    if (d?.cycle)
+        meta.append(boardText("依赖环", "board-risk"));
+    if (d?.uncertain && !node.conflicts.length && !node.unknownBlockers.length) {
+        meta.append(boardText("关系待核实", "board-note"));
+    }
+    if (data.hasNativeWorkflow && node.workflowStatus) {
+        const wf = document.createElement("span");
+        wf.className = "wf-workflow-pill";
+        wf.textContent = node.workflowStatus;
+        meta.append(wf);
+    }
+    for (const tag of node.tags) {
+        meta.append(createTagBadge(tag));
+    }
+    if (node.owner || data.filters.owner === "none") {
+        meta.append(boardText(node.owner && node.owner !== "未分配" ? `@${node.owner}` : "未分配", "board-owner"));
+    }
+    if (data.filters.map === "none")
+        meta.append(boardText("无所属Map", "board-owner"));
+    if (node.wayfinderKind === "map" && node.status === "open") {
+        const activity = goalActivity(node);
+        if (activity) {
+            meta.append(boardText(activity.label, "board-owner"));
+            const link = createButton(`最近 #${activity.source}`, () => ctx.openReader(activity.source), "board-link goal-source");
+            link.title = activity.evidence;
+            link.setAttribute("aria-label", `${link.textContent}。 ${activity.evidence}`);
+            meta.append(link);
+        }
+        else
+            meta.append(boardText("更新时间待核实", "board-note"));
+    }
+    if (flatList(data)) {
+        if (d?.map)
+            meta.append(createButton(`所属目标 #${d.map}`, () => ctx.openReader(d.map), "board-link"));
+        if (node.updatedAt)
+            meta.append(boardText(`${node.wayfinderKind === "map" ? "目标本身" : ""}更新于 ${node.updatedAt.slice(0, 10)}`, "board-owner"));
     }
     main.append(head);
     if (meta.childElementCount)
@@ -942,7 +1017,7 @@ function buildBillboardRow(node, visualDepth, hasChildren, expanded, data, refre
         }
         main.append(stats);
     }
-    const locate = createButton(d?.impact ? `影响 ${d.impact} 项 →` : "星图 ↗", () => navigate("graph", node.iid), "board-locate");
+    const locate = createButton(d?.impact ? `影响 ${d.impact} 项 →` : "星图", () => navigate("graph", node.iid), "board-locate");
     locate.dataset.locate = String(node.iid);
     locate.setAttribute("aria-label", `在星图中定位 #${node.iid}`);
     locate.title = `在星图中查看 #${node.iid} 的归属和依赖路径`;
@@ -968,7 +1043,9 @@ function render() {
     document.body.dataset.view = state.view;
     document.body.dataset.appEpoch = String(ctx.epoch);
     const project = currentProject();
-    byId("repository").textContent = project ? `${project.name} ▾` : "选择项目 ▾";
+    const repository = byId("repository");
+    repository.textContent = project ? `${project.path} ▾` : "选择项目 ▾";
+    repository.title = project ? `${project.path} · 切换项目` : "选择项目";
     const identity = byId("identity");
     identity.classList.remove("auth-error");
     if (ctx.networkError) {
@@ -986,7 +1063,7 @@ function render() {
     const queryInput = byId("query");
     if (queryInput.value !== state.query)
         queryInput.value = state.query;
-    document.querySelectorAll("[data-view]").forEach((b) => {
+    document.querySelectorAll("button[data-view]").forEach((b) => {
         b.setAttribute("aria-pressed", String(b.dataset.view === state.view));
     });
     document.querySelectorAll("[data-filter-status]").forEach((b) => {
@@ -1115,6 +1192,7 @@ function renderFirstSyncState(projectName) {
     root.append(empty);
 }
 function renderErrorState(error) {
+    clearListActions();
     const root = byId("mainContent");
     root.replaceChildren();
     const box = document.createElement("div");
@@ -1124,6 +1202,9 @@ function renderErrorState(error) {
     box.append(msg);
     if (error.retryable !== false) {
         box.append(createButton("重试", () => void refreshData(), "primary small"));
+    }
+    else {
+        box.append(createButton("选择其他项目", openRepositoryDialog, "small"));
     }
     root.append(box);
 }
@@ -1373,7 +1454,9 @@ function renderSyncButton() {
         b.textContent = "同步中…";
         return;
     }
-    const time = shortTime(ctx.syncedAt);
+    const time = ctx.syncedAt
+        ? new Date(ctx.syncedAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+        : "";
     if (!navigator.onLine || ctx.offline || ctx.backendDropped || ctx.offlineSnapshot) {
         b.title = "上次同步（本地时间）" + (ctx.syncedAt ? new Date(ctx.syncedAt).toLocaleString() : "未知");
         b.textContent = `离线快照 · ${time || "--:--"}`;
@@ -1388,7 +1471,7 @@ function renderSyncButton() {
 }
 function renderUpdates() {
     if (state.reader)
-        refreshReaderStatus();
+        refreshReaderStatus(ctx);
     const bar = byId("updateBar");
     const offlineLike = Boolean(!navigator.onLine || ctx.offline || ctx.backendDropped || ctx.offlineSnapshot);
     bar.classList.toggle("error", offlineLike);
@@ -1482,6 +1565,7 @@ function navigate(view, id) {
     void refreshData("navigate");
 }
 function resetForProject(projectId) {
+    clearListActions();
     ctx.projectEpoch += 1;
     invalidateQuery();
     ctx.syncing = false;
@@ -1497,11 +1581,12 @@ function resetForProject(projectId) {
     ctx.staleLinks.clear();
     ctx.linksBlocked = ctx.staleLinksTruncated = false;
     scheduleHint = "";
-    for (const id of ["mainContent", "presetTags", "inlineTagList", "workflowSelect", "readerBody", "readerMeta", "readerTitle", "readerTabs"]) {
+    for (const id of ["trail", "readerProject", "mainContent", "presetTags", "inlineTagList", "workflowSelect", "readerBody", "readerMeta", "readerTitle", "readerTabs"]) {
         byId(id).replaceChildren();
     }
     byId("newIssueButton").disabled = false;
     byId("workflowFilterWrap").hidden = true;
+    byId("tagPopoverDetails").open = false;
     byId("tagPopoverSummary").textContent = "标签 ▾";
     byId("resultSummary").textContent = projectId == null ? "" : "正在读取项目…";
     ctx.offline = false;
@@ -1887,7 +1972,7 @@ function wireEvents() {
     document.querySelectorAll("[data-close]").forEach((b) => {
         b.onclick = () => byId(b.dataset.close ?? "").close();
     });
-    document.querySelectorAll("[data-view]").forEach((b) => {
+    document.querySelectorAll("button[data-view]").forEach((b) => {
         b.onclick = () => {
             const nextView = normalizeView(b.dataset.view);
             navigate(nextView);
@@ -1925,17 +2010,26 @@ function wireEvents() {
     byId("clearFiltersBtn").onclick = () => {
         clearAllSharedFilters();
     };
+    const popover = byId("tagPopoverDetails");
+    document.addEventListener("pointerdown", event => {
+        if (popover.open && !popover.contains(event.target))
+            popover.open = false;
+    });
+    document.addEventListener("focusin", event => {
+        if (popover.open && !popover.contains(event.target))
+            popover.open = false;
+    });
     const search = byId("query");
     search.addEventListener("keydown", event => {
         if (event.isComposing || event.key !== "ArrowDown")
             return;
-        const first = byId("mainContent").querySelector('.record[data-hit="true"] [data-row-open], .star-node, .star-card');
-        if (!first)
-            return;
         event.preventDefault();
-        first.focus();
+        enterResults = true;
+        focusResult();
     });
+    search.onblur = () => { enterResults = false; };
     search.addEventListener("input", () => {
+        enterResults = false;
         state.query = search.value;
         onFilterMutated(true);
     });
@@ -1945,10 +2039,22 @@ function wireEvents() {
     byId("readerReturnList").onclick = () => returnToWorkspaceFromReader(ctx);
     byId("readerFullPage").onclick = () => void upgradePreviewToFullPage(ctx);
     const readerDialog = byId("reader");
+    new ResizeObserver(([entry]) => {
+        readerDialog.style.setProperty("--header-height", entry.borderBoxSize[0].blockSize + "px");
+    }).observe(readerDialog.querySelector(".reader-header"));
     readerDialog.addEventListener("cancel", (ev) => {
         // 拦截浏览器默认一次性关掉整个 modal dialog 的行为，改为严格逐层弹出阅读栈
         ev.preventDefault();
         void popOrCloseReader(ctx);
+    });
+    readerDialog.addEventListener("keydown", event => {
+        if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+            event.target.closest("input,select,textarea,[contenteditable]"))
+            return;
+        if (event.key.toLowerCase() === "h") {
+            event.preventDefault();
+            readerDialog.querySelector('[data-reader-tab="prompt"]')?.click();
+        }
     });
     document.addEventListener("keydown", (ev) => {
         if (ev.key !== "Escape" || ev.isComposing || ev.defaultPrevented)
@@ -1956,9 +2062,9 @@ function wireEvents() {
         if (document.querySelector("dialog[open]:not(#reader)"))
             return;
         // 点击外部关闭标签下拉
-        const tagPopover = maybeById("tagPopoverDetails");
-        if (tagPopover?.open) {
-            tagPopover.open = false;
+        if (popover.open) {
+            popover.open = false;
+            byId("tagPopoverSummary").focus();
             ev.preventDefault();
             return;
         }
@@ -2197,6 +2303,8 @@ function renderOfflineSnapshot() {
     renderBillboard(cached.data);
     // Only the unfiltered open list is cached. No network-backed action can target a stale identity.
     byId("projectFilters").inert = true;
+    byId("footer").inert = true;
+    byId("syncButton").disabled = true;
     byId("mainContent").inert = true;
     byId("newIssueButton").disabled = true;
     byId("updateBar").textContent =
@@ -2276,7 +2384,10 @@ async function boot() {
     if (snapshotShown) {
         ctx.offlineSnapshot = false;
         delete document.body.dataset.offlineSnapshot;
+        clearListActions();
         byId("projectFilters").inert = false;
+        byId("footer").inert = false;
+        byId("syncButton").disabled = false;
         byId("mainContent").inert = false;
         byId("mainContent").replaceChildren();
         byId("newIssueButton").disabled = false;
