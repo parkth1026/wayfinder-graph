@@ -137,6 +137,9 @@ export function wireCreate(ctx, openRepositoryDialog, currentProject) {
                 const verify = createButton("核验创建结果", () => void submitCreate("verify", op.operationId));
                 draftList.append("有一条创建结果未知。请核对远端，暂时不要重发。", verify);
             }
+            if (permit && cap?.authorized === "unknown") {
+                policy.prepend((cap.reason || "提交时由平台检查写入权限。") + " ");
+            }
             for (const draft of drafts ?? []) {
                 if (draft.action !== "create-issue" || !("title" in draft.payload))
                     continue;

@@ -1280,6 +1280,9 @@ function buildWritebackSection(
   hint.className = "small muted";
   hint.textContent = barrierOp ? "核验完成前已暂停写入" : canComment ? `发布到 #${iid}` :
     ctx.offline ? "当前离线，仅保存到本机" : commentCap?.reason || "暂未开放远端评论";
+  if (!barrierOp && canComment && commentCap.authorized === "unknown") {
+    hint.prepend((commentCap.reason || "提交时由平台检查写入权限。") + " ");
+  }
   const actions = document.createElement("div");
   actions.className = "row comment-actions";
   if (recovered && !receipt) {

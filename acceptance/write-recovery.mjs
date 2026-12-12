@@ -11,15 +11,15 @@ let browser;
 before(async () => { browser = await chromium.launch({ channel: "chrome" }); });
 after(async () => { await browser?.close(); });
 
-function each(name, scenario, issueIds) {
+function each(name, scenario, issueIds, { isolatedWriteTest = true } = {}) {
   for (const side of ["gh", "gl"]) test(side + " " + name, async t => {
-    const workspace = await startReviewWorkspace({ isolatedWriteTest: true });
+    const workspace = await startReviewWorkspace({ isolatedWriteTest });
     const base = workspace[side + "Base"];
     let backend = workspace[side + "Backend"];
     const restart = async () => {
       await page.goto("about:blank");
       backend.stop();
-      backend = new Backend({ isolatedWriteTest: true, dataDir: backend.dataDir, config: backend.config,
+      backend = new Backend({ isolatedWriteTest, dataDir: backend.dataDir, config: backend.config,
         webRoot: join(process.cwd(), "web"), portOverride: Number(new URL(base).port) });
       await backend.start();
       await backend.authReady;
@@ -41,7 +41,7 @@ function each(name, scenario, issueIds) {
       assert.equal(new URL(base).hostname, "127.0.0.1");
       assert.equal(mock.address().address, "127.0.0.1");
       await page.route("**/*", route => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
-      await scenario({ page, open, ledger, posts, item, url, mock, restart, rotate: generation => workspace.reset(generation), side, t });
+      await scenario({ page, open, project, ledger, posts, item, url, mock, restart, rotate: generation => workspace.reset(generation), side, t });
     } finally {
       await page.close();
       if (backend !== workspace[side + "Backend"]) backend.stop();
@@ -394,3 +394,74 @@ for (const mode of ["draft", "published", "unknown"]) {
     assert.equal(posts(), mode === "draft" ? 0 : 1);
   });
 }
+
+async function writePrompts({ page, open, url }, disabled) {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto(url);
+  await page.click("#newIssueButton");
+  await page.locator("#saveCreateIssueDraft:enabled").waitFor();
+  assert.equal(await page.isDisabled("#submitCreateIssue"), disabled);
+  const policy = await page.innerText("#createIssuePolicy");
+  const drafts = await page.innerText("#createDraftList");
+  assert.ok(await page.locator("#createIssueDialog .dialog-body").evaluate(e => e.scrollWidth <= e.clientWidth));
+  await open();
+  await page.locator("[data-submit-comment]").waitFor();
+  assert.equal(await page.isDisabled("[data-submit-comment]"), disabled);
+  assert.ok(await page.locator(".reader-writeback").evaluate(e => e.scrollWidth <= e.clientWidth));
+  const hint = await page.innerText(".comment-actions");
+  await page.keyboard.press("Escape");
+  await page.locator("#reader[open]").waitFor({ state: "detached" });
+  return { policy, drafts, hint };
+}
+
+each("write prompts explain the default remote lock", async ctx => {
+  const { policy, hint } = await writePrompts(ctx, true);
+  for (const text of [policy, hint]) assert.match(text, /远端写入默认关闭/);
+  assert.equal(ctx.posts(), 0);
+}, undefined, { isolatedWriteTest: false });
+
+each("issue and comment explain pending authorization after role recovery", async ctx => {
+  const { page, item, mock, url, ledger, posts, project } = ctx;
+  const command = async (id, status) => {
+    for (const [action, payload] of [
+      ["create-issue", { title: item.title, body: item.body ?? "" }],
+      ["create-comment", { iid: item.id, body: item.title }],
+    ]) {
+      const reply = await page.request.post(new URL("/api/v2/projects/" + project + "/commands", url).href, {
+        data: { action, clientRequestId: action + id, payload },
+      });
+      assert.equal(reply.status(), status);
+    }
+  };
+  const initial = await writePrompts(ctx, false);
+  const fieldHelp = "仅创建标题与正文。请在平台原页设置标签与父单。";
+  assert.equal(initial.policy, fieldHelp);
+  assert.ok(initial.hint.includes("发布到 #" + item.id));
+  assert.doesNotMatch(initial.hint, /项目角色|检查写入权限/);
+  mock.rejectWrite = true;
+  await command("refused", 403);
+  const denied = await writePrompts(ctx, true);
+  for (const text of [denied.policy, denied.hint]) assert.match(text, /平台已拒绝.*手动刷新项目.*草稿不会自动提交/);
+  mock.rejectWrite = false;
+  const sync = await page.request.post(new URL("/api/projects/" + project + "/sync", url).href, { data: { reason: "manual" } });
+  assert.equal(sync.status(), 200);
+  const { capabilities, drafts } = await ledger();
+  assert.equal(drafts.length, 2);
+  assert.equal(capabilities.createIssue.authorized, "unknown");
+  assert.equal(capabilities.createComment.authorized, "unknown");
+  const restored = await writePrompts(ctx, false);
+  assert.ok(restored.policy.includes(fieldHelp));
+  assert.ok(restored.hint.includes("发布到 #" + item.id));
+  for (const text of [restored.policy, restored.hint]) {
+    assert.match(text, /已核实项目角色。提交时由平台检查写入权限。/);
+    assert.doesNotMatch(text, /已授权|已发布|已创建|自动重试/);
+  }
+  assert.equal(posts(), 2);
+  mock.failReadback = true;
+  await command("unverified", 200);
+  const blocked = await writePrompts(ctx, true);
+  assert.match(blocked.drafts, /创建结果未知/);
+  assert.match(blocked.hint, /暂停写入/);
+  assert.doesNotMatch(blocked.policy + blocked.hint, /提交时由平台检查写入权限/);
+  assert.equal(posts(), 4);
+});
