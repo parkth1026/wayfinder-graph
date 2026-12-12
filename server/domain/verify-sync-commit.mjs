@@ -66,6 +66,7 @@ function scenario(name, run) {
 }
 
 scenario("a failed page cannot prime a 304 across restart", async ({ request, intercept, restart, store }) => {
+  const before = store.lastSuccessAt;
   const rows = dataset.issues[104].slice(0, 101).map((raw, i) => ({
     ...raw, updated_at: new Date(Date.parse(store.lastSuccessAt) + 200000 - i * 1000).toISOString(),
   }));
@@ -80,14 +81,20 @@ scenario("a failed page cannot prime a 304 across restart", async ({ request, in
     reply(code, rows.slice((page - 1) * 100, page * 100), { ETag: tag, "X-Total": "101" });
   });
   assert.ok((await request(sync, { reason: "auto" })).http >= 500);
+  const failed = await request(board);
   await sleep(260);
   await restart();
+  const reopened = await request(board);
   const retried = await request(sync, { reason: "auto" });
   assert.equal(retried.http, 200);
   const result = await request(board);
   const applied = rows.filter(row => result.data.nodes.some(item => item.iid === row.iid && item.title === row.title));
   assert.equal(applied.length, 101, JSON.stringify(codes));
   assert.equal(result.resourceState.coverage, "complete");
+  for (const snapshot of [failed, reopened]) {
+    assert.equal(snapshot.resourceState.coverage, "partial");
+    assert.equal(snapshot.resourceState.lastCheckedAt, before);
+  }
 });
 
 scenario("a repeated incremental page cannot advance the cursor", async ({ request, intercept, store }) => {
@@ -200,13 +207,15 @@ scenario("an old full scan cannot remove a newer create", async ({ request, rest
   const read = await request(created.path);
   await restart();
   const recovered = await request(created.path);
+  const journal = (await request(project + "/operations")).operations;
   assert.deepEqual({
     rejectedAsStale: scan.http === 409 && scan.error?.code === "SNAPSHOT_CHANGED",
     removed: scan.changes?.removed?.includes(created.iid) ?? false,
     after: read.http,
     restart: recovered.http,
     monotonic: recovered.revision >= created.revision,
-  }, { rejectedAsStale: true, removed: false, after: 200, restart: 200, monotonic: true });
+    journal: journal.find(op => op.clientRequestId === "during-scan")?.remoteOutcome,
+  }, { rejectedAsStale: true, removed: false, after: 200, restart: 200, monotonic: true, journal: "succeeded" });
 });
 
 scenario("a later page can replace one item while page one and total are unchanged", async ({

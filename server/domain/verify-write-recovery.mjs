@@ -70,11 +70,11 @@ each("unverified creation blocks writes to its issue number after restart", asyn
   assert.equal(posts(), 3);
 });
 
-for (const method of ["POST", "GET"]) {
+for (const method of ["POST", "GET", "both"]) {
   each(method + " cannot confirm a resource belonging to another project", async ({ side, call, posts, adapt, create, comment, mock }) => {
     const origin = "http://127.0.0.1:" + mock.address().port;
     adapt((row, verb) => {
-      if (method !== verb || !row.created_at) return row;
+      if ((method !== "both" && method !== verb) || !row.created_at) return row;
       return side === "gh"
         ? { ...row, repository_url: origin + "/repositories/1002", html_url: origin + "/parkth1026/workflow-lab/issues/" + row.number }
         : { ...row, web_url: origin + "/parkth1026/workflow-lab/-/issues/" + row.iid };

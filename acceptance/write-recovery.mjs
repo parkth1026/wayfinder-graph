@@ -11,8 +11,8 @@ let browser;
 before(async () => { browser = await chromium.launch({ channel: "chrome" }); });
 after(async () => { await browser?.close(); });
 
-function each(name, scenario) {
-  for (const side of ["gh", "gl"]) test(side + " " + name, async () => {
+function each(name, scenario, issueIds) {
+  for (const side of ["gh", "gl"]) test(side + " " + name, async t => {
     const workspace = await startReviewWorkspace({ isolatedWriteTest: true });
     const base = workspace[side + "Base"];
     let backend = workspace[side + "Backend"];
@@ -28,7 +28,9 @@ function each(name, scenario) {
     const mock = workspace[side + "Mock"];
     const fixture = side === "gh" ? "recorded-github-parking-agents-20261129" :
       hasPrivateGitLab ? "recorded-gitlab-aes-agent-20261129" : "gitlab-unknown-blocks-incoming-open";
-    const item = loadIssueFixture(fixture).issues[0];
+    const { issues } = loadIssueFixture(fixture);
+    const item = issueIds && (side === "gh" || hasPrivateGitLab)
+      ? issues.find(issue => issue.id === issueIds[side]) : issues[0];
     const page = await browser.newPage({ viewport: { width: 760, height: 850 }, serviceWorkers: "block" });
     page.setDefaultTimeout(3500);
     const url = base + "/?project=" + project;
@@ -39,7 +41,7 @@ function each(name, scenario) {
       assert.equal(new URL(base).hostname, "127.0.0.1");
       assert.equal(mock.address().address, "127.0.0.1");
       await page.route("**/*", route => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
-      await scenario({ page, open, ledger, posts, item, url, mock, restart, rotate: generation => workspace.reset(generation), side });
+      await scenario({ page, open, ledger, posts, item, url, mock, restart, rotate: generation => workspace.reset(generation), side, t });
     } finally {
       await page.close();
       if (backend !== workspace[side + "Backend"]) backend.stop();
@@ -47,6 +49,49 @@ function each(name, scenario) {
     }
   });
 }
+
+each("lost verified receipt followed by the offered retry never posts twice", async ({ page, open, item, posts, ledger, t }) => {
+  const keys = [];
+  const receipt = Promise.withResolvers();
+  await page.route("**/commands", async route => {
+    keys.push(route.request().postDataJSON().clientRequestId);
+    if (keys.length > 1) return route.continue();
+    const response = await route.fetch({ maxRedirects: 0 });
+    receipt.resolve((await response.json()).operation);
+    await route.abort();
+  });
+  await open();
+  const submit = page.locator("[data-submit-comment]:enabled");
+  const text = page.locator("#newCommentBody");
+  const start = performance.now();
+  await submit.click({ trial: true, timeout: 10000 });
+  const prepared = performance.now();
+  await text.fill(item.title);
+  const click = performance.now();
+  try {
+    await submit.click();
+  } finally {
+    t.diagnostic(JSON.stringify({ name: t.name, prepareMs: prepared - start, clickMs: performance.now() - click, commandsAtClickReturn: keys.length }));
+  }
+  const first = await receipt.promise;
+  assert.equal(first.verificationState, "verified");
+  assert.equal(first.remoteOutcome, "succeeded");
+  await page.waitForFunction(() => !document.querySelector("#newCommentBody")?.value ||
+    /失败|重试/.test(document.querySelector("#readerStatus").innerText));
+  await submit.waitFor();
+  if (await text.inputValue() === item.title) {
+    const reply = page.waitForResponse(r => r.url().endsWith("/commands"));
+    await submit.click();
+    await reply;
+  }
+  const { operations } = await ledger();
+  assert.deepEqual({ posts: posts(), keys: new Set(keys).size, operations: operations.length },
+    { posts: 1, keys: 1, operations: 1 });
+  assert.equal(operations[0].operationId, first.operationId);
+  assert.equal(operations[0].clientRequestId, keys[0]);
+  assert.equal(await text.inputValue(), "");
+  await page.locator(".p-comment").filter({ hasText: item.title }).first().waitFor();
+}, { gh: 141, gl: 61 });
 
 each("body is readable while operations are stalled, then only the form unlocks", async ({ page, open }) => {
   const hold = Promise.withResolvers();

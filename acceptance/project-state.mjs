@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright";
 import { startReviewWorkspace } from "./lib/review-workspace.mjs";
+import { injectExternalParent } from "./lib/fault-parent.mjs";
 import { platformApi } from "../fixtures/index.mjs";
 import { startMockGitLab } from "./lib/mockSource.mjs";
 import { startBackend } from "./lib/product.mjs";
@@ -66,6 +67,29 @@ test("switch isolates same-number rows while the new project is pending", async 
   await page.waitForSelector('#reader[open] #gitlabOriginal[href*="parking-agents"]');
 });
 
+test("external parent handoff keeps the upstream repository and number", async t => {
+  const env = await startReviewWorkspace({ isolatedWriteTest: false });
+  t.after(() => env.close());
+  const { child, outside, repository_url } = injectExternalParent(env);
+  const page = await browser.newPage({ viewport, serviceWorkers: "block" });
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  const reader = env.ghBase + "/api/v2/projects/1001/issues/" + child.iid;
+  for (let n = 0; ; n++) {
+    const response = await page.request.get(reader);
+    assert.equal(response.status(), 200);
+    if (!(await response.json()).refreshHandle) break;
+    assert.ok(n < 50, "parent refresh did not settle");
+    await page.waitForTimeout(30);
+  }
+  await page.goto(env.ghBase + "/?project=1001&show=" + child.iid);
+  await page.getByText("交接给 Agent", { exact: true }).click();
+  const prompt = await page.inputValue(".prompt-text");
+  assert.ok(prompt.includes(repository_url + "#" + outside.number));
+  assert.match(prompt, /未收录|状态未知/);
+  assert.doesNotMatch(prompt, /所属父单：#20 /);
+});
+
 test("preview deep link stays closed after Escape and reload", async t => {
   const page = await open(t, "/?project=1001&show=141");
   await page.waitForSelector("#reader[open] .reader-title-iid");
@@ -97,7 +121,7 @@ test("history resets project references on back and forward", async t => {
   await page.getByText(/命中 101 \/ 101/).waitFor();
 });
 
-async function isolatedGitLab(t, project, serviceWorkers = "allow") {
+async function isolatedGitLab(t, project, serviceWorkers = "allow", additional = []) {
   const datasets = platformApi.generateDatasets();
   const actor = datasets.users.find(u => u.username === "reviewer");
   const mock = await startMockGitLab(datasets);
@@ -114,6 +138,7 @@ async function isolatedGitLab(t, project, serviceWorkers = "allow") {
     env: { ...process.env, WAYFINDER_REMOTE_WRITES: "0" },
   });
   await addAndSync(backend, mock, project);
+  for (const path of additional) await addAndSync(backend, mock, path);
   const context = await browser.newContext({ viewport, serviceWorkers });
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
@@ -121,8 +146,51 @@ async function isolatedGitLab(t, project, serviceWorkers = "allow") {
   const id = datasets.projects.find(p => p.path === project).id;
   await page.goto(backend.baseUrl + "/?project=" + id);
   await page.waitForSelector("body[data-app-ready] .record");
-  return { page, mock, actor, id };
+  return { page, mock, actor, id, datasets };
 }
+
+test("GitLab switch keeps the old #10 inert from the first frame through delayed delivery", async t => {
+  const { page, datasets } = await isolatedGitLab(t, "team/alpha", "block", ["team/beta"]);
+  const title = id => datasets.issues[id].find(row => row.iid === 10).title;
+  const row = page.locator('[data-row-open="10"]');
+  await page.fill("#query", "#10");
+  await page.getByText(/命中 1 \//).waitFor();
+  assert.ok((await row.innerText()).includes(title(101)));
+  const gate = await pauseRequest(t, page, "**/projects/102/billboard*");
+  const requests = [];
+  page.on("request", r => {
+    const path = new URL(r.url()).pathname;
+    if (/\/issues\/10$/.test(path) || /\/commands$/.test(path)) requests.push(path);
+  });
+  await page.click("#repository");
+  const beta = page.locator("#repositoryOptions .repo-choice").filter({ hasText: "team/beta" });
+  await beta.evaluate(el => el.addEventListener("click", () => {
+    window.firstFrame = new Promise(resolve => requestAnimationFrame(() => {
+      const old = document.querySelector('[data-row-open="10"]');
+      resolve(Boolean(old && !old.closest("[inert],[disabled]") && old.getClientRects().length));
+    }));
+  }, { once: true }));
+  await beta.click();
+  await gate.requested;
+  const clickable = await page.evaluate(() => window.firstFrame);
+  if (clickable) await row.click({ timeout: 350 });
+  await page.waitForTimeout(500);
+  gate.release();
+  assert.deepEqual({ clickable, requests }, { clickable: false, requests: [] });
+  await row.filter({ hasText: title(102) }).waitFor();
+  assert.ok((await row.innerText()).includes(title(102)));
+  await row.click();
+  await page.waitForSelector("#reader[open] .p-body-card");
+  assert.ok((await page.innerText("#readerTitle")).includes(title(102)));
+  assert.equal(requests[0], "/api/v2/projects/102/issues/10");
+  await page.keyboard.press("Escape");
+  await page.goBack();
+  await row.filter({ hasText: title(101) }).waitFor();
+  assert.ok((await row.innerText()).includes(title(101)));
+  await page.goForward();
+  await row.filter({ hasText: title(102) }).waitFor();
+  assert.ok((await row.innerText()).includes(title(102)));
+});
 
 test("pagination and camera survive graph filtering and history", async t => {
   const { page } = await isolatedGitLab(t, "scale/mega");
@@ -199,7 +267,8 @@ async function revokeMembership(mock, actor, id) {
   assert.equal(res.ok, true);
 }
 
-test("revoked membership removes cached rows even offline", async t => {
+for (const reopen of [false, true]) test("revoked membership removes cached rows even offline" +
+  (reopen ? " after online reload" : " immediately"), async t => {
   const { page, actor, id, mock } = await isolatedGitLab(t, "team/alpha");
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
   await page.reload();
@@ -210,10 +279,17 @@ test("revoked membership removes cached rows even offline", async t => {
   assert.equal((await sync).status(), 403);
   await page.waitForSelector("#mainContent .empty");
   const label = await page.innerText("#syncButton");
+  if (reopen) {
+    await page.reload();
+    await page.waitForSelector("body[data-app-ready]");
+    assert.equal(await page.locator(".record, #reader[open]").count(), 0);
+  }
   await page.context().setOffline(true);
   await page.reload();
   await page.waitForFunction(() => performance.now() >= 850);
+  assert.equal(await page.evaluate(() => !navigator.onLine && Boolean(navigator.serviceWorker.controller)), true);
   assert.equal(await page.locator(".record").count(), 0);
+  assert.equal(await page.locator("[data-offline-snapshot], #reader[open], .p-body-card").count(), 0);
   assert.doesNotMatch(label, /已同步/);
 });
 

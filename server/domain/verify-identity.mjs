@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { platformApi } from "../../fixtures/index.mjs";
 import { startReviewWorkspace } from "../../acceptance/lib/review-workspace.mjs";
-import { deriveIssue } from "../lib/model.ts";
-import { toCommonIssue } from "../lib/github.ts";
+import { injectExternalParent } from "../../acceptance/lib/fault-parent.mjs";
 
 async function workspace(t) {
   const env = await startReviewWorkspace({ isolatedWriteTest: false });
@@ -45,21 +44,11 @@ async function settled(url) {
 
 test("GitHub 跨仓父项与本仓同号，保留定位符，三个视图均不连错", async t => {
   const { ghMock, ghBase, ghBackend } = await workspace(t);
-  const gh = platformApi.generateGitHubDatasets();
-  const ref = gh.subIssues["901:20"][0];
-  const outside = gh.issues[901].find(row => row.number === 20);
-  const child = deriveIssue(toCommonIssue(gh.issues[ref.repoId].find(row => row.number === ref.number)));
-  const store = ghBackend.store("1001");
-  assert.ok(store.issue(outside.number));
-  child.mapIid = outside.number;
-  store.upsertIssue(child);
-  store.persist();
-  const repository_url = new URL("/repositories/901", ghBackend.apiBase).href;
-  intercept(ghMock, (url, reply, pass) => url.pathname.endsWith("/" + child.iid + "/parent")
-    ? reply({ ...outside, repository_url }) : pass());
+  const { child, outside, repository_url } = injectExternalParent({ ghMock, ghBackend });
   const base = ghBase + "/api/v2/projects/1001/";
   const { navigation } = await settled(base + "issues/" + child.iid);
   assert.equal(navigation.parent?.iid ?? null, null);
+  assert.equal(navigation.unknownParent.platform, "github");
   assert.equal(navigation.unknownParent.projectLocator, repository_url);
   assert.equal(navigation.unknownParent.displayNumber, outside.number);
   assert.equal(navigation.parentConflict.kind, "parent-mismatch");
