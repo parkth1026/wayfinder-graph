@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { connect } from "node:net";
@@ -27,7 +27,8 @@ async function until(fn, limit = 8000) {
   assert.fail("等待正式入口响应超时");
 }
 
-async function workspace(t, { github = false, writes = false, background = false, cliReads = false, slots = false, exitDelay = 0 } = {}) {
+async function workspace(t, { github = false, writes = false, background = false, cliReads = false,
+  slots = false, exitDelay = 0, configLock } = {}) {
   mkdirSync("data/tmp", { recursive: true });
   const root = mkdtempSync(resolve("data/tmp/hub51-"));
   const platform = { count: 0, status: 200, headers: {}, posts: 0, writes: [], cli: [] };
@@ -134,6 +135,10 @@ async function workspace(t, { github = false, writes = false, background = false
     env.NODE_OPTIONS = '--require "' + join(import.meta.dirname, "simulate-slow-exit.cjs").replaceAll("\\", "/") + '"';
     env.EXIT_DELAY_MS = String(exitDelay);
   }
+  if (configLock) {
+    env.NODE_OPTIONS = '--require "' + join(import.meta.dirname, "simulate-config-lock.cjs").replaceAll("\\", "/") + '"';
+    env.CONFIG_LOCK = JSON.stringify(configLock);
+  }
   let hub;
   let url;
   async function get(path, post, expectedStatus) {
@@ -234,6 +239,55 @@ test("从连接页登记同一主体的两个凭据槽，分开授权目录并�
   assert.equal((await w.api(b, "auth/check", {})).error?.code, "RATE_LIMITED");
   assert.equal(w.platform.count, count);
 });
+
+for (const code of ["EPERM", "EBUSY"]) {
+  test(`Windows 后端配置短暂 ${code} 时原进程恢复启动`, async t => {
+    const w = await workspace(t, { configLock: { code, failures: 2 } });
+    const first = (await w.start("a", owner, "starting")).supervision.activeInstance;
+    const end = await until(async () => {
+      const state = await w.status("a");
+      return (state.status !== "starting" || state.supervision?.lastFailureReason) && state;
+    });
+    const attempts = readFileSync(join(w.root, "backend-lock.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+    t.diagnostic(JSON.stringify({ first, attempts, end }));
+    assert.equal(end.status, "ready");
+    assert.equal((await w.api("a", "health")).pid, first.pid);
+    assert.equal(end.supervision.restartsInWindow, 0);
+    assert.equal(w.platform.count, 1);
+    assert.deepEqual(attempts.map(a => a.code), [code, code, null]);
+    assert.ok(attempts.every(a => a.pid === first.pid && a.original));
+    const dir = join(w.root, "identities/a");
+    assert.equal(JSON.parse(readFileSync(join(dir, "backend.json"))).listen.port, first.port);
+    assert.ok(!readdirSync(dir).some(name => name.startsWith("backend.json.") && name.endsWith(".tmp")));
+  });
+}
+
+for (const code of ["EPERM", "EBUSY", "EIO"]) {
+  test(`Windows 后端配置持续 ${code} 时有界退出，保留原配置并清理临时文件`, async t => {
+    const w = await workspace(t, { configLock: { code, failures: 100 } });
+    const first = (await w.start("a", owner, "starting")).supervision.activeInstance;
+    const dir = join(w.root, "identities/a");
+    const file = join(dir, "backend.json");
+    const original = readFileSync(file);
+    const end = await until(async () => {
+      const state = await w.status("a");
+      return state.supervision?.lastFailureReason && state;
+    });
+    const attempts = readFileSync(join(w.root, "backend-lock.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+    t.diagnostic(JSON.stringify({ first, attempts, end }));
+    assert.equal(end.supervision.state, "backing-off");
+    assert.equal(pidAlive(first.pid), false);
+    assert.equal(w.platform.count, 0);
+    assert.equal(attempts.length, code === "EIO" ? 1 : 5);
+    assert.ok(attempts.every(a => a.code === code && a.pid === first.pid && a.original));
+    assert.ok(readFileSync(file).equals(original), "旧配置字节变化");
+    const logs = join(w.root, "logs");
+    const output = [JSON.stringify(end), ...readdirSync(logs).map(name => readFileSync(join(logs, name), "utf8"))].join("\n");
+    assert.ok(output.includes("startup failed") && output.includes(code));
+    assert.ok(!output.includes(owner.token) && !output.includes(JSON.parse(original).trustProxy.proxyToken));
+    assert.ok(!readdirSync(dir).some(name => name.startsWith("backend.json.") && name.endsWith(".tmp")));
+  });
+}
 
 test("Hub 在首轮身份核验时停止，不遗留尚未登记的后端", async t => {
   const w = await workspace(t);

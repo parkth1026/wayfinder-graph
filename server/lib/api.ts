@@ -3,8 +3,9 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync, rmSync } from "node:fs";
 import { basename, join, dirname } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import type { SyncRoundResult } from "./sync.ts";
 import { pidAlive } from "./runtime.ts";
 import { STEADY_BUDGET_PER_HOUR } from "./scheduler.ts";
@@ -75,9 +76,8 @@ function readJsonSafe<T>(file: string, fallback: T): T {
   }
 }
 
-function writeJsonAtomic(file: string, value: unknown): void {
+function writeJsonAtomic(file: string, value: unknown, tmp = `${file}.tmp`): void {
   mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
   writeFileSync(tmp, JSON.stringify(value, null, 2), "utf8");
   renameSync(tmp, file);
 }
@@ -120,7 +120,27 @@ function writeBackendConfigPreservingTrustProxy(dataDir: string, config: Backend
   const merged: BackendConfig = onDiskTrustProxy
     ? { ...config, trustProxy: onDiskTrustProxy }
     : { ...config };
-  writeJsonAtomic(file, merged);
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    writeJsonAtomic(file, merged, tmp);
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
+  }
+}
+
+async function writeInitialBackendConfig(dataDir: string, config: BackendConfig): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      writeBackendConfigPreservingTrustProxy(dataDir, config);
+      return;
+    } catch (error) {
+      const { code, syscall } = error as NodeJS.ErrnoException;
+      if (process.platform !== "win32" || syscall !== "rename" ||
+          (code !== "EPERM" && code !== "EBUSY") || attempt >= 4) throw error;
+      await delay(25 * 2 ** attempt);
+    }
+  }
 }
 
 export class Backend {
@@ -609,7 +629,7 @@ export class Backend {
 
   async start(): Promise<Backend> {
     mkdirSync(this.dataDir, { recursive: true });
-    writeBackendConfigPreservingTrustProxy(this.dataDir, this.config);
+    await writeInitialBackendConfig(this.dataDir, this.config);
     // 上游收口：令牌桶（状态落盘跨重启存活）+ 条件请求验证器（稳定键，排除每轮变动参数）。
     this.gateway = new UpstreamGateway(join(this.dataDir, "ratelimit.json"));
     if (this.gateway.wasLoadClamped)
