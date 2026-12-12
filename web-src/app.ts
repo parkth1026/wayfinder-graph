@@ -14,6 +14,7 @@ import {
   hasAnyNonDefaultFilter,
   updateFilter,
 } from "./workspace.js";
+import { clearWriteIntents } from "./write-intent.js";
 import { wireCreate } from "./create.js";
 import { wireQuickActions } from "./shell.js";
 import { connectEvents, disconnectEvents } from "./events.js";
@@ -1393,9 +1394,14 @@ function isAccessDenied(e: ContextError): boolean {
 function revokeProject(error: ContextError, publish = true): void {
   const project = currentProject();
   if (!project) return;
+  const identityRevoked = error.status === 401 ||
+    ["AUTH_EXPIRED", "AUTH_REQUIRED", "IDENTITY_CHANGED", "AUTH_GENERATION_CHANGED"].includes(error.code);
+  if (ctx.backendInfo) {
+    void clearWriteIntents(ctx.backendInfo.accessContext, identityRevoked ? undefined : project.id).catch(() => {});
+  }
   project.membership = false;
   if (publish) {
-    if (error.status === 401 || ["AUTH_EXPIRED", "AUTH_REQUIRED", "IDENTITY_CHANGED", "AUTH_GENERATION_CHANGED"].includes(error.code)) {
+    if (identityRevoked) {
       try {
         if (positionKey(readOffline()?.backendInfo ?? null) === positionKey(ctx.backendInfo)) {
           localStorage.removeItem(OFFLINE_KEY);

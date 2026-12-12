@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { join } from "node:path";
+import { Backend } from "../server/lib/api.ts";
 import { chromium } from "playwright";
 import { loadIssueFixture } from "../fixtures/index.mjs";
 import { hasPrivateGitLab, startReviewWorkspace } from "./lib/review-workspace.mjs";
@@ -13,6 +15,15 @@ function each(name, scenario) {
   for (const side of ["gh", "gl"]) test(side + " " + name, async () => {
     const workspace = await startReviewWorkspace({ isolatedWriteTest: true });
     const base = workspace[side + "Base"];
+    let backend = workspace[side + "Backend"];
+    const restart = async () => {
+      await page.goto("about:blank");
+      backend.stop();
+      backend = new Backend({ isolatedWriteTest: true, dataDir: backend.dataDir, config: backend.config,
+        webRoot: join(process.cwd(), "web"), portOverride: Number(new URL(base).port) });
+      await backend.start();
+      await backend.authReady;
+    };
     const project = side === "gh" ? 1001 : 2390;
     const mock = workspace[side + "Mock"];
     const fixture = side === "gh" ? "recorded-github-parking-agents-20261129" :
@@ -28,9 +39,10 @@ function each(name, scenario) {
       assert.equal(new URL(base).hostname, "127.0.0.1");
       assert.equal(mock.address().address, "127.0.0.1");
       await page.route("**/*", route => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
-      await scenario({ page, open, ledger, posts, item, url, mock });
+      await scenario({ page, open, ledger, posts, item, url, mock, restart, rotate: generation => workspace.reset(generation), side });
     } finally {
       await page.close();
+      if (backend !== workspace[side + "Backend"]) backend.stop();
       await workspace.close();
     }
   });
@@ -188,3 +200,152 @@ each("failed operations unlock only after explicit retry", async ({ page, open, 
   await page.locator("[data-submit-comment]:enabled").waitFor();
   assert.equal(posts(), 0);
 });
+
+function interrupt(page, delivered) {
+  const interrupted = Promise.withResolvers();
+  const keys = [];
+  const setup = async () => {
+    await page.route("**/commands", async route => {
+      keys.push(route.request().postDataJSON().clientRequestId);
+      if (keys.length > 1) return route.continue();
+      if (delivered) await route.fetch({ maxRedirects: 0 });
+      await page.route("**/operations", r => r.abort(), { times: 1 });
+      await route.abort();
+      interrupted.resolve();
+    });
+  };
+  return { setup, keys, interrupted: interrupted.promise };
+}
+
+each("undelivered comment recovers after backend restart with original key", async ({ page, open, item, restart, posts, ledger }) => {
+  const fault = interrupt(page, false);
+  await fault.setup();
+  await open();
+  const text = page.locator("#newCommentBody");
+  const body = item.title + "\n" + item.title;
+  await text.fill(body);
+  await page.click("[data-submit-comment]");
+  await fault.interrupted;
+  await page.getByRole("button", { name: "重试核对操作记录" }).waitFor();
+  await restart();
+  await open();
+  assert.ok(await text.inputValue() === body, "submitted input must survive restart");
+  assert.match(await page.innerText("#readerStatus"), /恢复/);
+  assert.equal(posts(), 0);
+  assert.equal(await page.evaluate(value => [localStorage, sessionStorage, history.state]
+    .some(store => JSON.stringify(store).includes(JSON.stringify(value).slice(1, -1))), body), false);
+  await page.click("[data-submit-comment]");
+  await page.locator(".p-comment").filter({ hasText: item.title }).first().waitFor();
+  assert.deepEqual(fault.keys, [fault.keys[0], fault.keys[0]]);
+  assert.equal(posts(), 1);
+  assert.equal((await ledger()).operations.length, 1);
+  await page.reload();
+  assert.equal(await text.inputValue(), "");
+});
+
+each("explicitly discard undelivered input without publishing", async ({ page, open, item, posts }) => {
+  const fault = interrupt(page, false);
+  await fault.setup();
+  await open();
+  await page.fill("#newCommentBody", item.title);
+  await page.click("[data-save-comment-draft]");
+  await fault.interrupted;
+  await page.getByRole("button", { name: "重试核对操作记录" }).waitFor();
+  await page.reload();
+  await page.getByRole("button", { name: "丢弃暂存" }).click();
+  await page.getByText("已清除本机暂存。").waitFor();
+  assert.equal(await page.inputValue("#newCommentBody"), "");
+  await page.reload();
+  assert.equal(await page.inputValue("#newCommentBody"), "");
+  assert.equal(posts(), 0);
+});
+
+for (const delivered of [false, true]) {
+  each("issue recovery after refresh with delivery " + delivered, async ({ page, item, url, posts, ledger }) => {
+    const fault = interrupt(page, delivered);
+    await fault.setup();
+    await page.goto(url);
+    await page.click("#newIssueButton");
+    await page.fill("#createIssueTitleInput", item.title);
+    await page.fill("#createIssueBodyInput", item.title);
+    await page.click("#submitCreateIssue");
+    await fault.interrupted;
+    await page.getByRole("button", { name: "重新核对" }).waitFor();
+    await page.reload();
+    await page.click("#newIssueButton");
+    if (!delivered) {
+      await page.locator("#submitCreateIssue:enabled").waitFor();
+      assert.ok(await page.inputValue("#createIssueTitleInput") === item.title);
+      assert.ok(await page.inputValue("#createIssueBodyInput") === item.title);
+      assert.equal(posts(), 0);
+      await page.click("#submitCreateIssue");
+    }
+    await page.locator("#reader[open] .p-body-card").waitFor();
+    if (!delivered) assert.equal(fault.keys[0], fault.keys[1]);
+    const { operations } = await ledger();
+    assert.deepEqual(operations.map(op => op.clientRequestId), [fault.keys[0]]);
+    assert.equal(posts(), 1);
+  });
+}
+
+for (const mode of ["rotation", "revocation"]) {
+  each("authorization " + mode + " removes stale recovery data", async ({ page, open, item, rotate, posts, side, url }) => {
+    const fault = interrupt(page, false);
+    await fault.setup();
+    await open();
+    const text = page.locator("#newCommentBody");
+    await text.fill(item.title);
+    await page.click("[data-save-comment-draft]");
+    await fault.interrupted;
+    await page.getByRole("button", { name: "重试核对操作记录" }).waitFor();
+    if (side === "gh") {
+      await page.goto(url.replace("1001", "1002") + "&show=" + item.id);
+      assert.equal(await text.inputValue(), "");
+    }
+    if (mode === "rotation") {
+      rotate(2);
+      await open();
+      assert.equal(await text.inputValue(), "");
+      rotate(1);
+    } else {
+      await page.route("**/operations", r => r.fulfill({ status: 403, json: { error: {
+        code: "ISSUE_ACCESS_DENIED", message: "失权", retryable: false,
+      } } }), { times: 1 });
+      const denied = page.waitForResponse(r => r.status() === 403);
+      await open();
+      await denied;
+      await page.locator("#reader[open]").waitFor({ state: "detached" });
+    }
+    await open();
+    assert.ok(await text.inputValue() === "", "the invalidated intent must stay cleared");
+    assert.equal(posts(), 0);
+  });
+}
+
+for (const mode of ["draft", "published", "unknown"]) {
+  each("reload reconciles lost " + mode + " receipt without replay", async ({ page, open, item, mock, posts, ledger }) => {
+    const fault = interrupt(page, true);
+    await fault.setup();
+    await open();
+    mock.failReadback = mode === "unknown";
+    await page.fill("#newCommentBody", item.title);
+    await page.click(mode === "draft" ? "[data-save-comment-draft]" : "[data-submit-comment]");
+    await fault.interrupted;
+    await page.getByRole("button", { name: "重试核对操作记录" }).waitFor();
+    await page.reload();
+    await page.locator("#newCommentBody").waitFor();
+    if (mode === "unknown") {
+      await page.locator("[data-verify-unknown]").waitFor();
+      assert.ok(await page.locator("[data-submit-comment]").isDisabled());
+      mock.failReadback = false;
+      await page.click("[data-verify-unknown]");
+      await page.locator("[data-submit-comment]:enabled").waitFor();
+    }
+    assert.equal(await page.inputValue("#newCommentBody"), "");
+    assert.match(await page.innerText("#readerStatus"), mode === "draft" ? /本地草稿/ : /平台回读/);
+    const { operations } = await ledger();
+    assert.deepEqual(operations.map(op => op.clientRequestId), fault.keys);
+    assert.equal(fault.keys.length, 1);
+    assert.equal(posts(), mode === "draft" ? 0 : 1);
+  });
+}

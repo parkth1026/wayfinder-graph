@@ -1,4 +1,5 @@
 import { byId, createButton, errorText } from "./dom.js";
+import { intentSlot, type WriteIntent } from "./write-intent.js";
 import { openReader } from "./reader.js";
 import type { AppContext, OperationRecord, ProjectRecord } from "./types.js";
 
@@ -16,7 +17,8 @@ export function wireCreate(ctx: AppContext, openRepositoryDialog: () => void, cu
   let formEpoch = -1;
   let trusted = false;
   let permit = false;
-  let requestId = crypto.randomUUID();
+  let requestId: string = crypto.randomUUID();
+  let restored: WriteIntent | undefined;
   let awaitingReceipt: { operationId?: string; clientRequestId?: string } | null = null;
   let loadSequence = 0;
 
@@ -65,12 +67,48 @@ export function wireCreate(ctx: AppContext, openRepositoryDialog: () => void, cu
     draftList.replaceChildren();
     policy.textContent = "正在核对写入权限…";
     try {
-      const { capabilities, operations, drafts } = await ctx.api.operations(ctx.state.projectId, AbortSignal.timeout(4000));
+      const project = ctx.state.projectId;
+      const { capabilities, operations, drafts, accessContext } = await ctx.api.operations(project, AbortSignal.timeout(4000));
       if (!current()) return;
+      const slot = intentSlot(accessContext, project);
+      const prior = await slot.load();
+      if (!current()) return;
+      restored = prior;
+      if (prior) {
+        titleInput.value = prior.title ?? "";
+        bodyInput.value = prior.body;
+        draftId = prior.operationId ?? null;
+        requestId = prior.clientRequestId;
+        awaitingReceipt = prior.operationId ? { operationId: prior.operationId } : { clientRequestId: requestId };
+      }
       if (awaitingReceipt) {
         const receipt = operations.find(op => op.action === "create-issue" &&
           (op.operationId === awaitingReceipt?.operationId || op.clientRequestId === awaitingReceipt?.clientRequestId));
-        if (receipt) await applyReceipt(receipt);
+        if (receipt && !(prior?.operationId && receipt.dispatchState === "draft" && !receipt.error)) {
+          if (prior) await slot.clear(prior.clientRequestId);
+          if (!current()) return;
+          restored = undefined;
+          await applyReceipt(receipt);
+        } else if (prior) {
+          feedback.textContent = "已恢复本机暂存的输入。未查到提交回执，请核对后重试。";
+          const discard = createButton("丢弃暂存", async () => {
+            try {
+              await slot.clear(prior.clientRequestId);
+              if (!current()) return;
+              awaitingReceipt = null;
+              restored = undefined;
+              draftId = null;
+              requestId = crypto.randomUUID();
+              titleInput.value = bodyInput.value = "";
+              saveDraft.textContent = "存为离线草稿";
+              feedback.textContent = "已清除本机暂存。";
+              discard.remove();
+            } catch {
+              feedback.textContent = "无法清除暂存，请检查浏览器存储权限。";
+            }
+          });
+          draftList.append(discard);
+        }
         if (!current() || !dialog.open) return;
       }
       trusted = true;
@@ -115,6 +153,7 @@ export function wireCreate(ctx: AppContext, openRepositoryDialog: () => void, cu
     if (formEpoch !== ctx.projectEpoch) {
       formEpoch = ctx.projectEpoch;
       awaitingReceipt = null;
+      restored = undefined;
       writing = false;
       titleInput.value = bodyInput.value = feedback.textContent = "";
       saveDraft.textContent = "存为离线草稿";
@@ -142,14 +181,28 @@ export function wireCreate(ctx: AppContext, openRepositoryDialog: () => void, cu
     feedback.textContent = mode === "save" ? "正在保存…" : "正在核对远端结果…";
     try {
       const operationId = opId ?? (mode === "send" ? draftId : null);
-      const clientRequestId = `create-issue-${mode}-${requestId}`;
+      const clientRequestId = requestId;
+      const slot = intentSlot(ctx.backendInfo!.accessContext, project);
+      if (!opId) {
+        try {
+          await slot.save({ clientRequestId, draft: mode === "save", title, body, operationId: operationId ?? undefined },
+            restored?.clientRequestId);
+        } catch {
+          feedback.textContent = "本机暂存失败，未发送。请保留输入，并检查浏览器存储权限或其他标签页。";
+          return;
+        }
+        if (epoch !== ctx.projectEpoch) return;
+        feedback.textContent = "已在本机暂存，正在核对操作结果…";
+      }
       awaitingReceipt = operationId ? { operationId } : { clientRequestId };
       const res = opId ? await ctx.api.verifyOperation(project, opId)
         : operationId ? await ctx.api.submitDraft(project, operationId, { payload: { title, body } })
         : await ctx.api.submitCommand(project, {
             clientRequestId, action: "create-issue", payload: { title, body }, saveAsDraftOnly: mode === "save",
           });
+      if (!opId) await slot.clear(clientRequestId);
       if (epoch !== ctx.projectEpoch) return;
+      restored = undefined;
       await applyReceipt(res.operation);
       if (dialog.open && epoch === ctx.projectEpoch) await loadDrafts();
     } catch (err) {

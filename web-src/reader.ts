@@ -14,6 +14,7 @@ import {
   renderSafeMarkdown,
   safe,
 } from "./dom.js";
+import { intentSlot, type WriteIntent } from "./write-intent.js";
 import type {
   AppContext,
   CapabilityDeclaration,
@@ -1127,6 +1128,7 @@ function buildWritebackSection(
   ctx: AppContext,
   data: IssueReaderQueryData,
   ledger: OperationsListResponse | null,
+  recovered?: WriteIntent,
 ): HTMLElement {
   const wrap = document.createElement("section");
   wrap.className = "reader-writeback";
@@ -1152,6 +1154,8 @@ function buildWritebackSection(
   const scope = JSON.stringify([epoch, project, ledger.accessContext]);
   if (compositions?.scope !== scope) compositions = { scope, pending: new Map() };
   const { pending } = compositions;
+  const slot = intentSlot(ledger.accessContext, project, iid);
+  if (recovered) pending.set(iid, recovered);
   const current = () => epoch === ctx.projectEpoch && ctx.state.projectId === project && ctx.state.reader === reader && reader.id === iid;
   const status = byId("readerStatus");
   const receipt = issueOps.find(op => op.clientRequestId === pending.get(iid)?.clientRequestId);
@@ -1159,17 +1163,19 @@ function buildWritebackSection(
     status.textContent = commandMessage(receipt);
     if (receipt.dispatchState === "draft" || receipt.remoteOutcome === "succeeded") pending.delete(iid);
   } else if (pending.get(iid)?.clientRequestId) {
-    status.textContent = "未查到回执。已保留输入，可重试同一请求。";
+    status.textContent = "已恢复本机保存的输入。未查到回执，可重试同一请求。";
   }
   const perform = async (
-    send: () => Promise<CommandExecutionResponse>,
+    send: () => Promise<CommandExecutionResponse | undefined>,
   ) => {
     if (!current() || wrap.hasAttribute("aria-busy")) return;
     wrap.setAttribute("aria-busy", "true");
     wrap.inert = true;
     status.textContent = "正在核对操作结果…";
     try {
-      const { operation, conflictDiffs } = await send();
+      const response = await send();
+      if (!response) return;
+      const { operation, conflictDiffs } = response;
       if (operation.clientRequestId === pending.get(iid)?.clientRequestId && (operation.dispatchState === "draft" ||
           (operation.remoteOutcome === "succeeded" && operation.projectionState === "applied"))) {
         pending.delete(iid);
@@ -1251,12 +1257,24 @@ function buildWritebackSection(
     const clientRequestId = last?.draft === saveAsDraftOnly && last.clientRequestId
       ? last.clientRequestId : crypto.randomUUID();
     pending.set(iid, { body: textarea.value, clientRequestId, draft: saveAsDraftOnly });
-    void perform(() => ctx.api.submitCommand(project, {
-      clientRequestId,
-      action: "create-comment",
-      payload: { iid, body },
-      saveAsDraftOnly,
-    }));
+    void perform(async () => {
+      try {
+        await slot.save({ body: textarea.value, clientRequestId, draft: saveAsDraftOnly }, recovered?.clientRequestId);
+      } catch {
+        status.textContent = "本机暂存失败，未发送。请保留输入并检查浏览器存储权限或其他标签页。";
+        return;
+      }
+      if (!current()) throw new Error("已保存输入，项目已切换。");
+      status.textContent = "已在本机暂存，正在核对操作结果…";
+      const res = await ctx.api.submitCommand(project, {
+        clientRequestId,
+        action: "create-comment",
+        payload: { iid, body },
+        saveAsDraftOnly,
+      });
+      await slot.clear(clientRequestId);
+      return res;
+    });
   };
 
   const save = createButton("存为草稿", () => dispatchComment(true), "small");
@@ -1271,6 +1289,22 @@ function buildWritebackSection(
     ctx.offline ? "当前离线，仅保存到本机" : commentCap?.reason || "暂未开放远端评论";
   const actions = document.createElement("div");
   actions.className = "row comment-actions";
+  if (recovered && !receipt) {
+    const discard = createButton("丢弃暂存", async () => {
+      try {
+        await slot.clear(recovered.clientRequestId);
+        pending.delete(iid);
+        if (current()) {
+          textarea.value = "";
+          status.textContent = "已清除本机暂存。";
+          discard.remove();
+        }
+      } catch {
+        status.textContent = "无法清除暂存，请检查浏览器存储权限。";
+      }
+    }, "small");
+    actions.append(discard);
+  }
   actions.append(hint, save, post);
   wrap.append(textarea, actions);
   return wrap;
@@ -1701,7 +1735,22 @@ export async function renderReader(
     const ledger = await ctx.api.operations(project, signal).catch(() => null);
     if (!current() || request.signal.aborted) return;
     if (ctx.data) ctx.data.operations = ledger?.operations;
-    form.replaceChildren(buildWritebackSection(ctx, data, ledger));
+    let recovered: WriteIntent | undefined;
+    if (ledger) {
+      const slot = intentSlot(ledger.accessContext, project, iid);
+      try {
+        recovered = await slot.load();
+        if (recovered && ledger.operations.some(op => op.clientRequestId === recovered?.clientRequestId)) {
+          await slot.clear(recovered.clientRequestId);
+        }
+      } catch {
+        form.textContent = "无法读取本机暂存。请检查浏览器存储权限，未发送新请求。";
+        form.append(createButton("重试核对操作记录", () => void loadOperations()));
+        return;
+      }
+    }
+    if (!current() || request.signal.aborted) return;
+    form.replaceChildren(buildWritebackSection(ctx, data, ledger, recovered));
     if (!ledger) form.append(createButton("重试核对操作记录", () => void loadOperations()));
   };
   void loadOperations();
