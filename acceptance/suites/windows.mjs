@@ -248,6 +248,9 @@ export async function run({ run, fixtures }) {
         });
         await waitForProject(page, 101);
         await waitForRecords(page, { min: 5 });
+        await page.getByRole("button", { name: "全部展开", exact: true }).click();
+        const rows = page.locator('.record[data-hit="true"]');
+        assert.deepEqual(await issueIds(rows), alpha.open);
         const scrollBefore = await page.locator("#mainContent").evaluate((list) => {
           list.scrollTop = 200;
           return list.scrollTop;
@@ -264,7 +267,8 @@ export async function run({ run, fixtures }) {
         );
         const zoomAfter = await zoom.innerText();
         await page.goBack();
-        await waitForRecords(page, { min: 5 });
+        await waitForRecords(page);
+        assert.deepEqual(await issueIds(rows), alpha.open);
         const restored = await page.evaluate(() => ({
           project: document.body.dataset.projectId,
           view: document.body.dataset.view,
