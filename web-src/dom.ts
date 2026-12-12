@@ -214,7 +214,7 @@ export function createTagBadge(tag: string): HTMLSpanElement {
   return span;
 }
 
-export function formatResourceStateSummary(label: string, state: ResourceState): string {
+export function formatResourceStateSummary(state: ResourceState): string {
   const covMap: Record<ResourceState["coverage"], string> = {
     complete: "完整",
     partial: "部分",
@@ -222,15 +222,20 @@ export function formatResourceStateSummary(label: string, state: ResourceState):
     none: "未缓存",
   };
   const refMap: Record<ResourceState["refreshState"], string> = {
-    idle: "已就绪",
+    idle: "",
     queued: "排队刷新",
     refreshing: "后台刷新中",
     deferred: "退避延后",
     offline: "离线快照",
     error: "刷新异常",
   };
-  const timePart = state.lastCheckedAt ? ` · ${shortTime(state.lastCheckedAt) || shortDate(state.lastCheckedAt)}` : "";
-  return `${label}: ${covMap[state.coverage]} · ${refMap[state.refreshState]}${timePart}`;
+  const checked = state.lastCheckedAt ? new Date(state.lastCheckedAt).toLocaleString("zh-CN", {
+    month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }) + " 本地" : "检查时间未知";
+  const permission = state.permissionState === "verified" ? "" : " · 权限待核实";
+  const coverage = state.coverage === "complete" ? "缓存完整" : covMap[state.coverage];
+  const summary = [coverage, state.available ? "" : "不可用", refMap[state.refreshState], checked].filter(Boolean);
+  return summary.join(" · ") + permission;
 }
 
 function renderInlineMarkdown(escapedLine: string, knownIids?: ReadonlySet<number>): string {

@@ -802,7 +802,18 @@ function projectDecisions(graph: DomainGraph) {
       recent: Boolean(latest && updatedAt && Date.parse(updatedAt) >= latest - 7 * 86400000),
     });
     if (downstream.size > (overview.topBlocker?.count ?? 0)) {
-      overview.topBlocker = { iid, title, count: downstream.size };
+      // Only the first few references belong in the summary. Graph carries the full path.
+      const direct = new Set(item.openBlockingIids);
+      direct.delete(iid);
+      const indirect: number[] = [];
+      for (const id of downstream) {
+        if (!direct.has(id)) indirect.push(id);
+        if (indirect.length === 4) break;
+      }
+      overview.topBlocker = {
+        iid, title, count: downstream.size, uncertain, goal: null,
+        directCount: direct.size, direct: [...direct].slice(0, 4), indirect,
+      };
     }
   }
   items.sort((a, b) => a.depth - b.depth);
@@ -812,6 +823,9 @@ function projectDecisions(graph: DomainGraph) {
     decisions.get(item.input.iid)!.map = parent.wayfinderKind === "map"
       ? item.parentIid : decisions.get(item.parentIid)!.map;
   }
+  const top = overview.topBlocker;
+  if (top) top.goal = graph.issuesById.get(top.iid)!.wayfinderKind === "map"
+    ? top.iid : decisions.get(top.iid)!.map;
   // Count every descendant once by accumulating subtree totals from the leaves.
   for (const item of items.reverse()) {
     const d = decisions.get(item.input.iid)!;

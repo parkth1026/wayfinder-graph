@@ -548,7 +548,16 @@ export interface BillboardQueryData {
     recentAnchor: string | null;
     maps: { iid: number; title: string }[];
     owners: string[];
-    topBlocker: { iid: number; title: string; count: number } | null;
+    topBlocker: {
+      iid: number;
+      title: string;
+      count: number;
+      goal: number | null;
+      directCount: number;
+      direct: number[];
+      indirect: number[];
+      uncertain: boolean;
+    } | null;
   };
   filters: NormalizedSharedFilter;
   hasDeepFilter: boolean;

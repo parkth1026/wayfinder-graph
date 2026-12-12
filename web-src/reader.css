@@ -6,55 +6,30 @@
 }
 #reader [hidden] { display: none; }
 #reader .reader-header {
-  gap: 9px;
-  padding: 12px 18px 0;
+  gap: 7px;
+  padding: 10px 18px 0;
   max-height: 54dvh;
   overflow: auto;
 }
-#reader .reader-nav-actions {
-  flex: 1;
-  min-width: 0;
+#reader .reader-nav-actions { flex: 1; min-width: 0; }
+.reader-context { display: flex; gap: 3px 10px; flex-wrap: wrap; font-size: .86rem; min-width: 0; }
+#readerProject { color: #364961; font-weight: 600; }
+#reader .read-trail { font-variant-numeric: tabular-nums; }
+#reader .reader-tabs { gap: 18px; margin-top: 0; }
+#reader .reader-tabs button { padding: 5px 2px 8px; font-size: .93rem; }
+#reader .reader-tabs button:hover { color: var(--blue); background: var(--subtle); }
+#reader .reader-tabs button:focus-visible { outline-offset: -2px; }
+#reader .reader-tabs button[data-reader-tab="prompt"]::after {
+  content: "H"; padding: 0 5px; font-size: .8rem; color: var(--muted);
+  border: 1px solid var(--line); border-radius: 4px;
 }
-#reader .read-trail {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  direction: ltr;
-  text-align: left;
-}
-#reader .reader-tabs {
-  gap: 18px;
-  margin-top: 0;
-}
-#reader .reader-tabs button {
-  background: transparent;
-  border: 0;
-  padding: 5px 2px 8px;
-  border-radius: 0;
-  border-bottom: 2px solid transparent;
-  color: var(--muted);
-  font-size: 13px;
-}
-#reader .reader-tabs button[aria-selected="true"] {
-  border-color: var(--blue);
-  color: var(--blue);
-}
-#reader .reader-tabs button:hover { color: var(--blue); }
-#readerScroll {
-  min-height: 0;
-  padding: 12px 18px 18px;
-  overscroll-behavior: contain;
-}
+#readerScroll { min-height: 0; padding: 10px 18px 18px; overscroll-behavior: contain; }
 #reader .resource-state-strip {
-  gap: 4px 14px;
-  margin-bottom: 8px;
+  display: flex; flex-wrap: wrap; gap: 2px 14px; margin-bottom: 8px;
+  color: #505c6c; font-size: .86rem;
 }
-#reader .rs-chip {
-  border: 0;
-  background: transparent;
-  padding: 0;
-  font-size: 12px;
+#reader:has([data-reader-tab="comments"][aria-selected="true"]) :is(#issueNav, .p-body-card, .p-meta-disclosure) {
+  display: none;
 }
 #reader .reader-insight {
   display: flex;
@@ -64,7 +39,7 @@
   padding: 8px 12px;
   background: #eff6ff;
   color: #184778;
-  font-size: 13px;
+  font-size: .93rem;
 }
 #readerLocateGraph {
   flex: none;
@@ -79,19 +54,16 @@
   min-width: 0;
   flex: 1;
   padding: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--blue);
   background: transparent;
   border: 0;
 }
 #reader .issue-nav-parent-btn:hover { text-decoration: underline; }
-#reader .issue-nav-rows { max-height: clamp(112px, 16dvh, 170px); }
-#reader .issue-nav-tag-select { max-width: min(210px, 100%); }
 #reader .relation-source {
   color: var(--muted);
-  font-size: 12px;
+  font-size: .86rem;
   min-width: 0;
 }
 #reader .relation-source[open] { width: 100%; }
@@ -104,20 +76,30 @@
   background: var(--subtle);
   white-space: pre-wrap;
 }
-#reader .p-reader-copy {
-  line-height: 1.68;
-  font-size: calc(14px * var(--scale));
+#reader blockquote {
+  margin-inline: 0; padding-inline-start: 12px; border-left: 3px solid #bbcadb; color: #3a4e67;
 }
+#reader summary { min-height: 24px; line-height: 24px; }
+#reader .reader-header button { min-height: 28px; }
+#reader .nav-siblings { flex-wrap: wrap; }
+#reader .issue-nav-parent-bar .small { padding-inline: 0; min-height: auto; }
+#reader .issue-nav-parent-btn { min-height: 28px; }
+body.mode-fullpage #reader .p-reader-copy { max-width: 88ch; margin-inline: auto; }
 #reader .p-reader-copy pre,
 #reader .p-body-source pre { max-width: 100%; overflow: auto; }
 #reader .p-comments-section { scroll-margin-top: 12px; }
 body.mode-fullpage #reader .p-comments-section { scroll-margin-top: 220px; }
-#reader .reader-prompt-panel { padding: 16px; background: var(--subtle); }
-#reader .reader-prompt-panel h3 { margin: 0; font-size: 15px; }
+#reader .handoff-actions {
+  position: sticky; top: 0; z-index: 1; padding: 8px 0; background: var(--subtle);
+  border-bottom: 1px solid var(--line); justify-content: space-between;
+}
+body.mode-fullpage #reader .handoff-actions { top: var(--header-height); }
+body.mode-fullpage #reader :focus-visible { scroll-margin-block-start: calc(var(--header-height) + 10px); }
+#readerConnectivity { color: #763c06; background: #fff4d8; padding: 4px 8px; font-size: .9rem; }
+#reader .handoff-actions button { min-height: 32px; padding-inline: 12px; }
 #reader .reader-prompt-panel .notice { flex-wrap: wrap; }
 #reader .prompt-options { flex-wrap: wrap; gap: 6px 18px; }
 #reader .prompt-options label { cursor: pointer; }
-#reader .prompt-text { min-height: 37dvh; resize: vertical; }
 #reader .comment-actions { flex-wrap: wrap; }
 #reader .comment-actions .muted { flex: 1; min-width: 130px; }
 #reader .draft-op-row { flex-wrap: wrap; }
@@ -127,15 +109,16 @@ body.mode-fullpage #reader .p-comments-section { scroll-margin-top: 220px; }
 @container reader (max-width: 535px) {
   #reader .reader-header { gap: 6px; padding: 8px 10px 0; }
   #reader .reader-topbar { gap: 4px; }
-  #reader .reader-nav-actions { flex: 1 1 auto; }
+  #reader .reader-nav-actions { display: contents; }
+  #reader .reader-context { order: -1; flex-basis: 100%; }
+  #reader .reader-window-actions { margin-left: auto; }
+  #reader .reader-tabs button[data-reader-tab="prompt"]::after { display: none; }
   #reader .reader-window-actions, #reader .reader-nav-actions { gap: 4px; }
   #reader .reader-topbar button { padding: 3px 5px; }
-  #reader .read-trail { max-width: 78px; }
-  #reader #readerTitle { font-size: 17px; }
+  #reader #readerTitle { font-size: 1.2rem; }
   #reader .reader-tabs { gap: 12px; }
   #readerScroll { padding: 8px 10px; }
   #reader .resource-state-strip { gap: 3px 9px; }
-  #reader .rs-chip { font-size: 11px; }
   #reader .issue-nav-rows { max-height: 110px; }
   #reader .issue-nav-parent-bar, #reader .issue-nav-subbar, #reader .issue-nav-head { padding: 5px 7px; }
   #reader .issue-nav-group-tab, #reader .issue-nav-status-btn { padding: 3px 5px; }

@@ -57,7 +57,8 @@ async function capture(root) {
       await page.goto(ghBase + "/?project=1001");
       await page.locator('[data-row-open="171"]').first().waitFor();
       if (state === "graph") {
-        await page.getByRole("button", {name:"Graph", exact:true}).click();
+        await page.getByRole("navigation", {name: "项目一级视图"})
+          .getByRole("button", {name: /^(?:Graph|星图(?: Graph)?)$/}).click();
         await page.locator(".star-map-shell").waitFor();
       }
       if (state === "reader") {
