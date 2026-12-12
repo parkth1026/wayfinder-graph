@@ -7,6 +7,15 @@ import { currentUpstreamContext } from "./outlet.ts";
 type Creation = Extract<ResolvedRemoteCommand, { kind: "create-issue" | "create-comment" }>;
 type WireItem = {
   id?: number;
+  archived?: boolean;
+  has_issues?: boolean;
+  issues_enabled?: boolean;
+  issues_access_level?: string;
+  permissions?: {
+    push?: boolean;
+    project_access?: { access_level?: number } | null;
+    group_access?: { access_level?: number } | null;
+  };
   number?: number;
   iid?: number;
   project_id?: number;
@@ -198,5 +207,17 @@ export function createRemoteWriter(opts: {
     }
     return { status: "inconclusive", reason: "平台回读尚未匹配原操作" };
   };
-  return { execute, verify };
+  // A fresh project role can justify an explicit retry. It cannot prove the token's write scopes.
+  const checkProjectRole = async (ctx: AccessContextRef) => {
+    const user = await request(ctx, "user");
+    if (user.status !== 200 || String(user.json?.id) !== ctx.principalId) return false;
+    const github = ctx.platform === "github";
+    const { status, json } = await request(ctx, (github ? "repositories/" : "projects/") + opts.projectId);
+    if (status !== 200 || String(json?.id) !== opts.projectId || json?.archived !== false) return false;
+    if (github) return json.has_issues === true && json.permissions?.push === true;
+    if (json.issues_enabled !== true || json.issues_access_level === "disabled") return false;
+    return [json.permissions?.project_access, json.permissions?.group_access]
+      .some(role => positive(role?.access_level) && role.access_level >= 30);
+  };
+  return { execute, verify, checkProjectRole };
 }

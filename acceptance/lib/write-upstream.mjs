@@ -41,12 +41,18 @@ export async function startMockPlatformServer(platform, projects, token, snapsho
         id: p.id, name: p.name, full_name: p.path, html_url: p.webUrl, has_issues: true,
       })));
     }
-    if (!github && /^\/projects\/\d+$/.test(path)) {
-      const project = projects.find(p => "/projects/" + p.id === path);
+    const projectPrefix = github ? "/repositories/" : "/projects/";
+    if (req.method === "GET" && path.startsWith(projectPrefix) && /^\d+$/.test(path.slice(projectPrefix.length))) {
+      const project = projects.find(p => projectPrefix + p.id === path);
       if (!project) return reply(404, { message: "not found" });
+      const canWrite = member(project) && !srv.rejectWrite;
+      if (github) return reply(200, {
+        id: project.id, archived: false, has_issues: true, permissions: { push: canWrite },
+      });
       return reply(200, {
         id: project.id, name: project.name, path_with_namespace: project.path, web_url: project.webUrl,
-        permissions: { project_access: member(project) ? { access_level: 30 } : null, group_access: null },
+        archived: false, issues_enabled: true,
+        permissions: { project_access: member(project) ? { access_level: canWrite ? 30 : 10 } : null, group_access: null },
       });
     }
     const route = path.match(/^\/(?:repositories|projects)\/(\d+)\/issues(?:\/(\d+)\/(?:comments|notes))?$/);

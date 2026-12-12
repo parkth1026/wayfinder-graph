@@ -1437,10 +1437,9 @@ export class Backend {
         if (!this.findProject(projectId)) throw errors.notFound("项目不在常用仓库列表");
         // 成员核验按轮次来源分流：手动刷新（用户动作）全量核验（M1 冻结行为，detail 条件请求
         // 失权即 200 可检出）；自动/调度轮走失败路径（省一轮 detail，空闲 304 轮以 1 次请求收工）。
-        const manualRound = true; // 占位：body 读取后判定
-        void manualRound;
         const body = await readBody(request).catch(() => ({}) as Record<string, unknown>);
-        if (String(body.reason ?? "auto") === "manual" || String(body.reason ?? "") === "full") {
+        const manualRound = body.reason === "manual" || body.reason === "full";
+        if (manualRound) {
           if (!(await this.verifyMembershipAndRecord(projectId))) throw errors.projectNotMember();
         } else if (this.findProject(projectId)!.membership === false) {
           throw errors.projectNotMember();
@@ -1456,6 +1455,11 @@ export class Backend {
           const classified = await this.reverifyGithubOnUnavailable(projectId, error as Error);
           if (classified !== error) throw classified;
           throw await this.reverifyGitLabOnUnavailable(projectId, error as Error);
+        }
+        if (manualRound && this.writeEnabled) {
+          this.checkExpectedAccess();
+          await this.commandService(projectId).recheckWriteRefusals(this.remoteWriter(projectId).checkProjectRole);
+          this.checkExpectedAccess();
         }
         const changedCount =
           result.changes.added.length +

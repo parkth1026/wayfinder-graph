@@ -20,7 +20,8 @@ function each(name, scenario) {
     const comment = (iid = item.id) => ({ clientRequestId: "comment-" + iid, action: "create-comment", payload: { iid, body: item.title } });
     const posts = () => mock.calls.filter(c => c.method === "POST").length;
     const call = async (path, payload, status = 200) => {
-      const url = "http://127.0.0.1:" + backend.port + "/api/v2/projects/" + project + "/" + path;
+      const url = "http://127.0.0.1:" + backend.port +
+        (path.startsWith("/") ? path : "/api/v2/projects/" + project + "/" + path);
       const res = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(8000),
         ...(payload && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }) });
       const response = await res.json();
@@ -45,13 +46,73 @@ function each(name, scenario) {
     };
     try {
       assert.equal(mock.address().address, "127.0.0.1");
-      await scenario({ side, call, mock, posts, adapt, restart, create, comment, item });
+      const sync = () => call("/api/projects/" + project + "/sync", { reason: "manual" });
+      await scenario({ side, call, mock, posts, adapt, restart, create, comment, item, sync });
     } finally {
       if (backend !== workspace[side + "Backend"]) backend.stop();
       await workspace.close();
     }
   });
 }
+
+each("equivalent creation cannot bypass an unresolved write after restart", async ({ call, mock, posts, restart, create }) => {
+  mock.wrongActor = true;
+  const { operation } = await call("commands", create);
+  assert.equal(operation.remoteOutcome, "unknown");
+  mock.wrongActor = false;
+  await restart();
+  const retry = { ...create, clientRequestId: "retry", payload: { ...create.payload, labels: [] } };
+  assert.equal((await call("commands", retry, 409)).error.code, "TARGET_WRITE_BARRIER_UNKNOWN");
+  const replay = await call("commands", { ...create, payload: retry.payload });
+  assert.equal(replay.deduplicated, true);
+  assert.equal(replay.operation.operationId, operation.operationId);
+  const draft = await call("commands", { ...retry, saveAsDraftOnly: true });
+  await call("operations/" + draft.operation.operationId + "/submit", {}, 409);
+  assert.equal(posts(), 1);
+  const changed = { ...create.payload, body: create.payload.body + "!" };
+  await call("commands", { ...create, payload: changed }, 409);
+  const other = await call("commands", { ...create, clientRequestId: "other", payload: changed });
+  assert.equal(other.operation.remoteOutcome, "succeeded");
+  assert.equal((await call("operations/" + operation.operationId + "/verify", {})).operation.verificationState, "verified");
+  assert.equal(posts(), 2);
+});
+
+each("concurrent equivalent creations share one unresolved intent for 20 rounds per order", async ({ call, mock, posts, create }) => {
+  mock.wrongActor = true;
+  let gate;
+  const [original] = mock.listeners("request");
+  mock.removeListener("request", original);
+  mock.on("request", async (req, res) => {
+    if (req.method === "POST" && gate) {
+      const current = gate;
+      gate = null;
+      current.entered.resolve();
+      await current.release.promise;
+    }
+    original.call(mock, req, res);
+  });
+  for (let round = 0; round < 40; round++) {
+    const payload = { title: create.payload.title + round, body: create.payload.body + "\r\n" };
+    const withDefaults = { ...payload, labels: [], assignees: [], parentIid: null, blockedByIids: [] };
+    const requests = [payload, withDefaults].map((p, i) => ({
+      ...create, payload: p, clientRequestId: round + "-" + i,
+    }));
+    if (round % 2) requests.reverse();
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    gate = { entered, release };
+    const pending = call("commands", requests[0]);
+    try {
+      await Promise.race([entered.promise, pending.then(() => assert.fail("POST never paused"))]);
+      assert.equal((await call("commands", requests[1], 409)).error.code, "TARGET_WRITE_BARRIER_UNKNOWN");
+    } finally {
+      release.resolve();
+      assert.equal((await pending).operation.remoteOutcome, "unknown");
+    }
+    const retry = { ...requests[1], payload: { ...requests[1].payload, body: payload.body.replaceAll("\r\n", "\n") } };
+    assert.equal((await call("commands", retry, 409)).error.code, "TARGET_WRITE_BARRIER_UNKNOWN");
+    assert.equal(posts(), round + 1);
+  }
+});
 
 each("unverified creation blocks writes to its issue number after restart", async ({ call, adapt, mock, posts, restart, create, comment, item }) => {
   adapt(row => row.title ? { ...row, id: item.id } : row);
@@ -90,6 +151,61 @@ for (const method of ["POST", "GET", "both"]) {
   });
 }
 
+each("manual sync rechecks a refused action without posting any draft", async ({ call, mock, posts, sync, restart, create }) => {
+  mock.rejectWrite = true;
+  assert.equal((await call("commands", create, 403)).error.code, "WRITE_FORBIDDEN");
+  const status = async () => (await call("operations")).capabilities.createIssue;
+  assert.equal((await call("/api/auth/check", {})).auth.status, "ready");
+  assert.equal((await status()).status, "forbidden");
+  await restart();
+  await sync();
+  assert.equal((await status()).status, "forbidden");
+  mock.rejectWrite = false;
+  mock.identityMismatch = true;
+  await sync();
+  assert.equal((await status()).status, "forbidden");
+  mock.identityMismatch = false;
+  await sync();
+  assert.equal((await status()).status, "supported");
+  assert.equal((await status()).authorized, "unknown");
+  await restart();
+  assert.equal((await call("operations")).drafts.length, 1);
+  assert.equal(posts(), 1);
+  const retry = { ...create, clientRequestId: "restored" };
+  assert.equal((await call("commands", retry)).operation.remoteOutcome, "succeeded");
+  assert.equal(posts(), 2);
+  mock.rejectWrite = true;
+  await call("commands", { ...create, clientRequestId: "denied-again" }, 403);
+  assert.equal((await status()).status, "forbidden");
+  assert.equal((await call("commands", { ...create, clientRequestId: "blocked" }, 403)).error.code, "CAPABILITY_FORBIDDEN");
+  assert.equal(posts(), 3);
+});
+
+each("project role recovery preserves unresolved writes and requires matching evidence", async ({ call, mock, posts, adapt, sync, create, comment }) => {
+  mock.wrongActor = true;
+  const { operation } = await call("commands", create);
+  mock.wrongActor = false;
+  mock.rejectWrite = true;
+  await call("commands", comment(), 403);
+  mock.rejectWrite = false;
+  let change;
+  adapt(row => row.permissions && mock.calls.at(-2)?.path === "/user" ? { ...row, ...change } : row);
+  for (change of [{ id: -1 }, { archived: true }, { permissions: {} }]) {
+    await sync();
+    assert.equal((await call("operations")).capabilities.createComment.status, "forbidden");
+  }
+  change = {};
+  await sync();
+  const ledger = await call("operations");
+  assert.equal(ledger.capabilities.createComment.status, "supported");
+  assert.equal(ledger.operations.find(op => op.operationId === operation.operationId).blocksTargetWrites, true);
+  await call("commands", { ...create, clientRequestId: "retry" }, 409);
+  assert.equal(posts(), 2);
+  const submitted = await call("operations/" + ledger.drafts[0].operationId + "/submit", {});
+  assert.equal(submitted.operation.verificationState, "verified");
+  assert.equal(posts(), 3);
+});
+
 each("a permission refusal survives restart and still allows local drafts", async ({ call, mock, posts, restart, comment }) => {
   mock.rejectWrite = true;
   await call("commands", comment(), 403);
@@ -102,6 +218,40 @@ each("a permission refusal survives restart and still allows local drafts", asyn
   await call("operations/" + drafts[0].operationId + "/submit", {}, 403);
   await call("commands", { ...comment(), clientRequestId: "local", saveAsDraftOnly: true });
   assert.equal((await call("operations")).drafts.length, 2);
+  assert.equal(posts(), 1);
+});
+
+each("an older role check cannot override a later refusal", async ({ call, mock, posts, sync, comment }) => {
+  mock.rejectWrite = true;
+  await call("commands", comment(), 403);
+  const [original] = mock.listeners("request");
+  mock.removeListener("request", original);
+  let checking = false;
+  const paused = Promise.withResolvers(), release = Promise.withResolvers();
+  mock.on("request", (req, res) => {
+    if (req.url.endsWith("/user")) checking = true;
+    if (checking && /\/(projects|repositories)\/\d+$/.test(req.url)) {
+      const end = res.end.bind(res);
+      res.end = chunk => {
+        paused.resolve();
+        release.promise.then(() => end(chunk));
+      };
+      mock.removeAllListeners("request");
+      mock.on("request", original);
+    }
+    original.call(mock, req, res);
+  });
+  mock.rejectWrite = false;
+  const first = sync();
+  try {
+    await Promise.race([paused.promise, first.then(() => assert.fail("role check never paused"))]);
+    mock.rejectWrite = true;
+    await sync();
+  } finally {
+    release.resolve();
+    await first;
+  }
+  assert.equal((await call("operations")).capabilities.createComment.status, "forbidden");
   assert.equal(posts(), 1);
 });
 

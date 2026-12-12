@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type {
   AccessContextRef,
   ApiErrorPayload,
@@ -218,6 +219,7 @@ export interface PersistedOperationEntry {
   payload: CommandPayloadMap[OperationActionKind];
   resolvedCommand: ResolvedRemoteCommand | null;
   conflictDiffs?: CommandConflictDiff[];
+  projectRoleRechecked?: boolean;
 }
 
 interface OperationsDiskSchema {
@@ -406,6 +408,7 @@ export class CommandService {
   private readonly nowFn: () => Date;
   private readonly dedupWindowMs: number;
   private entries: PersistedOperationEntry[] = [];
+  private roleCheckSequence = 0;
   private localRevision = 0;
 
   constructor(options: CommandServiceOptions) {
@@ -482,17 +485,43 @@ export class CommandService {
     renameSync(tmp, this.file);
   }
 
+  private writeRefusals(ctx: AccessContextRef) {
+    return this.entries.filter(({ record }) => record.error?.code === "WRITE_FORBIDDEN" &&
+      (record.action === "create-issue" || record.action === "create-comment") &&
+      isDeepStrictEqual(record.accessContext, ctx));
+  }
+
+  async recheckWriteRefusals(checkRole: (ctx: AccessContextRef) => Promise<boolean>): Promise<void> {
+    const ctx = this.getAccessContext();
+    const denied = this.writeRefusals(ctx).map(entry => ({ entry, error: entry.record.error }));
+    if (!denied.length || !this.isAuthAvailableFn(ctx)) return;
+    const sequence = ++this.roleCheckSequence;
+    const eligible = await checkRole(ctx).catch(() => false);
+    if (sequence !== this.roleCheckSequence || !this.isAuthAvailableFn(ctx) ||
+        !isDeepStrictEqual(this.getAccessContext(), ctx)) return;
+    let changed = false;
+    for (const { entry, error } of denied) {
+      // A new refusal while the GET was pending must survive this older check.
+      if (entry.record.error !== error || Boolean(entry.projectRoleRechecked) === eligible) continue;
+      entry.projectRoleRechecked = eligible;
+      changed = true;
+    }
+    if (changed) this.persist();
+  }
+
   evaluateCapabilities(draft = false): CapabilityMatrix {
     const base = this.getCapabilityContext();
     const matrix = deriveCapabilityMatrix({ ...base, writebackImplemented: Boolean(this.executor) });
     const result = this.restrictCapabilities ? this.restrictCapabilities(matrix, draft) : matrix;
     if (!draft) {
-      for (const { record } of this.entries) {
-        if (record.error?.code !== "WRITE_FORBIDDEN") continue;
+      for (const { record, projectRoleRechecked } of this.writeRefusals(this.getAccessContext())) {
         const key = record.action === "create-comment" ? "createComment" : "createIssue";
         const cap = result[key];
-        if (cap?.implemented) result[key] = { ...cap, status: "forbidden", authorized: false,
-          reason: "平台已拒绝此操作。请检查权限并重新连接，草稿会保留。" };
+        if (!cap?.implemented || cap.status !== "supported") continue;
+        result[key] = projectRoleRechecked
+          ? { ...cap, authorized: "unknown", reason: "已核实项目角色。提交时由平台检查写入权限。" }
+          : { ...cap, status: "forbidden", authorized: false,
+              reason: "平台已拒绝此操作。请检查项目角色和令牌权限，再手动刷新项目。草稿不会自动提交。" };
       }
     }
     return result;
@@ -959,7 +988,7 @@ export class CommandService {
         const p = payload as CommandPayloadMap["create-issue"];
         const blocked = normalizePositiveIids(p.blockedByIids, "blockedByIids");
         if (platform === "gitlab") {
-          const bodyWithConventions = p.parentIid == null && p.blockedByIids === undefined ? p.body : formatCanonicalRelationBody(p.body, {
+          const bodyWithConventions = p.parentIid == null && !blocked.length ? p.body : formatCanonicalRelationBody(p.body, {
             parentIid: p.parentIid,
             blockedByIids: freeTier && p.blockedByIids !== undefined ? blocked : undefined,
           });
@@ -1148,13 +1177,9 @@ export class CommandService {
     const payloadHash = computeCommandPayloadHash(input.action, input.payload);
     const nowMs = this.nowFn().getTime();
 
-    // 1. clientRequestId 幂等窗口去重（在 (bindingId, authGeneration, clientRequestId) 作用域内）
-    const existing = this.entries.find(
-      (e) =>
-        e.record.accessContext.bindingId === ctx.bindingId &&
-        e.record.accessContext.authGeneration === ctx.authGeneration &&
-        e.record.clientRequestId === input.clientRequestId,
-    );
+    const matchesRequest = (e: PersistedOperationEntry) =>
+      e.record.clientRequestId === input.clientRequestId && isDeepStrictEqual(e.record.accessContext, ctx);
+    const existing = this.entries.find(matchesRequest);
 
     if (existing) {
       const createdMs = Date.parse(existing.record.createdAt);
@@ -1167,7 +1192,9 @@ export class CommandService {
           false,
         );
       }
-      if (existing.payloadHash !== payloadHash) {
+      if (existing.payloadHash !== payloadHash &&
+          (!(input.action === "create-issue" || input.action === "create-comment") ||
+           !this.sameCreation(existing, this.buildResolvedRemoteCommand(input.action, input.payload, null)))) {
         throw new ApiError(
           409,
           "REQUEST_ID_PAYLOAD_MISMATCH",
@@ -1276,13 +1303,11 @@ export class CommandService {
     }
 
     // Recheck after the asynchronous conflict probe, before inserting the dispatch record.
-    if (this.entries.some(e => e.record.clientRequestId === input.clientRequestId &&
-        e.record.accessContext.bindingId === ctx.bindingId && e.record.accessContext.authGeneration === ctx.authGeneration))
-      return this.submitCommand(input, extra);
+    if (this.entries.some(matchesRequest)) return this.submitCommand(input, extra);
     this.assertNoTargetWriteBarrier(target);
-    this.guardDuplicateCreation(input.action, payloadHash);
     // 6. 构建平台路由写回指令，并在任何远端调用之前先原子落盘 `dispatched + pending`！
     const resolvedCommand = this.buildResolvedRemoteCommand(input.action, input.payload, currentIssue);
+    this.guardDuplicateCreation(resolvedCommand, ctx);
     const record: OperationRecord = {
       clientRequestId: input.clientRequestId,
       operationId: `op_${randomUUID()}`,
@@ -1402,16 +1427,18 @@ export class CommandService {
 
     if (entry.record.dispatchState !== "draft")
       throw new ApiError(409, "OPERATION_NOT_DRAFT", "该草稿已提交");
-    this.guardDuplicateCreation(entry.record.action, entry.payloadHash);
     this.assertNoTargetWriteBarrier(entry.record.target, entry.record.operationId);
+    const resolvedCommand = this.buildResolvedRemoteCommand(entry.record.action, entry.payload, currentIssue);
+    this.guardDuplicateCreation(resolvedCommand, currentCtx);
     entry.conflictDiffs = undefined;
-    entry.resolvedCommand = this.buildResolvedRemoteCommand(entry.record.action, entry.payload, currentIssue);
+    entry.resolvedCommand = resolvedCommand;
     entry.record.dispatchState = "dispatched";
     entry.record.remoteOutcome = "pending";
     entry.record.projectionState = "pending";
     entry.record.verificationState = "not-needed";
     entry.record.blocksTargetWrites = true;
     entry.record.error = null;
+    delete entry.projectRoleRechecked;
     entry.record.updatedAt = this.nowFn().toISOString();
     // 远端发送前必须先原子落盘 dispatched 状态
     this.persist();
@@ -1419,10 +1446,23 @@ export class CommandService {
     return await this.dispatchPersistedEntry(entry);
   }
 
-  private guardDuplicateCreation(action: OperationActionKind, hash: string): void {
-    if (action !== "create-issue" && action !== "create-comment") return;
-    if (this.entries.some(e => e.payloadHash === hash && e.record.dispatchState === "dispatched" &&
-      (e.record.remoteOutcome === "unknown" || e.record.remoteOutcome === "pending"))) {
+  private sameCreation(entry: PersistedOperationEntry, cmd: ResolvedRemoteCommand): boolean {
+    if (entry.record.action !== cmd.kind) return false;
+    // Compare both what was sent and the saved input under today's defaults (older GitLab journals
+    // may have rewritten relation lines). Readback treats CRLF and LF as the same body.
+    const intent = (value: ResolvedRemoteCommand) =>
+      (value.kind === "create-issue" || value.kind === "create-comment") && typeof value.body === "string"
+        ? { ...value, body: value.body.replace(/\r\n/g, "\n") } : value;
+    const candidate = intent(cmd);
+    return (entry.resolvedCommand !== null && isDeepStrictEqual(intent(entry.resolvedCommand), candidate)) ||
+      isDeepStrictEqual(intent(this.buildResolvedRemoteCommand(cmd.kind, entry.payload, null)), candidate);
+  }
+
+  private guardDuplicateCreation(cmd: ResolvedRemoteCommand, ctx: AccessContextRef): void {
+    if (cmd.kind !== "create-issue" && cmd.kind !== "create-comment") return;
+    if (this.entries.some(e => e.record.dispatchState === "dispatched" &&
+      (e.record.remoteOutcome === "unknown" || e.record.remoteOutcome === "pending") &&
+      isDeepStrictEqual(e.record.accessContext, ctx) && this.sameCreation(e, cmd))) {
       throw new ApiError(409, "TARGET_WRITE_BARRIER_UNKNOWN", "相同内容已经发送，请先核验原操作，避免重复创建");
     }
   }
