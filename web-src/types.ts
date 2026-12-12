@@ -20,6 +20,7 @@ import type {
   IssueReaderQueryData,
   IssuesResponse,
   MapsResponse,
+  NormalizedSharedFilter,
   OperationActionKind,
   OperationRecord,
   OperationsListResponse,
@@ -82,17 +83,19 @@ export interface Api {
   billboard(
     projectId: ProjectRef,
     params?: SharedIssueFilterInput,
+    signal?: AbortSignal,
   ): Promise<QueryEnvelope<BillboardQueryData>>;
   starMap(
     projectId: ProjectRef,
     params?: SharedIssueFilterInput,
+    signal?: AbortSignal,
   ): Promise<QueryEnvelope<ProjectStarMapData>>;
   issueReader(
     projectId: ProjectRef,
     iid: number,
     options?: { navTag?: string | null; refresh?: boolean },
   ): Promise<QueryEnvelope<IssueReaderQueryData>>;
-  operations(projectId: ProjectRef): Promise<OperationsListResponse>;
+  operations(projectId: ProjectRef, signal?: AbortSignal): Promise<OperationsListResponse>;
   submitCommand<K extends OperationActionKind>(
     projectId: ProjectRef,
     input: CommandSubmissionInput<K>,
@@ -128,19 +131,10 @@ export interface Camera {
   z: number;
 }
 
-export interface Filters {
-  action?: string;
-  scope?: string;
-  state: "open" | "closed" | "all";
+export interface Filters extends Omit<NormalizedSharedFilter, "q" | "status"> {
+  state: NormalizedSharedFilter["status"];
   owner: string;
-  type: string;
-  map: string;
-  blocked: string;
-  tags: string[];
-  tagMatch: "any" | "all";
-  untagged: boolean;
   workflow: string;
-  sort: string;
 }
 
 export type FilterSelectKey = "state" | "owner" | "type" | "map" | "blocked" | "sort";
@@ -186,6 +180,7 @@ export interface ReaderState {
 }
 
 export interface AppState {
+  accessKey?: string | null;
   expanded?: number[];
   flat?: boolean;
   starFocusIid?: number | null;
@@ -207,10 +202,11 @@ export interface AppState {
   routeQuery: string | null;
   pendingReaderOpen?: number | null;
   pendingReaderMode?: ReaderMode | null;
-  listLimit?: number;
+  listLimit: number;
 }
 
 export interface LoadedData {
+  queryKey: string;
   billboard?: QueryEnvelope<BillboardQueryData>;
   starMap?: QueryEnvelope<ProjectStarMapData>;
   operations?: OperationRecord[];
@@ -228,7 +224,7 @@ export interface ReaderOpenOptions {
 }
 
 export interface AppContext {
-  state: AppState;
+  readonly state: AppState;
   api: Api;
   projects: ProjectRecord[];
   backendInfo: BackendInfo | null;
@@ -244,7 +240,6 @@ export interface AppContext {
   readerEnvelopeCache: Map<string, QueryEnvelope<IssueReaderQueryData>>;
   knownIids: Set<number>;
   pointerMovedSinceStarLock: boolean;
-  listLimit: number;
   epoch: number;
   projectEpoch: number;
   lastSyncError?: ContextError | null;

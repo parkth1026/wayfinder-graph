@@ -1,26 +1,26 @@
 // 后端 HTTP 客户端（含 v1 兼容端点与 v2 缓存优先 Query / Command 端点）：
 // 统一错误包络解包、路径编码与 hub 反代 /c/{connectionId}/ 前缀路由。
 import type {
+  AccessContextRef,
   AddProjectResponse,
   Api,
   AuthCheckResponse,
   BackendInfo,
   BillboardQueryData,
   CommandExecutionResponse,
-  CommandPayloadMap,
-  CommandSubmissionInput,
   ConnectionsResponse,
   DiscoveryProgressResponse,
   DiscoveryResponse,
   ErrorAction,
   ErrorEnvelope,
   GraphResponse,
+  HubConnectionsResponse,
+  HubStartResponse,
   IssueDetailResponse,
   IssueQueryParams,
   IssueReaderQueryData,
   IssuesResponse,
   MapsResponse,
-  OperationActionKind,
   OperationsListResponse,
   ProjectRecord,
   ProjectRef,
@@ -65,49 +65,31 @@ export class ApiError extends Error {
 interface CallOptions {
   method?: "GET" | "POST" | "DELETE";
   body?: unknown;
+  signal?: AbortSignal;
+  hub?: boolean;
 }
 
-export interface HubConnectionCard {
-  connectionId: string;
-  backendId?: string;
-  platform: "gitlab" | "github";
-  host: string;
-  baseUrl?: string;
-  username: string | null;
-  status: string;
-  directOnly?: boolean;
-  port?: number | null;
-  lastError?: { code?: string; message?: string } | null;
-  projectCount?: number;
+export function hubConnections(): Promise<HubConnectionsResponse> {
+  return call<HubConnectionsResponse>("/api/hub/connections", { hub: true });
 }
 
-export interface HubConnectionsPayload {
-  hubMode: true;
-  connections: HubConnectionCard[];
-}
-
-export async function hubConnections(): Promise<HubConnectionsPayload | null> {
-  if (connectionId === null) return null;
-  const response = await fetch("/api/hub/connections");
-  if (!response.ok) return null;
-  return (await response.json()) as HubConnectionsPayload;
-}
-
-export async function hubSelectConnection(targetId: string): Promise<Record<string, unknown>> {
-  const response = await fetch(`/api/hub/connections/${enc(targetId)}/select`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: "{}",
+export async function hubStart(connectionId: string): Promise<HubStartResponse> {
+  const result = await call<HubStartResponse>("/api/hub/connections/start", {
+    hub: true, method: "POST", body: { connectionId },
   });
-  return (await response.json()) as Record<string, unknown>;
+  if (result.connectionId !== connectionId || result.entry !== `/c/${enc(connectionId)}/`) {
+    throw new Error("连接地址不匹配");
+  }
+  return result;
 }
 
-async function call<T>(path: string, { method = "GET", body }: CallOptions = {}): Promise<T> {
-  const url = basePath ? `${basePath}${path.replace(/^\/+/, "")}` : path;
+async function call<T>(path: string, { method = "GET", body, signal, hub }: CallOptions = {}): Promise<T> {
+  const url = !hub && basePath ? `${basePath}${path.replace(/^\/+/, "")}` : path;
   let response: Response;
   try {
     response = await fetch(url, {
       method,
+      signal,
       headers: body !== undefined ? { "content-type": "application/json" } : undefined,
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
@@ -177,7 +159,7 @@ interface ProjectSelectionResponse {
   initialSync: "pending" | "done";
 }
 
-export const api: Api = {
+const transport: Omit<Api, "submitCommand" | "submitDraft" | "verifyOperation"> = {
   backend: () => call<BackendInfo>("/api/backend"),
   authCheck: () => call<AuthCheckResponse>("/api/auth/check", { method: "POST" }),
   diagnostics: () => call<Record<string, unknown>>("/api/diagnostics"),
@@ -205,13 +187,13 @@ export const api: Api = {
   graph: (projectId, focus) =>
     call<GraphResponse>(`/api/projects/${enc(projectId)}/graph${queryString({ focus })}`),
   maps: (projectId) => call<MapsResponse>(`/api/projects/${enc(projectId)}/maps`),
-  billboard: (projectId, params = {}) =>
+  billboard: (projectId, params = {}, signal) =>
     call<QueryEnvelope<BillboardQueryData>>(
-      `/api/v2/projects/${enc(projectId)}/billboard${sharedFilterQuery(params)}`,
+      `/api/v2/projects/${enc(projectId)}/billboard${sharedFilterQuery(params)}`, { signal },
     ),
-  starMap: (projectId, params = {}) =>
+  starMap: (projectId, params = {}, signal) =>
     call<QueryEnvelope<ProjectStarMapData>>(
-      `/api/v2/projects/${enc(projectId)}/star-map${sharedFilterQuery(params)}`,
+      `/api/v2/projects/${enc(projectId)}/star-map${sharedFilterQuery(params)}`, { signal },
     ),
   issueReader: (projectId, iid, options = {}) =>
     call<QueryEnvelope<IssueReaderQueryData>>(
@@ -220,44 +202,8 @@ export const api: Api = {
         refresh: options.refresh ? "notes" : undefined,
       })}`,
     ),
-  operations: (projectId) =>
-    call<OperationsListResponse>(`/api/v2/projects/${enc(projectId)}/operations`),
-  submitCommand: <K extends OperationActionKind>(
-    projectId: ProjectRef,
-    input: CommandSubmissionInput<K>,
-    extra?: { workflowStatus?: string | null },
-  ) =>
-    call<CommandExecutionResponse>(`/api/v2/projects/${enc(projectId)}/commands`, {
-      method: "POST",
-      body: { ...input, workflowStatus: extra?.workflowStatus ?? undefined },
-    }),
-  submitDraft: (
-    projectId: ProjectRef,
-    operationId: string,
-    overrides?: {
-      payload?: CommandPayloadMap[OperationActionKind];
-      baseVersion?: string | null;
-    },
-  ) =>
-    call<CommandExecutionResponse>(
-      `/api/v2/projects/${enc(projectId)}/operations/${encodeURIComponent(operationId)}/submit`,
-      {
-        method: "POST",
-        body: overrides ?? {},
-      },
-    ),
-  verifyOperation: (
-    projectId: ProjectRef,
-    operationId: string,
-    forceOutcome?: "succeeded" | "not-applied",
-  ) =>
-    call<CommandExecutionResponse>(
-      `/api/v2/projects/${enc(projectId)}/operations/${encodeURIComponent(operationId)}/verify`,
-      {
-        method: "POST",
-        body: forceOutcome ? { forceOutcome } : {},
-      },
-    ),
+  operations: (projectId, signal) =>
+    call<OperationsListResponse>(`/api/v2/projects/${enc(projectId)}/operations`, { signal }),
   projectDiscovery: (query) =>
     call<DiscoveryResponse>(`/api/project-discovery${queryString({ q: query })}`),
   discoveryProgress: () => call<DiscoveryProgressResponse>("/api/project-discovery/progress"),
@@ -268,3 +214,73 @@ export const api: Api = {
       body: { projectId: String(projectId) },
     }),
 };
+
+export function accessKey(access?: AccessContextRef): string | null {
+  if (!access?.bindingId || !access.principalId || !access.host ||
+      !Number.isSafeInteger(access.authGeneration) || access.authGeneration < 1) return null;
+  return JSON.stringify([access.bindingId, access.platform, access.host, access.principalId, access.authGeneration]);
+}
+
+export function createApi(
+  current: () => { epoch: number; access?: AccessContextRef },
+  denied: (error: ApiError) => void,
+): Api {
+  async function checked<T extends { accessContext: AccessContextRef }>(
+    projectId: ProjectRef, request: Promise<T>, iid?: number,
+  ): Promise<T> {
+    const { epoch, access } = current();
+    let result: T;
+    try {
+      result = await request;
+    } catch (error) {
+      if (current().epoch === epoch && error instanceof ApiError &&
+          (error.status === 401 || error.status === 403 || (iid == null && error.status === 404))) denied(error);
+      throw error;
+    }
+    if (current().epoch !== epoch) throw new DOMException("项目已切换", "AbortError");
+    const key = accessKey(access);
+    if (!key || key !== accessKey(result?.accessContext) ||
+        !("projectId" in result) || String(result.projectId) !== String(projectId) ||
+        (iid != null && (!("resourceKey" in result) || result.resourceKey !== `project:${projectId}:issue:${iid}`))) {
+      const error = new ApiError(403, {
+        error: { code: "IDENTITY_CHANGED", message: "项目或授权已变化，请重新加载页面核对身份。" },
+      });
+      denied(error);
+      throw error;
+    }
+    return result;
+  }
+  async function command(id: ProjectRef, path: string, body: object): Promise<CommandExecutionResponse> {
+    const { epoch, access } = current();
+    const key = accessKey(access);
+    if (!key) throw new Error("无法确认授权，已暂停提交。");
+    try {
+      const result = await call<CommandExecutionResponse & { projectId: string }>(path, {
+        method: "POST", body: { ...body, expectedAccess: access },
+      });
+      if (String(result.projectId) !== String(id) || accessKey(result.operation?.accessContext) !== key) {
+        throw new ApiError(409, { error: {
+          code: "AUTH_GENERATION_CHANGED", message: "回执授权与请求不符，请重新加载页面核对结果。",
+        } });
+      }
+      return result;
+    } catch (error) {
+      if (current().epoch === epoch && error instanceof ApiError &&
+          (error.status === 401 || error.code === "AUTH_GENERATION_CHANGED")) denied(error);
+      throw error;
+    }
+  }
+  return {
+    ...transport,
+    billboard: (id, filters, signal) => checked(id, transport.billboard(id, filters, signal)),
+    starMap: (id, filters, signal) => checked(id, transport.starMap(id, filters, signal)),
+    issueReader: (id, iid, options) => checked(id, transport.issueReader(id, iid, options), iid),
+    operations: (id, signal) => checked(id, transport.operations(id, signal)),
+    submitCommand: (id, input, extra) =>
+      command(id, `/api/v2/projects/${enc(id)}/commands`, { ...input, workflowStatus: extra?.workflowStatus }),
+    submitDraft: (id, op, overrides) =>
+      command(id, `/api/v2/projects/${enc(id)}/operations/${enc(op)}/submit`, overrides ?? {}),
+    verifyOperation: (id, op, forceOutcome) =>
+      command(id, `/api/v2/projects/${enc(id)}/operations/${enc(op)}/verify`, { forceOutcome }),
+  };
+}
