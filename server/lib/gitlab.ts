@@ -116,6 +116,8 @@ class PageTraversal {
   total: number | null = null;
   private count = 0;
   private seen = new Set<string>();
+  private promisedNext = false;
+  private totalPages: number | null = null;
 
   complete<T>(batch: JsonOutcome<T[]>, page: number, key: (row: T) => string | null): boolean {
     const total = xTotalOf(batch.headers);
@@ -124,6 +126,7 @@ class PageTraversal {
     this.total = total ?? this.total;
     const list = batch.json;
     if (!Array.isArray(list)) throw errors.upstreamUnavailable("无效的分页响应");
+    if (this.promisedNext && !list.length) throw errors.upstreamUnavailable("GitLab 返回了空的后续页");
     for (const item of list) {
       const id = key(item);
       if (id == null) continue;
@@ -132,9 +135,24 @@ class PageTraversal {
     }
     this.count += list.length;
     const next = batch.headers?.get("x-next-page");
-    if (next && (Number(next) !== page + 1 || list.length === 0))
+    const pages = batch.headers?.get("x-total-pages");
+    if (pages != null) {
+      this.totalPages ??= Number(pages);
+      if (!Number.isSafeInteger(this.totalPages) || this.totalPages < 0 || Number(pages) !== this.totalPages)
+        throw errors.upstreamUnavailable("GitLab 分页总页数无效或已变化");
+    }
+    if (next && (next !== String(page + 1) || list.length === 0))
       throw errors.upstreamUnavailable("分页游标未前进");
-    if (next || (list.length === PER_PAGE && this.count !== this.total)) return false;
+    if (this.totalPages != null) {
+      if ((this.totalPages === 0 && this.count) || page > Math.max(1, this.totalPages) ||
+          (next && page >= this.totalPages) || (!next && page < this.totalPages && list.length < PER_PAGE))
+        throw errors.upstreamUnavailable("GitLab 分页与总页数不符");
+      this.promisedNext = page < this.totalPages;
+      if (this.promisedNext) return false;
+    } else {
+      this.promisedNext = Boolean(next);
+      if (next || (list.length === PER_PAGE && this.count !== this.total)) return false;
+    }
     if (this.total != null && this.count !== this.total)
       throw errors.upstreamUnavailable("枚举条数与总数不符");
     return true;
@@ -184,8 +202,12 @@ async function enumerateIssues(
       "list-issues",
     );
     if (batch.notModified) return { notModified: true, issues: [], xTotal: xTotalOf(batch.headers) };
+    const current = batch.headers?.get("x-page");
+    const size = batch.headers?.get("x-per-page");
+    if ((current != null && current !== String(page)) || (size != null && size !== String(PER_PAGE)))
+      throw errors.upstreamUnavailable("GitLab 事项分页与请求不符");
     const complete = pages.complete(batch, page, row => {
-      if (!Number.isSafeInteger(row.iid)) throw errors.upstreamUnavailable("无效的事项编号");
+      if (!Number.isSafeInteger(row?.iid) || row.iid <= 0) throw errors.upstreamUnavailable("无效的事项编号");
       return String(row.iid);
     });
     out.push(...batch.json!);

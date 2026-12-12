@@ -121,7 +121,9 @@ export class SyncEngine {
     const since = store.data.watermark ?? store.lastSuccessAt;
     scope.listValidators = published.validatedListTags();
     const roundNumber = store.data.syncCount + 1;
-    const full = !since || reason === "full" || roundNumber % this.fullEvery === 0;
+    // 上次全量未提交时，增量窗口无法补查遗漏的删除。
+    const full = !since || reason === "full" || store.data.retryFull === true ||
+      roundNumber % this.fullEvery === 0;
     const client = this.client!;
     const canCount = typeof client.countIssues === "function";
     const auditedLinks = new Map<number, string | undefined>();
@@ -328,6 +330,7 @@ export class SyncEngine {
         entry.linksError = { code, message: (error as Error).message };
       }
       delete failure.data.listValidators;
+      if (full) failure.data.retryFull = true;
       failure.markFailure(code, (error as Error).message ?? String(error), state);
       published.commit(failure);
       requests.upstream = scope.requests;

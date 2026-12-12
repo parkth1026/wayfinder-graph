@@ -43,13 +43,24 @@ export interface GitHubFetchOptions {
   signal?: AbortSignal;
 }
 
-function parseNextLink(header: string | null): string | null {
-  if (!header) return null;
-  for (const part of header.split(",")) {
-    const m = part.match(/<([^>]+)>;\s*rel="next"/);
-    if (m) return m[1];
+function pageLinks(header: string | null, resource: URL, issueList: boolean) {
+  let next: URL | null = null;
+  let last: number | null = null;
+  for (const part of header?.split(/,\s*(?=<)/) ?? []) {
+    const rel = part.match(/;\s*rel\s*=\s*("?)\b(next|last|prev|first)\1\s*(?:;|$)/i)?.[2]?.toLowerCase();
+    if (!rel && issueList) throw errors.upstreamUnavailable("GitHub 事项分页标识无效");
+    if (rel !== "next" && rel !== "last") continue;
+    const href = part.match(/^\s*<([^>]+)>/)?.[1];
+    const target = href && URL.parse(href, resource);
+    if (!target) throw errors.upstreamUnavailable("GitHub 分页地址无效");
+    if (rel === "next") {
+      if (next) throw errors.upstreamUnavailable("GitHub 分页返回多个下一页");
+      next = target;
+    } else {
+      last = Number(target.searchParams.get("page"));
+    }
   }
-  return null;
+  return { next, last };
 }
 
 function retryAtFrom(headers: Headers): string | null {
@@ -173,6 +184,7 @@ async function paginate<T>(
     : `${firstPath}?per_page=${perPage}`;
   const resource = new URL(url, apiBase);
   const seen = new Set([resource.href]);
+  let lastPage: number | null = null;
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const result = await githubJson<T[]>(
       apiBase,
@@ -186,9 +198,20 @@ async function paginate<T>(
     const list = result.json;
     if (!Array.isArray(list)) throw errors.upstreamUnavailable("GitHub 返回了非数组分页负载");
     await onPage(list, page);
-    const next = parseNextLink(result.headers?.get("link") ?? null);
-    if (!next) return { notModified: false, pages: page };
-    const target = new URL(next, resource);
+    const issueList = ctx.operation === "list-issues";
+    const { next: target, last } = pageLinks(result.headers?.get("link") ?? null, resource, issueList);
+    if (issueList) {
+      if (page > 1 && !list.length) throw errors.upstreamUnavailable("GitHub 返回了空的后续页");
+      lastPage ??= last;
+      if (lastPage != null && (!Number.isSafeInteger(lastPage) || lastPage < page ||
+          (last != null && last !== lastPage) || Boolean(target) !== (page < lastPage)))
+        throw errors.upstreamUnavailable("GitHub 分页与末页编号不符");
+      if (target && (target.searchParams.get("page") !== String(page + 1) ||
+          target.searchParams.size !== resource.searchParams.size + 1 ||
+          [...resource.searchParams].some(([key, value]) => target.searchParams.get(key) !== value)))
+        throw errors.upstreamUnavailable("GitHub 事项分页跳页或查询条件变化");
+    }
+    if (!target) return { notModified: false, pages: page };
     if (!list.length || target.origin !== resource.origin || target.pathname !== resource.pathname ||
         target.username || target.password || seen.has(target.href))
       throw errors.upstreamUnavailable("GitHub 分页目标变化或未推进");
@@ -196,6 +219,22 @@ async function paginate<T>(
     url = target.href;
   }
   throw errors.upstreamUnavailable(`GitHub 分页超过 ${MAX_PAGES} 页，未作为成功返回`);
+}
+
+function collectIssues() {
+  const issues: CommonIssue[] = [];
+  const seen = new Set<number>();
+  const append = (rows: RawGitHubIssue[]) => {
+    for (const row of rows) {
+      if (!Number.isSafeInteger(row?.number) || row.number <= 0)
+        throw errors.upstreamUnavailable("GitHub 返回了无效的事项编号");
+      if (seen.has(row.number)) throw errors.upstreamUnavailable("GitHub 分页枚举出现重复编号");
+      seen.add(row.number);
+      const issue = toCommonIssue(row);
+      if (issue) issues.push(issue);
+    }
+  };
+  return { issues, append };
 }
 
 /** 全量枚举（updated 降序）；排除 PR。conditional 时第 1 页 304 返回 {notModified:true}。
@@ -207,26 +246,21 @@ export async function enumerateAllIssues(
   onPage: (page: number) => void = () => {},
   { conditional = true }: { conditional?: boolean } = {},
 ): Promise<{ notModified: boolean; issues: CommonIssue[] }> {
-  const out: CommonIssue[] = [];
+  const { issues, append } = collectIssues();
   const result = await paginate<RawGitHubIssue>(
     apiBase,
     token,
     `repositories/${repoId}/issues?state=all&sort=updated&direction=desc`,
-    (list) => {
-      for (const raw of list) {
-        const common = toCommonIssue(raw);
-        if (common) out.push(common);
-      }
-    },
+    append,
     { conditional },
     { operation: "list-issues" },
   );
   if (result.notModified) return { notModified: true, issues: [] };
   onPage(result.pages);
-  return { notModified: false, issues: out };
+  return { notModified: false, issues };
 }
 
-/** 增量枚举：since 过滤 + 降序早停；排除 PR。 */
+/** 增量枚举：检查全部原始编号后再按 since 过滤。 */
 export async function enumerateIssuesSince(
   apiBase: string,
   token: string,
@@ -234,35 +268,19 @@ export async function enumerateIssuesSince(
   sinceIso: string,
   onPage: (page: number) => void = () => {},
 ): Promise<{ notModified: boolean; issues: CommonIssue[] }> {
-  const out: CommonIssue[] = [];
-  let pages = 0;
-  let done = false;
+  const { issues, append } = collectIssues();
   const result = await paginate<RawGitHubIssue>(
     apiBase,
     token,
     `repositories/${repoId}/issues?state=all&sort=updated&direction=desc&since=${encodeURIComponent(sinceIso)}`,
-    (list) => {
-      pages += 1;
-      for (const raw of list) {
-        const common = toCommonIssue(raw);
-        if (!common) continue;
-        out.push(common);
-        if (common.updated_at && common.updated_at < sinceIso) done = true;
-      }
-    },
+    append,
     { conditional: true },
     { operation: "list-issues" },
-  ).catch((error: ApiError) => {
-    if (error?.code === "PROJECT_UNAVAILABLE" && sinceIso) {
-      // since 窗口过长时 GitHub 可能拒绝；按无增量信号处理由上层决定全量
-      throw error;
-    }
-    throw error;
-  });
-  onPage(pages);
+  );
+  onPage(result.pages);
   return {
     notModified: result.notModified,
-    issues: done ? out.filter((i) => i.updated_at >= sinceIso) : out,
+    issues: issues.filter(issue => issue.updated_at >= sinceIso),
   };
 }
 

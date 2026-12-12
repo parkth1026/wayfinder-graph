@@ -25,6 +25,7 @@ export interface SnapshotData {
   lastError: SnapshotFailure | null;
   syncState: string;
   watermark?: string;
+  retryFull?: boolean;
   listValidators?: Record<string, { url: string; etag: string }>;
 }
 
@@ -309,6 +310,7 @@ export class ProjectStore {
     this.data.lastSuccessAt = new Date().toISOString();
     this.data.syncState = "idle";
     this.data.lastError = null;
+    delete this.data.retryFull;
   }
 
   markFailure(code: string, message: string, state = "offline"): void {
