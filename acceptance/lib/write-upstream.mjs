@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
 
 function archiveRow(github, issue) {
   const common = {
@@ -18,7 +19,7 @@ function archiveRow(github, issue) {
 // Loopback platform double. New resources exist only after POST and are read back by their server ID.
 export async function startMockPlatformServer(platform, projects, token, snapshots) {
   const github = platform === "github";
-  const actor = github ? { id: 1026, login: "parkth1026", name: "Park" } : { id: 143, username: "piaotonghu", name: "Park" };
+  let actor = github ? { id: 1026, login: "parkth1026", name: "Park" } : { id: 143, username: "piaotonghu", name: "Park" };
   const resources = new Map();
   const calls = [];
   let sequence = 9000;
@@ -99,6 +100,11 @@ export async function startMockPlatformServer(platform, projects, token, snapsho
     return reply(200, []);
   });
   srv.calls = calls;
+  srv.rotateToken = (nextActor = actor) => {
+    actor = nextActor;
+    token = randomUUID();
+    return token;
+  };
   await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
   return srv;
 }

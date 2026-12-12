@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { platformApi } from "../../fixtures/index.mjs";
 import { startReviewWorkspace } from "../../acceptance/lib/review-workspace.mjs";
@@ -72,6 +73,29 @@ test("授权代次在后端、列表、星图、阅读器和操作日志一致",
   assert.deepEqual(responses.map(r => r.accessContext?.authGeneration), [2, 2, 2, 2, 2]);
 });
 
+async function probeUser(backend, token) {
+  const user = new URL("user", backend.apiBase);
+  assert.equal(user.hostname, "127.0.0.1");
+  const headers = backend.config.source.platform === "github"
+    ? { Authorization: "Bearer " + token } : { "Private-Token": token };
+  const res = await fetch(user, { headers, redirect: "error", signal: AbortSignal.timeout(4000) });
+  return [res.status, (await res.json()).id];
+}
+
+for (const side of ["gh", "gl"]) {
+  test(side + " 同账号轮换后只接受新令牌，旧令牌和随机令牌均返回 401", async t => {
+    const env = await workspace(t);
+    const backend = env[side + "Backend"];
+    const probe = token => probeUser(backend, token);
+    const old = backend.config.auth.token;
+    const expected = [200, backend.identity.id];
+    assert.deepEqual(await probe(old), expected);
+    const next = env[side + "Mock"].rotateToken();
+    assert.deepEqual(await Promise.all([probe(next), probe(old), probe(randomUUID())]),
+      [expected, [401, undefined], [401, undefined]]);
+  });
+}
+
 test("同账号更换凭据后，旧快照和在途刷新不得进入新分区，重开保持代次", async t => {
   const { ghBackend, ghBase, ghMock } = await workspace(t);
   const api = ghBase + "/api/v2/projects/1001/";
@@ -86,7 +110,7 @@ test("同账号更换凭据后，旧快照和在途刷新不得进入新分区�
   });
   await request(reader + "?refresh=notes");
   await started.promise;
-  ghBackend.config.auth.token += "-rotated";
+  ghBackend.config.auth.token = ghMock.rotateToken();
   const auth = await request(ghBase + "/api/auth/check", {});
   release.resolve();
   assert.equal(auth.auth.status, "ready");
@@ -239,7 +263,7 @@ test("上一代发起的项目发现响应不得返回给下一代", async t => 
   });
   const pending = fetch(ghBase + "/api/project-discovery", { signal: AbortSignal.timeout(4000) });
   await started.promise;
-  ghBackend.config.auth.token += "-changed";
+  ghBackend.config.auth.token = ghMock.rotateToken();
   await request(ghBase + "/api/auth/check", {});
   release.resolve();
   const res = await pending;
@@ -317,12 +341,13 @@ test("同一目录改绑另一个主体时不泄露原项目名称、成员状�
   const previous = await request(ghBase + "/api/projects");
   assert.ok(previous.projects.length > 0);
   const identity = glBackend.identity;
-  intercept(ghMock, (url, reply, pass) => url.pathname === "/user"
-    ? reply({ id: identity.id, login: identity.username }) : pass());
+  const old = ghBackend.config.auth.token;
   ghBackend.config.auth.expectedIdentity = identity;
-  ghBackend.config.auth.token += "-other";
+  ghBackend.config.auth.token = ghMock.rotateToken({ id: identity.id, login: identity.username });
+  assert.deepEqual(await probeUser(ghBackend, old), [401, undefined]);
   const auth = await request(ghBase + "/api/auth/check", {});
   assert.equal(auth.auth.status, "ready");
+  assert.equal(auth.identity.id, identity.id);
   const current = await request(ghBase + "/api/projects");
   assert.equal(current.projects.length, 0);
   await request(ghBase + "/api/v2/projects/1001/billboard", undefined, 404);
