@@ -129,10 +129,10 @@ function writeBackendConfigPreservingTrustProxy(dataDir: string, config: Backend
   }
 }
 
-async function writeInitialBackendConfig(dataDir: string, config: BackendConfig): Promise<void> {
+async function retryWindowsRename(write: () => void): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     try {
-      writeBackendConfigPreservingTrustProxy(dataDir, config);
+      write();
       return;
     } catch (error) {
       const { code, syscall } = error as NodeJS.ErrnoException;
@@ -179,6 +179,8 @@ export class Backend {
   /** 每项目已广播到的 revision：手动轮与调度轮合并到同一轮时只广播一次。 */
   private lastBroadcastRevision = new Map<string, number>();
   private etags: EtagStore | null = null;
+  private onShutdownRequested?: () => void;
+  private shutdownRequest?: Promise<void>;
   private onShutdown: ((reason: string) => void) | null;
   private subresourceRefresher = new IssueSubresourceRefresher();
   private readonly isolatedWriteTest: boolean;
@@ -289,6 +291,7 @@ export class Backend {
     webRoot,
     portOverride,
     logger,
+    onShutdownRequested,
     onShutdown,
     isolatedWriteTest,
   }: {
@@ -298,6 +301,7 @@ export class Backend {
     webRoot: string;
     portOverride?: number;
     logger?: FileLogger;
+    onShutdownRequested?: () => void;
     onShutdown?: (reason: string) => void;
   }) {
     this.config = config;
@@ -310,6 +314,7 @@ export class Backend {
     this.dataDir = dataDir;
     this.webRoot = webRoot;
     this.logger = logger ?? null;
+    this.onShutdownRequested = onShutdownRequested;
     this.onShutdown = onShutdown ?? null;
     this.startedAt = Date.now();
     this.stores = new Map();
@@ -629,7 +634,7 @@ export class Backend {
 
   async start(): Promise<Backend> {
     mkdirSync(this.dataDir, { recursive: true });
-    await writeInitialBackendConfig(this.dataDir, this.config);
+    await retryWindowsRename(() => writeBackendConfigPreservingTrustProxy(this.dataDir, this.config));
     // 上游收口：令牌桶（状态落盘跨重启存活）+ 条件请求验证器（稳定键，排除每轮变动参数）。
     this.gateway = new UpstreamGateway(join(this.dataDir, "ratelimit.json"));
     if (this.gateway.wasLoadClamped)
@@ -1255,15 +1260,24 @@ export class Backend {
         });
       }
       if (path === "/api/backend/shutdown" && method === "POST") {
-        this.shuttingDown = true;
-        this.sendJson(response, 200, { ok: true, backendId: this.backendId, pid: process.pid });
-        this.logger?.info("backend", "shutdown requested via /api/backend/shutdown");
-        setTimeout(() => {
-          this.stop();
-          if (this.onShutdown) this.onShutdown("shutdown api");
-          else process.exit(0);
-        }, 150);
-        return;
+        // Hub 可能直接探测端口。应答前先发布停机意图，实际退出时再记录死因。
+        this.shutdownRequest ??= retryWindowsRename(() => this.onShutdownRequested?.()).then(() => {
+          this.shuttingDown = true;
+          this.logger?.info("backend", "shutdown requested via /api/backend/shutdown");
+          setTimeout(() => {
+            this.stop();
+            if (this.onShutdown) this.onShutdown("shutdown api");
+            else process.exit(0);
+          }, 150);
+        });
+        try {
+          await this.shutdownRequest;
+        } catch (error) {
+          this.shutdownRequest = undefined;
+          this.logger?.error("backend", "shutdown request write failed: " + String(error));
+          throw new ApiError(503, "SHUTDOWN_NOT_RECORDED", "无法保存停机请求，后端仍在运行。请稍后重试。", null, true);
+        }
+        return this.sendJson(response, 200, { ok: true, backendId: this.backendId, pid: process.pid });
       }
       if (path === "/api/projects" && method === "GET") {
         if (this.authError) throw this.authError;

@@ -116,13 +116,21 @@ let runtime: RuntimeRecord = {
   startedAt: new Date().toISOString(),
 };
 let exiting = false;
+function writeDiagnosticRuntime(record: RuntimeRecord) {
+  try {
+    writeRuntime(dataDir, record);
+  } catch (error) {
+    logger.error("backend", "runtime.json write failed: " + String(error));
+  }
+}
+
 function exitWith(code: number, reason: string): never {
   if (!exiting) {
     exiting = true;
     logger[code === 0 ? "info" : "error"]("backend", `exiting code=${code} (${reason})`);
     // 只有本进程写过的运行记录才标退出：启动早期（尚未绑定端口）不覆盖上一条记录的证据。
     if (runtime.port != null)
-      writeRuntime(dataDir, { ...runtime, exitedAt: new Date().toISOString(), exitReason: reason });
+      writeDiagnosticRuntime({ ...runtime, exitedAt: new Date().toISOString(), exitReason: reason });
     exitHooks.forEach((hook) => {
       try {
         hook();
@@ -220,6 +228,11 @@ try {
     webRoot,
     portOverride: args.port ? Number(args.port) : undefined,
     logger,
+    onShutdownRequested: () => {
+      const requested = { ...runtime, shutdownRequestedAt: new Date().toISOString() };
+      writeRuntime(dataDir, requested);
+      runtime = requested;
+    },
     onShutdown: (reason) => exitWith(0, reason),
   }).start();
 } catch (error) {
@@ -234,13 +247,13 @@ runtime = {
   backendId: backend.backendId,
   heartbeatAt: new Date().toISOString(),
 };
-writeRuntime(dataDir, runtime);
+writeDiagnosticRuntime(runtime);
 // 心跳：死因补记时给出「最后活着的时刻」。每分钟一次，只改一个小文件。
 const heartbeat = setInterval(() => {
   const current = readRuntime(dataDir);
   if (current && current.pid !== process.pid) return;
   runtime = { ...runtime, heartbeatAt: new Date().toISOString() };
-  writeRuntime(dataDir, runtime);
+  writeDiagnosticRuntime(runtime);
 }, 60_000);
 heartbeat.unref();
 

@@ -1,6 +1,6 @@
 // runtime.json：供启动器/验收核对实际 pid 与端口，并记录退出与心跳，用于识别「上次后端没有留下退出记录」。
 // 不含任何凭据；不写 dataDir 等绝对路径（文件位于数据目录内，包放在任意位置都不得回写宿主绝对路径）。
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export interface RuntimeRecord {
@@ -11,6 +11,7 @@ export interface RuntimeRecord {
   productVersion?: string;
   startedAt: string;
   heartbeatAt?: string;
+  shutdownRequestedAt?: string;
   exitedAt?: string;
   exitReason?: string;
 }
@@ -28,13 +29,14 @@ export function readRuntime(dataDir: string): RuntimeRecord | null {
 }
 
 export function writeRuntime(dataDir: string, record: RuntimeRecord): void {
+  const file = runtimeFile(dataDir);
+  const tmp = `${file}.${process.pid}.tmp`;
   try {
-    const file = runtimeFile(dataDir);
-    const tmp = `${file}.tmp`;
     writeFileSync(tmp, JSON.stringify(record, null, 2), "utf8");
     renameSync(tmp, file);
-  } catch {
-    /* 运行记录写失败不阻断服务 */
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
   }
 }
 

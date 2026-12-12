@@ -79,10 +79,10 @@ function readJsonSafe<T>(file: string, fallback: T): T {
   }
 }
 
-function recordedStop(entry: RegistryEntry): boolean {
+function recordedStop(entry: Pick<RegistryEntry, "dataDir" | "backendId" | "pid" | "port">): boolean {
   const runtime = readRuntime(entry.dataDir);
   return runtime?.backendId === entry.backendId && runtime.pid === entry.pid && runtime.port === entry.port &&
-    ["shutdown api", "SIGTERM", "SIGINT"].includes(runtime.exitReason ?? "");
+    (!!runtime.shutdownRequestedAt || ["shutdown api", "SIGTERM", "SIGINT"].includes(runtime.exitReason ?? ""));
 }
 
 function writeJsonAtomic(file: string, value: unknown): void {
@@ -174,14 +174,11 @@ export class ConnectionManager {
       if (this.shuttingDown || this.guards.get(id) !== guard) return;
       try {
         const active = guard.activeInstance;
-        // 停机时监听端口可能先关闭。健康探测进入退避后，仍需核对同一 PID 的退出记录。
         const observed = active ?? guard.previousExitedInstance;
         const exited = observed && !pidAlive(observed.pid);
-        if (observed && (!active || exited)) {
-          const runtime = readRuntime(dir);
+        if (observed && (!active || exited || Date.now() >= nextProbe)) {
           const state = this.spawns.get(id);
-          if (state?.status === "auth-failed" || (runtime?.pid === observed.pid &&
-              ["shutdown api", "SIGTERM", "SIGINT"].includes(runtime.exitReason ?? ""))) {
+          if (state?.status === "auth-failed" || recordedStop({ dataDir: dir, backendId: id, ...observed })) {
             await guard.userStop();
             this.guards.delete(id);
             return;

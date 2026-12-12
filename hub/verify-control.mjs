@@ -28,7 +28,7 @@ async function until(fn, limit = 8000) {
 }
 
 async function workspace(t, { github = false, writes = false, background = false, cliReads = false,
-  slots = false, exitDelay = 0, configLock } = {}) {
+  slots = false, exitDelay = 0, exitRecordDelay = 0, runtimeLock, configLock } = {}) {
   mkdirSync("data/tmp", { recursive: true });
   const root = mkdtempSync(resolve("data/tmp/hub51-"));
   const platform = { count: 0, status: 200, headers: {}, posts: 0, writes: [], cli: [] };
@@ -131,9 +131,11 @@ async function workspace(t, { github = false, writes = false, background = false
     env.NODE_OPTIONS = '--require "' + join(import.meta.dirname, "simulate-credentials.cjs").replaceAll("\\", "/") + '"';
     copyFileSync(runtime, join(root, "powershell.exe"));
   }
-  if (exitDelay) {
+  if (exitDelay || exitRecordDelay || runtimeLock) {
     env.NODE_OPTIONS = '--require "' + join(import.meta.dirname, "simulate-slow-exit.cjs").replaceAll("\\", "/") + '"';
     env.EXIT_DELAY_MS = String(exitDelay);
+    if (exitRecordDelay) env.EXIT_RECORD_DELAY_MS = String(exitRecordDelay);
+    if (runtimeLock) env.RUNTIME_LOCK = JSON.stringify(runtimeLock);
   }
   if (configLock) {
     env.NODE_OPTIONS = '--require "' + join(import.meta.dirname, "simulate-config-lock.cjs").replaceAll("\\", "/") + '"';
@@ -193,6 +195,7 @@ async function workspace(t, { github = false, writes = false, background = false
   }
   t.after(async () => {
     try {
+      if (runtimeLock) writeFileSync(join(root, "unlock"), "");
       if (hub && pidAlive(hub.pid) && (await get("/api/hub/health")).pid === hub.pid) {
         const shutdown = await get("/api/hub/shutdown", {});
         await until(() => !pidAlive(hub.pid));
@@ -482,13 +485,87 @@ test("通过后端本地入口停止时 Hub 识别同一进程的退出记录", 
   assert.equal((await response.json()).pid, pid);
   const pending = await until(async () => {
     const current = await w.status("a");
+    assert.notEqual(current.supervision?.state, "backing-off");
     return current.status !== "ready" && current;
   });
+  t.diagnostic(JSON.stringify({ pid, port, pending }));
   assert.equal(pending.status, "stopping");
   assert.equal(pending.supervision, undefined);
   await w.start("a");
   assert.equal(pidAlive(pid), false);
   assert.equal((await w.status("a")).supervision?.activeInstance?.pid, (await w.api("a", "health")).pid);
+});
+
+test("本地停机已关端口，退出记录延迟时仍显示 stopping，且不会自动重启", async t => {
+  const w = await workspace(t, { exitRecordDelay: 800 });
+  const { pid, port } = (await w.start("a")).supervision.activeInstance;
+  const response = await fetch(local(port) + "/api/backend/shutdown", { method: "POST" });
+  assert.equal((await response.json()).pid, pid);
+  await until(async () => {
+    const current = await w.status("a");
+    assert.equal(current.status, "stopping");
+    assert.equal(current.supervision, undefined);
+    const socket = connect(port, "127.0.0.1");
+    try { await once(socket, "connect"); return false; }
+    catch (error) { assert.equal(error.code, "ECONNREFUSED"); return true; }
+    finally { socket.destroy(); }
+  });
+  const pending = await w.status("a");
+  t.diagnostic(JSON.stringify({ pid, port, pending }));
+  assert.equal(pending.status, "stopping");
+  assert.equal(pending.error?.code, "BACKEND_STOPPING");
+  assert.equal(pending.supervision, undefined);
+  await until(() => !pidAlive(pid));
+  await wait(1600);
+  assert.equal((await w.status("a")).status, "stopped");
+  assert.equal(w.platform.count, 1);
+});
+
+for (const code of ["EPERM", "EBUSY"]) {
+  test(`停机意图短暂 ${code} 后提交，确认时已能查到 stopping`, async t => {
+    const w = await workspace(t, { runtimeLock: { code, failures: 2 }, exitDelay: 400 });
+    const { pid, port } = (await w.start("a")).supervision.activeInstance;
+    const response = await fetch(local(port) + "/api/backend/shutdown", { method: "POST" });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).pid, pid);
+    const pending = await w.status("a");
+    assert.equal(pending.status, "stopping");
+    assert.equal(pending.supervision, undefined);
+    await until(() => !pidAlive(pid));
+    assert.equal((await w.status("a")).status, "stopped");
+  });
+}
+
+test("停机意图持续被占用时拒绝停机，保留原进程与守护，解除占用后可重试", async t => {
+  const w = await workspace(t, { runtimeLock: { code: "EBUSY", failures: 100 } });
+  const { pid, port } = (await w.start("a")).supervision.activeInstance;
+  const stop = () => fetch(local(port) + "/api/backend/shutdown", { method: "POST", signal: AbortSignal.timeout(3000) });
+  const result = await stop();
+  assert.equal(result.status, 503);
+  const { error } = await result.json();
+  assert.equal(error.code, "SHUTDOWN_NOT_RECORDED");
+  assert.equal(error.retryable, true);
+  const current = await w.status("a");
+  assert.equal(current.status, "ready");
+  assert.equal(current.supervision.activeInstance.pid, pid);
+  assert.equal(current.supervision.restartsInWindow, 0);
+  writeFileSync(join(w.root, "unlock"), "");
+  assert.equal((await (await stop()).json()).pid, pid);
+  await until(() => !pidAlive(pid));
+  assert.equal((await w.status("a")).status, "stopped");
+});
+
+test("最终退出记录写入失败时，无轮询的守护仍尊重已确认的停机意图", async t => {
+  const w = await workspace(t, { runtimeLock: { code: "EPERM", failures: 100, final: true } });
+  const { pid, port } = (await w.start("a")).supervision.activeInstance;
+  const response = await fetch(local(port) + "/api/backend/shutdown", { method: "POST" });
+  assert.equal((await response.json()).pid, pid);
+  await until(() => !pidAlive(pid));
+  await wait(2600);
+  const current = await w.status("a");
+  assert.equal(current.status, "stopped");
+  assert.equal(current.supervision, undefined);
+  assert.equal(w.platform.count, 1);
 });
 
 test("退出超时后明确提示重试，旧进程存活时拒绝并发启动", async t => {
