@@ -1,3 +1,4 @@
+import { accessKey } from "./api.js";
 import { byId, createButton, errorText } from "./dom.js";
 import { intentSlot } from "./write-intent.js";
 import { openReader } from "./reader.js";
@@ -19,6 +20,11 @@ export function wireCreate(ctx, openRepositoryDialog, currentProject) {
     let restored;
     let awaitingReceipt = null;
     let loadSequence = 0;
+    const unsaved = new Map();
+    function formKey() {
+        const access = accessKey(ctx.backendInfo?.accessContext);
+        return access && ctx.state.projectId != null ? JSON.stringify([access, String(ctx.state.projectId)]) : null;
+    }
     function lockForm() {
         publish.disabled = writing || !permit || !trusted;
         saveDraft.disabled = writing || !trusted;
@@ -166,9 +172,13 @@ export function wireCreate(ctx, openRepositoryDialog, currentProject) {
             awaitingReceipt = null;
             restored = undefined;
             writing = false;
-            titleInput.value = bodyInput.value = feedback.textContent = "";
-            saveDraft.textContent = "存为离线草稿";
-            draftId = null;
+            const key = formKey();
+            const input = key ? unsaved.get(key) : undefined;
+            titleInput.value = input?.title ?? "";
+            bodyInput.value = input?.body ?? "";
+            feedback.textContent = input ? "已恢复此项目在当前标签页的输入，尚未提交。" : "";
+            draftId = input?.draftId ?? null;
+            saveDraft.textContent = draftId ? "另存草稿" : "存为离线草稿";
             requestId = crypto.randomUUID();
         }
         byId("createIssueTarget").textContent =
@@ -236,4 +246,22 @@ export function wireCreate(ctx, openRepositoryDialog, currentProject) {
     }
     publish.onclick = () => void submitCreate("send");
     saveDraft.onclick = () => void submitCreate("save");
+    return (revoked) => {
+        const key = formKey();
+        if (revoked === "identity")
+            unsaved.clear();
+        else if (key && revoked)
+            unsaved.delete(key);
+        else if (key && formEpoch === ctx.projectEpoch) {
+            if (!writing && !awaitingReceipt && (titleInput.value || bodyInput.value)) {
+                unsaved.set(key, { title: titleInput.value, body: bodyInput.value, draftId });
+            }
+            else
+                unsaved.delete(key);
+        }
+        titleInput.value = bodyInput.value = feedback.textContent = "";
+        draftList.replaceChildren();
+        trusted = permit = false;
+        lockForm();
+    };
 }

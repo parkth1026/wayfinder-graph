@@ -1506,7 +1506,7 @@ function revokeProject(error: ContextError, publish = true): void {
       });
     }
   }
-  resetForProject(project.id);
+  resetForProject(project.id, identityRevoked ? "identity" : "project");
   persistHistorySnapshot();
   save();
   render();
@@ -1678,7 +1678,10 @@ function navigate(view: CanonicalView, id?: number): void {
   void refreshData("navigate");
 }
 
-function resetForProject(projectId: ProjectRef | null): void {
+let leaveCreateForm: (revoked?: "project" | "identity") => void;
+
+function resetForProject(projectId: ProjectRef | null, revoked?: "project" | "identity"): void {
+  leaveCreateForm(revoked);
   clearListActions();
   ctx.projectEpoch += 1;
   invalidateQuery();
@@ -1844,7 +1847,7 @@ function mountFiltersModal(): void {
 // ── 项目发现与切换连接、诊断包 ──
 let discoverySeq = 0;
 let discoveryTimer: number | undefined;
-let discoveryBusy = false;
+let selectionSequence = 0;
 
 function openRepositoryDialog(): void {
   byId<HTMLParagraphElement>("repoScopeNote").textContent =
@@ -1877,7 +1880,9 @@ function renderRepositoryOptions(): void {
 }
 
 function resetDiscovery(): void {
+  selectionSequence += 1;
   discoverySeq += 1;
+  byId("repositoryFeedback").textContent = "";
   clearTimeout(discoveryTimer);
   byId<HTMLInputElement>("projectQuery").value = "";
   byId<HTMLParagraphElement>("projectFeedback").textContent = "";
@@ -1919,21 +1924,23 @@ async function runDiscovery(autoSelect: boolean): Promise<void> {
 }
 
 async function selectDiscoveryItem(item: DiscoveryItem): Promise<void> {
-  if (discoveryBusy) return;
-  discoveryBusy = true;
+  const existing = findProjectByRef(item.id) ?? findProjectByRef(item.pathWithNamespace);
+  if (existing) return switchProject(existing.id);
+  await addAndSelectProject(item.pathWithNamespace, byId("projectFeedback"));
+}
+
+async function addAndSelectProject(address: string, feedback: HTMLElement): Promise<void> {
+  const request = ++selectionSequence;
+  const epoch = ctx.projectEpoch;
+  const current = () => epoch === ctx.projectEpoch && request === selectionSequence &&
+    byId<HTMLDialogElement>("repositoryDialog").open;
+  feedback.textContent = "检测中…";
   try {
-    const existing = findProjectByRef(item.id) ?? findProjectByRef(item.pathWithNamespace);
-    if (existing) {
-      await switchProject(existing.id);
-      return;
-    }
-    const added = await api.addProject(item.pathWithNamespace);
+    const added = await api.addProject(address);
     await loadProjects();
-    await switchProject(added.project.id);
-  } catch (err) {
-    byId<HTMLParagraphElement>("projectFeedback").textContent = errorText(err);
-  } finally {
-    discoveryBusy = false;
+    if (current()) await switchProject(added.project.id);
+  } catch (error) {
+    if (current()) feedback.textContent = errorText(error);
   }
 }
 
@@ -2236,7 +2243,7 @@ function wireEvents(): void {
     { passive: true },
   );
 
-  wireCreate(ctx, openRepositoryDialog, currentProject);
+  leaveCreateForm = wireCreate(ctx, openRepositoryDialog, currentProject);
 
   byId<HTMLButtonElement>("filtersButton").onclick = openFilters;
   byId<HTMLButtonElement>("applyFilters").onclick = () => {
@@ -2251,7 +2258,14 @@ function wireEvents(): void {
   };
 
   byId<HTMLButtonElement>("repository").onclick = openRepositoryDialog;
-  byId<HTMLInputElement>("projectQuery").addEventListener("input", () => scheduleDiscovery());
+  byId<HTMLInputElement>("projectQuery").addEventListener("input", () => {
+    selectionSequence++;
+    scheduleDiscovery();
+  });
+  byId<HTMLInputElement>("repositoryAddress").addEventListener("input", () => {
+    selectionSequence++;
+    byId("repositoryFeedback").textContent = "";
+  });
   byId<HTMLButtonElement>("checkRepository").onclick = async () => {
     const address = byId<HTMLInputElement>("repositoryAddress").value.trim();
     const feedback = byId<HTMLParagraphElement>("repositoryFeedback");
@@ -2259,16 +2273,7 @@ function wireEvents(): void {
       feedback.textContent = "请先填写项目地址。";
       return;
     }
-    feedback.textContent = "检测中…";
-    try {
-      const result = await api.addProject(address);
-      feedback.textContent = "检测通过，已加入项目。";
-      await loadProjects();
-      byId<HTMLDialogElement>("repositoryDialog").close();
-      await switchProject(result.project.id);
-    } catch (error) {
-      feedback.textContent = errorText(error);
-    }
+    await addAndSelectProject(address, feedback);
   };
 
   byId<HTMLButtonElement>("settingsButton").onclick = () => {
