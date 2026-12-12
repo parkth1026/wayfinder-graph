@@ -37,7 +37,7 @@
   - `lib/logger.ts` / `lib/diagnose.ts` — 滚动日志（脱敏）与一键诊断包
 - `shared/types.ts` — 前后端单一类型源
 - `web-src/` — TypeScript 前端源；`web/` — 预构建产物（`npm run build:web`）
-- `launcher/` — 启动器：默认复用上次身份（G3），`--pick` 选择器，`--import-from` 旧包配置导入，`--diagnose` 诊断包
+- `launcher/` — 默认启动或复用 Hub。`--pick` 选择身份，`--import-from` 导入旧包配置，`--verify` 核对发行清单，`--diagnose` 生成诊断包。
 - `acceptance/` — 验收（确定性双平台 mock + Playwright 真实浏览器）；`lib/fs-audit.mjs` 是独立写盘审计预加载，
   只在验收里经 `node --import` 挂上，不进产品
 - `fixtures/` — [统一测试数据入口与规范](fixtures/README.md)：规范化 Issue 数据及受控平台 API/容量工厂；开发、回归、功能和界面测试共用
@@ -58,18 +58,38 @@ node server/index.ts --data-dir <dir> [--port N] [--init-glab-native <url>|--ini
 node launcher/launcher.ts  # 默认数据根 %LOCALAPPDATA%\AES\wayfinder-graph
 ```
 
+## Windows x64 发行与复验
+
+在同一份源码的独立目录运行以下 PowerShell 命令。先用 `node -v` 确认 Node ≥24。重建同一 ZIP 需使用相同的 Node 二进制和 Windows 压缩环境。本轮使用 Node 24.19.0。打包前请对照仓库中的 `web/`，确认没有未提交的构建差异。
+
+```powershell
+npm ci
+npm run typecheck
+npm run build:web
+git diff --exit-code -- web
+npm run release
+$env:GRAPH_RELEASE_ZIP = (Resolve-Path dist-release/wayfinder-graph-windows-x64.zip).Path
+Get-FileHash $env:GRAPH_RELEASE_ZIP -Algorithm SHA256
+node --test release/verify-windows.mjs
+$env:GRAPH_PACKAGE_DIR = (Resolve-Path dist-release/wayfinder-graph-windows).Path
+node --test hub/verify-control.mjs
+```
+
+1. 任一命令失败时停止交付。构建重编前端并核对文件内容。若发行目录已经存有 `data/`，请把 `GRAPH_RELEASE_DIR` 指向 `dist-release/` 下的空子目录，并相应修改上述两个路径。
+2. 发行测试会从两个工作副本重建 ZIP，比较 SHA-256，并在解压副本核对清单、启动、复用、停机与故障诊断。省略 `GRAPH_RELEASE_ZIP` 时只验证临时构建。
+3. Hub 测试用包内运行时启动正式启动器、Hub 和后端。它使用本机模拟的 GitHub、GitLab 与 CLI，不使用真实凭据。此结果不代表线上验证。
+4. 使用发行包时，先核对 ZIP 与交付回执的 SHA-256。完整解压后运行 `WayfinderGraph.cmd --verify`，离线核对清单所列文件。请妥善保管包含本机路径和身份信息的诊断包。
+
 ## 使用要点
 
-- 双击 `WayfinderGraph.cmd`（它把后面的参数原样转发给启动器）：默认直接复用上次身份，不枚举凭据、
-  不打 `/user`，身份交给后端验证；从双击到交出 URL ≤300ms，后端 health 就绪 ≤2.5s。
-  上次身份失效时说明是哪个身份失效、给出外部处置命令，并回落到选择器，不静默换身份。
+- 双击 `WayfinderGraph.cmd`，启动或复用本机 Hub。浏览器打开连接页，后端验证身份。需要在控制台选择身份时用 `--pick`。
 - 启动器优先沿用该身份上次的端口，窗口地址稳定。浏览器装有离线壳（Service Worker）并按身份缓存首屏快照：
   后端没跑或还没就绪时，窗口先显示「离线数据 · 正在连接」的快照，后端就绪后自动更新。
 - 首屏状态：骨架 → 连接中 → 超过 2.5s 转超时 → 15s 转失败（带日志位置与 `--diagnose` 命令，仍在后台重试）；
   接上早已在跑的后端且有快照时直接就绪，并提示没有重演首次同步。
 - 顶部「切换连接…」列出本机登记的连接（平台 + 实例 + 身份），在跑的可本窗口切换或新窗口打开；
   未启动的连接用 `WayfinderGraph.cmd --pick`。选择器只重新验证选中的那一个槽。
-- 升级：覆盖解压自动迁移旧 `data\` 配置；解压到新目录用 `--import-from <旧包路径>`；缓存不迁移自动重拉。
+- 升级时先备份数据，再解压到新目录。早期包可用 `--import-from <旧包路径>` 导入配置。遇到同名身份时保留现有配置，可用 `--data-root <独立目录>` 单独核对。缓存会重新拉取。
   同身份上跑着其他版本或其他包的后端时请求让位（≤3s），不响应报 PID 与端口，不强杀；
   从旧包导入的登记只留档（`backends.json` 的 `legacyBackends`），不参与复用或接管。
 - 同步：窗口经 SSE 订阅，后端按 15s→300s 退避阶梯轮询；列表只有第 1 页带条件请求，空闲轮 304 以 1 次请求收工；

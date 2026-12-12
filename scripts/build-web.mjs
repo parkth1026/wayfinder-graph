@@ -1,46 +1,38 @@
-// 前端构建：tsc 编译 web-src(+shared) 到 dist-web，再摊平拷贝为 web/ 布局并附静态资源。
-// shared/types.ts 只含类型（编译产物为空壳），不进入 web/——保证 web/ 文件集与历史布局逐字节一致。
-import { cpSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
-import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
+import { publish } from "./publish.mjs";
+import { pathToFileURL } from "node:url";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const PRODUCT_ROOT = join(here, "..");
-const OUT_DIR = join(PRODUCT_ROOT, "dist-web");
-const WEB_DIR = join(PRODUCT_ROOT, "web");
+const root = resolve(import.meta.dirname, "..");
+const src = join(root, "web-src");
+const web = join(root, "web");
+const asset = name => readFileSync(join(src, name), "utf8").replaceAll("\r\n", "\n");
 
-const tscEntry = join(PRODUCT_ROOT, "node_modules", "typescript", "bin", "tsc");
-const tsc =
-  tscEntry.endsWith(".js") || (await import("node:fs")).existsSync(`${tscEntry}.js`)
-    ? tscEntry.endsWith(".js")
-      ? tscEntry
-      : `${tscEntry}.js`
-    : tscEntry;
+export function buildWeb(stage) {
+  const compiled = join(stage, "compiled");
+  const output = join(stage, "web");
+  const tsc = join(root, "node_modules", "typescript", "bin", "tsc");
+  const build = spawnSync(process.execPath, [tsc, "-p", join(root, "tsconfig.json"), "--outDir", compiled], {
+    stdio: "inherit",
+  });
+  if (build.error) throw build.error;
+  if (build.status !== 0) throw new Error("TypeScript 编译失败");
 
-const build = spawnSync(process.execPath, [tsc, "-p", join(PRODUCT_ROOT, "tsconfig.json")], {
-  stdio: "inherit",
-});
-if (build.status !== 0) process.exit(1);
+  mkdirSync(output);
+  const modules = join(compiled, "web-src");
+  const scripts = readdirSync(modules).filter(n => n.endsWith(".js") && n !== "types.js").sort();
+  for (const name of scripts) cpSync(join(modules, name), join(output, name));
+  writeFileSync(join(output, "index.html"), asset("index.html"));
+  const sheets = ["styles", "shell", "board", "graph", "reader"];
+  const styles = sheets.map(name => asset(name + ".css").trimEnd());
+  writeFileSync(join(output, "styles.css"), styles.join("\n\n") + "\n");
 
-mkdirSync(WEB_DIR, { recursive: true });
-for (const existing of readdirSync(WEB_DIR)) {
-  if (existing.endsWith(".js") && existing !== "sw.js") {
-    rmSync(join(WEB_DIR, existing), { force: true });
-  }
+  const shell = ["./", "./index.html", "./styles.css", ...scripts.map(name => "./" + name)];
+  const worker = asset("sw.js");
+  writeFileSync(join(output, "sw.js"), worker.replace("[/* SHELL_FILES */]", () => JSON.stringify(shell)));
+  return output;
 }
-for (const name of readdirSync(join(OUT_DIR, "web-src"))) {
-  if (name.endsWith(".js") && name !== "types.js") {
-    cpSync(join(OUT_DIR, "web-src", name), join(WEB_DIR, name));
-  }
-}
-cpSync(join(PRODUCT_ROOT, "web-src", "index.html"), join(WEB_DIR, "index.html"));
-const sheets = ["styles", "shell", "board", "graph", "reader"];
-const styles = sheets.map(name => readFileSync(join(PRODUCT_ROOT, "web-src", name + ".css"), "utf8").trimEnd());
-writeFileSync(join(WEB_DIR, "styles.css"), styles.join("\n\n") + "\n");
-// Service Worker 必须是独立脚本且与页面同源（离线壳，G'3）；不经 tsc（WebWorker 与 DOM 类型库互斥）。
-const shell = ["./", "./index.html", "./styles.css",
-  ...readdirSync(WEB_DIR).filter(name => name.endsWith(".js") && name !== "sw.js").sort().map(name => "./" + name)];
-const worker = readFileSync(join(PRODUCT_ROOT, "web-src", "sw.js"), "utf8");
-writeFileSync(join(WEB_DIR, "sw.js"), worker.replace("[/* SHELL_FILES */]", () => JSON.stringify(shell)));
-rmSync(OUT_DIR, { recursive: true, force: true });
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href)
+  await publish(join(root, "data", "tmp"), [["web", web]], buildWeb);

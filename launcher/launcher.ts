@@ -8,6 +8,8 @@
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
+  renameSync,
   readFileSync,
   writeFileSync,
   copyFileSync,
@@ -92,7 +94,7 @@ function ensureWritableDir(dir: string): void {
 }
 
 const dataRoot = resolve((args["data-root"] as string) ?? defaultDataRoot());
-ensureWritableDir(dataRoot);
+if (!args.verify) ensureWritableDir(dataRoot);
 const identitiesDir = join(dataRoot, "identities");
 
 function readRegistry(): Registry {
@@ -813,6 +815,7 @@ function migrateFromPackageData(sourceDataDir: string, label: string): boolean {
   const marker = join(sourceDataDir, "migrated-by-wayfinder-graph.json");
   if (existsSync(marker)) return false;
   let moved = 0;
+  const imports = new Map<string, string>();
   const registry = readRegistry();
   const oldRootRegistry = join(sourceDataDir, "backends.json");
   if (existsSync(oldRootRegistry)) {
@@ -826,31 +829,52 @@ function migrateFromPackageData(sourceDataDir: string, label: string): boolean {
           registry.legacyBackends.push({ ...entry, importedFrom: sourceDataDir });
       }
       moved += 1;
-    } catch {}
+    } catch {
+      throw new Error("无法读取旧 backends.json。请检查配置后重试。");
+    }
   }
-  // 旧结构 data\backends\<platform>-<host>-<account>\ 的 backend.json + projects.json → identities\<platform>-<host>-<identityId>
   const oldBackendsDir = join(sourceDataDir, "backends");
   if (existsSync(oldBackendsDir)) {
     for (const name of readdirSync(oldBackendsDir)) {
       const oldDir = join(oldBackendsDir, name);
       const backendJson = join(oldDir, "backend.json");
       if (!existsSync(backendJson)) continue;
+      let newDir: string;
       try {
-        const config = JSON.parse(readFileSync(backendJson, "utf8")) as {
-          source?: { platform?: Platform; baseUrl?: string };
-          auth?: { expectedIdentity?: { id?: number | string } };
-        };
-        const platform = config.source?.platform ?? "gitlab";
-        const host = new URL(config.source?.baseUrl ?? "http://localhost").host;
-        const identityId = config.auth?.expectedIdentity?.id;
-        if (identityId == null) continue;
-        const newDir = dataDirFor(platform, host, identityId);
-        mkdirSync(newDir, { recursive: true });
-        copyFileSync(backendJson, join(newDir, "backend.json"));
-        const oldProjects = join(oldDir, "projects.json");
-        if (existsSync(oldProjects)) copyFileSync(oldProjects, join(newDir, "projects.json"));
-        moved += 1;
-      } catch {}
+        const config = JSON.parse(readFileSync(backendJson, "utf8"));
+        const platform = config.source.platform;
+        const host = new URL(config.source.baseUrl).host;
+        const identityId = config.auth.expectedIdentity.id;
+        if (!["github", "gitlab"].includes(platform) || !host || identityId == null)
+          throw new Error("缺少身份");
+        newDir = dataDirFor(platform, host, identityId);
+      } catch {
+        throw new Error(`无法读取 ${name}/backend.json 的平台与身份。请检查配置后重试。`);
+      }
+      const projects = join(oldDir, "projects.json");
+      if (existsSync(projects)) {
+        try {
+          JSON.parse(readFileSync(projects, "utf8"));
+        } catch {
+          throw new Error(`无法读取 ${name}/projects.json。请检查配置后重试。`);
+        }
+      }
+      if (existsSync(newDir) || imports.has(newDir))
+        throw new Error("导入中止。发现同名身份，保留现有配置。请在独立数据目录导入后核对。");
+      imports.set(newDir, oldDir);
+    }
+  }
+  for (const [newDir, oldDir] of imports) {
+    mkdirSync(identitiesDir, { recursive: true });
+    const stage = mkdtempSync(join(dataRoot, "import-"));
+    try {
+      copyFileSync(join(oldDir, "backend.json"), join(stage, "backend.json"));
+      const projects = join(oldDir, "projects.json");
+      if (existsSync(projects)) copyFileSync(projects, join(stage, "projects.json"));
+      renameSync(stage, newDir);
+      moved += 1;
+    } finally {
+      rmSync(stage, { force: true, recursive: true });
     }
   }
   if (moved > 0) {
@@ -1115,6 +1139,27 @@ async function pickerFlow(): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  if (args.verify) {
+    const { createHash } = await import("node:crypto");
+    try {
+      const manifest = JSON.parse(readFileSync(join(PACKAGE_ROOT, "MANIFEST.json"), "utf8"));
+      if (manifest.nodeRuntime !== process.version || !Array.isArray(manifest.files) ||
+          !manifest.files.length || manifest.productName !== PRODUCT_NAME)
+        throw new Error("运行时或清单不匹配");
+      for (const { path, sha256, bytes } of manifest.files) {
+        if (typeof path !== "string" || !path.split("/").every(part => /^[\w-][\w.-]*$/.test(part)))
+          throw new Error("清单路径无效");
+        const contents = readFileSync(join(PACKAGE_ROOT, path));
+        if (contents.length !== bytes || createHash("sha256").update(contents).digest("hex") !== sha256)
+          throw new Error(path);
+      }
+      console.log(`${PRODUCT_NAME} ${PRODUCT_VERSION} · SHA-256 OK · ${manifest.files.length} 个文件`);
+    } catch (error) {
+      console.error(`发行包校验失败：${(error as Error).message}。请核对 ZIP 哈希后重新完整解压。`);
+      await finish(2);
+    }
+    await finish(0);
+  }
   if (args.help) {
     console.log(`${PRODUCT_NAME} ${PRODUCT_VERSION} 启动器
   --data-root <dir>   数据根目录（默认 %LOCALAPPDATA%\\AES\\wayfinder-graph）
@@ -1123,6 +1168,7 @@ async function main(): Promise<void> {
   --candidate <n>     非交互：直接选择第 n 个可用候选
   --slot-prefix <p>   只发现目标名以 <p> 开头的凭据槽（受控验收隔离）
   --diagnose          生成诊断包（版本/身份/最近 synclog/最近日志/目录清单，token 脱敏并计数）
+  --verify            离线核对发行清单中的文件与内置运行时
   --list              列出候选与已登记后端，不做交互
   --open              启动后打开浏览器（双击入口默认带上）
   --no-open           不打开浏览器（优先于 --open）`);
@@ -1156,7 +1202,7 @@ async function main(): Promise<void> {
       `  ${result.zipPath}   (${Math.max(1, Math.round((result.zipBytes ?? 0) / 1024))} KB)`,
     );
     console.log("");
-    console.log("  这个文件不含任何 token 或 Authorization 头，可以直接发出去。");
+    console.log("  分享前请再检查身份、项目和本机路径，按需脱敏。");
     await finish(0);
   }
 
@@ -1166,7 +1212,11 @@ async function main(): Promise<void> {
   // D8：覆盖解压升级——新包脚下有旧 data/ 时自动把配置搬进新数据根（一次性，留标记）。
   const packageData = join(PACKAGE_ROOT, "data");
   if (existsSync(packageData)) {
-    migrateFromPackageData(packageData, "本包内旧 data 目录");
+    try {
+      migrateFromPackageData(packageData, "本包内旧 data 目录");
+    } catch (error) {
+      console.error(`旧数据自动导入失败：${(error as Error).message}`);
+    }
   }
   // D8a：--import-from 显式导入旧包。
   if (typeof args["import-from"] === "string") {
@@ -1217,6 +1267,10 @@ async function main(): Promise<void> {
 /** 起 hub 并交出首屏 URL（G1 ≤300ms）：同版本 hub 在跑则直接复用（A9 不二启）；
  * 新起时轮询 hub.json 转述接管/顺延话术。hub detached 常驻，launcher 随即退出。 */
 async function startHubFlow(): Promise<void> {
+  const configuredPort = process.env.GRAPH_HUB_PORT;
+  const pinned = configuredPort == null ? null : Number(configuredPort);
+  if (pinned != null && (!/^\d+$/.test(configuredPort!) || pinned > 65535))
+    throw new Error("GRAPH_HUB_PORT 必须为 0 至 65535 的整数。0 表示自动分配隔离端口。");
   const hubEntry = join(PACKAGE_ROOT, "hub", "hub.ts");
   if (!existsSync(hubEntry)) {
     console.error(`错误：缺少 hub 入口 ${hubEntry}；发行包不完整。`);
@@ -1230,16 +1284,17 @@ async function startHubFlow(): Promise<void> {
       1200,
     );
 
-  // 先探测既有 hub（A9）：记录端口与 17600 优先；同版本健康 → 复用，不二启。
-  // 两个探测并行（G1 关键路径）；probes 保持 [记录端口, 17600] 的优先序，取首个健康者。
   const recorded = readHub();
-  const preCheck = [recorded?.port, 17600].filter(
+  // 隔离端口仅复用本数据根登记的进程，禁止回退探测默认端口。
+  const candidates = pinned == null ? [recorded?.port, 17600] : [pinned || recorded?.port];
+  const preCheck = candidates.filter(
     (port): port is number => typeof port === "number" && port > 0,
   );
   const probes = await Promise.all(
     [...new Set(preCheck)].map(async (port) => ({ port, health: await healthOf(port) })),
   );
-  const reuse = probes.find((p) => p.health?.ok && p.health.productVersion === PRODUCT_VERSION);
+  const reuse = probes.find((p) => p.health?.ok && p.health.productVersion === PRODUCT_VERSION &&
+    (pinned == null || (recorded?.pid === p.health.pid && recorded.port === p.port)));
   if (reuse) {
     printHandoff(`http://127.0.0.1:${reuse.port}/`);
     console.log(
@@ -1273,7 +1328,7 @@ async function startHubFlow(): Promise<void> {
       printHandoff(`http://127.0.0.1:${hub.port}/`);
       await finish(0);
     }
-    if (hub?.phase === "failed") {
+    if (hub?.phase === "failed" && hub.pid === child.pid) {
       console.error(
         `  hub 启动失败：${hub.message ?? "未知原因"}；日志见 ${join(dataRoot, "logs")}`,
       );
