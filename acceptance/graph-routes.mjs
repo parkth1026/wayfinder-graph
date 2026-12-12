@@ -101,6 +101,9 @@ test("At 375px, locate and compare the full titles on a branch without changing 
   const titles = await dialog.innerText();
   assert.match(titles, /当前选中 #115/);
   assert.match(titles, /路径起点 #124.*间接前置.*3 层/);
+  const first = dialog.getByRole("button", { name: "定位 #115", exact: true });
+  const next = dialog.getByRole("button", { name: "定位 #119", exact: true });
+  assert.equal((await first.boundingBox()).x, (await next.boundingBox()).x, "peer buttons align under heading");
   for (const id of [115, 119, 128]) {
     const title = input.issues.find(i => i.id === id).title;
     assert.ok(titles.includes(title));

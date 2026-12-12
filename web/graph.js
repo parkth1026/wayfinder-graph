@@ -301,7 +301,9 @@ export function renderProjectStarMap(ctx, data) {
                 sections.unshift(...sections.splice(current, 1));
             for (const [heading, items] of sections) {
                 const section = document.createElement("div");
-                section.append(`路径起点 #${focus} · ${heading} · ${items.length} 项`);
+                const group = document.createElement("strong");
+                group.textContent = `路径起点 #${focus} · ${heading} · ${items.length} 项`;
+                section.append(group, document.createElement("br"));
                 for (const item of items) {
                     const title = document.createElement("p");
                     title.textContent = item.title;
