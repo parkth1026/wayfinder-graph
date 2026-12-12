@@ -105,6 +105,14 @@ async function checkProjectGraph(page,platform,data){
  // Q4: search + tag filter auto-expands matched paths automatically.
  const hits=await page.locator('.p-item:not(.p-path)').evaluateAll(rows=>rows.map(r=>Number(r.dataset.row)).sort((a,b)=>a-b));
  assert.deepEqual(hits,filtered);
+ await page.locator('#p-status').selectOption('closed');
+ await page.locator('.p-label-filter summary').click();
+ await match.selectOption('all');
+ await page.locator('.p-label-filter summary').click();
+ await page.locator('#p-query').fill('');
+ assert.equal(await page.locator('#p-status').inputValue(),'open');
+ assert.equal(await match.inputValue(),'any');
+ assert.equal(await preset.getAttribute('aria-pressed'),'true');
  const visiblePresets=await page.locator('[data-preset]:visible').evaluateAll(chips=>chips.map(chip=>chip.dataset.preset));
  const builtInTags=['map','task','grilling','research','prototype'].map(kind=>'wayfinder:'+kind);
  assert.deepEqual(visiblePresets,[...new Set([...builtInTags,...data.issues.flatMap(i=>i.tags).filter(t=>t.startsWith('wayfinder:')).sort()])]);
