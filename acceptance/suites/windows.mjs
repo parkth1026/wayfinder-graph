@@ -26,6 +26,7 @@ async function holdResponse(page, matches, trigger) {
   const route = await intercepted.promise;
   const upstream = await route.fetch();
   assert.equal(upstream.status(), 200);
+  assert.equal(String((await upstream.json()).projectId), "101");
   return async () => {
     await route.fulfill({ response: upstream }).finally(release.resolve);
     const request = route.request();
@@ -191,13 +192,28 @@ export async function run({ run, fixtures }) {
       }),
     );
 
-    cases.push(
-      await caseWrap(run, "late-response-ignored", async () => {
+    for (const [id, outcome] of [
+      ["old-project-requests-cancelled", "net::ERR_ABORTED"],
+      ["late-response-ignored", 200],
+    ]) {
+      cases.push(await caseWrap(run, id, async () => {
         const { page, context } = await openApp(browser, backend, {
           path: "/?project=101&view=billboard",
           viewport: { width: 1440, height: 850 },
         });
         await waitForProject(page, 101);
+        if (outcome === 200) {
+          // 只让被拦截的 Alpha 请求在取消后继续传输，保留应用自身的 AbortSignal 和项目校验。
+          await page.evaluate(() => {
+            const fetch = window.fetch;
+            window.fetch = (input, options) => {
+              const url = new URL(input, location.href);
+              const held = url.pathname === "/api/v2/projects/101/issues/10" ||
+                (url.pathname === "/api/v2/projects/101/billboard" && url.searchParams.get("q") === "#10");
+              return fetch(input, held ? { ...options, signal: undefined } : options);
+            };
+          });
+        }
         const openTen = () => page.locator('[data-row-open="10"]').click();
         const releaseReader = await holdResponse(
           page, (url) => url.pathname === "/api/v2/projects/101/issues/10", openTen,
@@ -215,8 +231,8 @@ export async function run({ run, fixtures }) {
         await page.getByRole("heading", { name: betaTitle, exact: true }).waitFor();
         const list = await releaseList();
         const reader = await releaseReader();
-        assert.ok(list === 200 || list === "net::ERR_ABORTED", String(list));
-        assert.equal(reader, 200);
+        assert.equal(list, outcome);
+        assert.equal(reader, outcome);
         await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
         const state = await page.evaluate(() => ({
           project: document.body.dataset.projectId,
@@ -224,7 +240,14 @@ export async function run({ run, fixtures }) {
           hasErrorPanel: !!document.querySelector(".auth-panel"),
           firstRecord: document.querySelector(".record .title")?.textContent ?? "",
         }));
-        assert.equal(await page.locator("#readerTitle").textContent(), betaTitle);
+        const body = fixtures.datasets.issues[102].find((issue) => issue.iid === 10).description.split("\n")[0];
+        async function checkReader() {
+          assert.equal(new URL(page.url()).searchParams.get("project"), "102");
+          assert.match(await page.locator("#readerProject").textContent(), /team\/beta/);
+          assert.equal(await page.locator("#readerTitle").textContent(), betaTitle);
+          assert.ok((await page.locator("#reader[open] .p-body-card .p-reader-copy").textContent()).includes(body));
+        }
+        await checkReader();
         const titles = await page.locator(".record .title").allTextContents();
         const expected = fixtures.datasets.issues[102].filter((issue) => issue.state === "opened")
           .map((issue) => `#${issue.iid} ${issue.title}`);
@@ -234,11 +257,21 @@ export async function run({ run, fixtures }) {
         if (state.hasErrorPanel) throw new Error("late response rendered as error");
         if (!state.firstRecord.includes("Beta"))
           throw new Error(`alpha content leaked: ${state.firstRecord}`);
-        await run.screenshot(page, "late-response-ignored.png");
+        await run.screenshot(page, id + ".png");
+        await page.locator("#readerClose").click();
+        await page.locator("#reader[open]").waitFor({ state: "hidden" });
+        const rereads = [];
+        page.on("request", request => {
+          if (new URL(request.url()).pathname.endsWith("/issues/10")) rereads.push(request.url());
+        });
+        await openTen();
+        await page.getByRole("heading", { name: betaTitle, exact: true }).waitFor();
+        await checkReader();
+        assert.deepEqual(rereads, [], "reopen Beta #10 from its own cache");
         await context.close();
-        return { ...state, list, reader, betaTitle };
-      }),
-    );
+        return { ...state, list, reader, betaTitle, rereads };
+      }));
+    }
 
     cases.push(
       await caseWrap(run, "browser-history-restores", async () => {
