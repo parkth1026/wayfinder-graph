@@ -203,7 +203,7 @@ const transport: Omit<Api, "submitCommand" | "submitDraft" | "verifyOperation"> 
       `/api/v2/projects/${enc(projectId)}/issues/${iid}${queryString({
         navTag: options.navTag ?? undefined,
         refresh: options.refresh ? "notes" : undefined,
-      })}`,
+      })}`, { signal: options.signal },
     ),
   operations: (projectId, signal) =>
     call<OperationsListResponse>(`/api/v2/projects/${enc(projectId)}/operations`, { signal }),

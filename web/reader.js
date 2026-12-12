@@ -72,7 +72,7 @@ export function syncReaderDialogPresentation(ctx) {
     const dialog = byId("reader");
     const reader = ctx.state.reader;
     if (!reader) {
-        ledgerRequest?.abort();
+        readerRequest?.abort();
         window.clearTimeout(refreshTimer);
         document.body.classList.remove("has-preview-split", "mode-fullpage");
         if (dialog.open)
@@ -111,20 +111,19 @@ export function syncReaderDialogPresentation(ctx) {
         }
     }
 }
-export async function fetchReaderEnvelope(ctx, iid, options = {}) {
+async function fetchReaderEnvelope(ctx, iid, signal, refresh) {
     const projectId = ctx.state.projectId;
     if (projectId == null)
         throw new Error("尚未选择项目");
     const epoch = ctx.projectEpoch;
     const cacheKey = `${projectId}:${iid}`;
-    if (!options.refresh) {
+    if (!refresh) {
         const cached = ctx.readerEnvelopeCache.get(cacheKey);
         if (cached)
             return cached;
     }
-    const envelope = await ctx.api.issueReader(projectId, iid, {
-        refresh: options.refresh,
-    });
+    const envelope = await ctx.api.issueReader(projectId, iid, { refresh, signal });
+    signal.throwIfAborted();
     if (epoch !== ctx.projectEpoch || projectId !== ctx.state.projectId)
         throw new Error("项目已切换");
     ctx.readerEnvelopeCache.set(cacheKey, envelope);
@@ -833,14 +832,14 @@ function appendPathEvidence(data, lines) {
         lines.push(`#${edge.from} → #${edge.to} · ${describeSource(edge)}`);
     }
 }
-async function buildPromptSection(ctx, reader, currentData) {
+async function buildPromptSection(ctx, reader, currentData, signal) {
     const panel = document.createElement("section");
     panel.className = "reader-prompt-panel";
     panel.dataset.testid = "reader-prompt-panel";
     let targetData = currentData;
     if (reader.target !== currentData.issue.iid && ctx.state.projectId != null) {
         try {
-            const env = await fetchReaderEnvelope(ctx, reader.target);
+            const env = await fetchReaderEnvelope(ctx, reader.target, signal);
             targetData = env.data;
         }
         catch (error) {
@@ -1199,8 +1198,7 @@ function buildWritebackSection(ctx, data, ledger, recovered) {
     updateAccess();
     return wrap;
 }
-let ledgerRequest;
-let latestRender = 0;
+let readerRequest;
 let refreshTimer;
 function readableMarkdown(body) {
     return body.replace(/^```[^\n]*\n[\s\S]*?^```\s*$|`[^`\n]+`|<!--[\s\S]*?-->/gm, (part) => part.startsWith("<!--") ? "" : part);
@@ -1218,10 +1216,11 @@ export async function renderReader(ctx, options = {}) {
         return;
     const project = ctx.state.projectId;
     const iid = reader.id;
-    const revision = ++latestRender;
     const epoch = ctx.projectEpoch;
-    ledgerRequest?.abort();
-    const current = () => revision === latestRender && epoch === ctx.projectEpoch && ctx.state.projectId === project &&
+    readerRequest?.abort();
+    readerRequest = new AbortController();
+    const { signal } = readerRequest;
+    const current = () => !signal.aborted && epoch === ctx.projectEpoch && ctx.state.projectId === project &&
         ctx.state.reader === reader && reader.id === iid;
     window.clearTimeout(refreshTimer);
     syncReaderDialogPresentation(ctx);
@@ -1264,7 +1263,7 @@ export async function renderReader(ctx, options = {}) {
     closeBtn.setAttribute("aria-label", prevEntry ? `关闭当前单并返回 #${prevEntry.id}` : "关闭阅读预览");
     let envelope;
     try {
-        envelope = await fetchReaderEnvelope(ctx, iid, { refresh: options.forceRefresh });
+        envelope = await fetchReaderEnvelope(ctx, iid, signal, options.forceRefresh);
         if (!current())
             return;
     }
@@ -1451,7 +1450,7 @@ export async function renderReader(ctx, options = {}) {
     const preservedScrollTop = scrollContainer?.scrollTop ?? 0;
     const preservedWinScrollY = typeof window !== "undefined" ? window.scrollY : 0;
     if (reader.tab === "prompt") {
-        const promptSection = await buildPromptSection(ctx, reader, data);
+        const promptSection = await buildPromptSection(ctx, reader, data, signal);
         if (!current())
             return;
         bodyEl.replaceChildren(promptSection);
@@ -1589,11 +1588,10 @@ export async function renderReader(ctx, options = {}) {
     const loadOperations = async () => {
         if (!current())
             return;
-        const request = ledgerRequest = new AbortController();
         form.textContent = "正在核对操作记录，暂时无法写入…";
-        const signal = AbortSignal.any([request.signal, AbortSignal.timeout(4000)]);
-        const ledger = await ctx.api.operations(project, signal).catch(() => null);
-        if (!current() || request.signal.aborted)
+        const timeout = AbortSignal.any([signal, AbortSignal.timeout(4000)]);
+        const ledger = await ctx.api.operations(project, timeout).catch(() => null);
+        if (!current())
             return;
         if (ctx.data)
             ctx.data.operations = ledger?.operations;
@@ -1612,7 +1610,7 @@ export async function renderReader(ctx, options = {}) {
                 return;
             }
         }
-        if (!current() || request.signal.aborted)
+        if (!current())
             return;
         form.replaceChildren(buildWritebackSection(ctx, data, ledger, recovered));
         if (!ledger)

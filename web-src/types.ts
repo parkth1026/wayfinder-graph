@@ -93,7 +93,7 @@ export interface Api {
   issueReader(
     projectId: ProjectRef,
     iid: number,
-    options?: { navTag?: string | null; refresh?: boolean },
+    options?: { navTag?: string | null; refresh?: boolean; signal?: AbortSignal },
   ): Promise<QueryEnvelope<IssueReaderQueryData>>;
   operations(projectId: ProjectRef, signal?: AbortSignal): Promise<OperationsListResponse>;
   submitCommand<K extends OperationActionKind>(

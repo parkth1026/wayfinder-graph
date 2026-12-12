@@ -130,7 +130,7 @@ const transport = {
     issueReader: (projectId, iid, options = {}) => call(`/api/v2/projects/${enc(projectId)}/issues/${iid}${queryString({
         navTag: options.navTag ?? undefined,
         refresh: options.refresh ? "notes" : undefined,
-    })}`),
+    })}`, { signal: options.signal }),
     operations: (projectId, signal) => call(`/api/v2/projects/${enc(projectId)}/operations`, { signal }),
     projectDiscovery: (query) => call(`/api/project-discovery${queryString({ q: query })}`),
     discoveryProgress: () => call("/api/project-discovery/progress"),

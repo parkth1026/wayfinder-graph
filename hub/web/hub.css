@@ -172,6 +172,14 @@ code {
 .dots span.on {
   background: var(--accent);
 }
+@media (prefers-reduced-motion: no-preference) {
+  .dots span:last-child {
+    animation: starting-dot 1s steps(1) infinite;
+  }
+}
+@keyframes starting-dot {
+  50% { background: var(--accent); }
+}
 .hidden {
   display: none !important;
 }

@@ -13,7 +13,6 @@ const els = {
   detectResult: document.getElementById("detectResult"),
   startingCard: document.getElementById("startingCard"),
   startingTitle: document.getElementById("startingTitle"),
-  startingDots: document.getElementById("startingDots"),
   startingUrl: document.getElementById("startingUrl"),
 };
 
@@ -118,27 +117,23 @@ function renderConnections(data) {
 
 async function refresh() {
   try {
-    renderConnections(await call("/api/hub/connections"));
+    const data = await call("/api/hub/connections");
+    latest = data;
+    renderConnections(data);
+    return data;
   } catch {
     els.offlineBanner.classList.remove("hidden");
   }
 }
 
-function showStarting(connectionId) {
+function showStarting() {
   els.startingCard.classList.remove("hidden");
   els.startingTitle.textContent = "正在进入连接…";
   els.startingUrl.textContent = location.host;
-  let tick = 2;
-  setInterval(() => {
-    const dots = els.startingDots.children;
-    if (!dots.length) return;
-    dots[tick % 3].classList.toggle("on", true);
-    tick += 1;
-  }, 500);
 }
 
 async function startAndEnter(connectionId) {
-  showStarting(connectionId);
+  showStarting();
   try {
     const result = await call("/api/hub/connections/start", {
       method: "POST",
@@ -215,7 +210,7 @@ document.addEventListener("click", (event) => {
           method: "POST",
           body: JSON.stringify({ origin: button.dataset.origin, slotTarget: button.dataset.slot }),
         });
-        showStarting(result.connectionId);
+        showStarting();
         location.href = result.entry;
       } catch (error) {
         button.disabled = false;
@@ -238,22 +233,15 @@ els.originInput.addEventListener("keydown", (event) => {
 });
 
 let latest = { connections: [] };
-const originalRender = renderConnections;
-renderConnections = function (data) {
-  latest = data;
-  originalRender(data);
-};
 
 // autoEnter（A2/A3）：上次连接（或唯一已验证候选）自动直入；sessionStorage 防返回循环。
 (async () => {
-  await refresh();
+  const data = await refresh();
   try {
-    const data = await call("/api/hub/connections");
-    const auto = (data.connections ?? []).find((c) => c.autoEnter);
+    const auto = data?.connections?.find((c) => c.autoEnter);
     if (auto && !sessionStorage.getItem("hub-autoentered")) {
       sessionStorage.setItem("hub-autoentered", "1");
-      void startAndEnter(auto.connectionId);
-      return;
+      await startAndEnter(auto.connectionId);
     }
   } catch {}
   setInterval(() => void refresh(), 4000);
