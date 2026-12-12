@@ -136,6 +136,13 @@ export class LinksReconciler {
     q.blocked = null;
     const reconciled: number[] = [];
     const store = this.deps.getStore(projectId);
+    const draft = store.fork();
+    let commitAttempted = false;
+    const publish = () => {
+      commitAttempted = true;
+      draft.data.revision++;
+      store.commit(draft);
+    };
     const drainScope: { holder: { requests: number; conditionalHits: number } | null } = {
       holder: null,
     };
@@ -158,7 +165,7 @@ export class LinksReconciler {
               try {
                 const followUps = await engine.reconcileLinks(
                   projectId,
-                  store,
+                  draft,
                   iid,
                   { list: 0, links: 0, detail: 0, notes: 0 },
                   { linksAdded: [], linksRemoved: [] },
@@ -183,7 +190,7 @@ export class LinksReconciler {
       });
       // 静默规则（H7）：links 队列无变化时不发事件；真有补齐完成才发 links-reconciled。
       if (reconciled.length) {
-        store.persist();
+        publish();
         q.backoffStep = 0;
         // 诊断自报与同步轮同口径（io.lastRoundWriteCount 读取方无感）。
         const engine = this.deps.engine();
@@ -204,9 +211,15 @@ export class LinksReconciler {
       }
     } catch (error) {
       // 中断时对已完成部分落盘（B5），推 links-reconcile-blocked（含原因与是否可重试）。
-      if (reconciled.length) {
-        store.persist();
+      if (reconciled.length && !commitAttempted) {
+        try { publish(); } catch (commitError) {
+          error = commitError;
+          for (const iid of reconciled) q.pending.add(iid);
+        }
+      } else if (commitAttempted) {
+        for (const iid of reconciled) q.pending.add(iid);
       }
+      if (this.stopped) return;
       const api = error instanceof ApiError ? error : null;
       const retryAfterUntil = (error as { retryAfterUntil?: number } | undefined)?.retryAfterUntil;
       const reason =

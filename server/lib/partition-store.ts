@@ -64,6 +64,7 @@ export interface PartitionEntityObservation<T = unknown> {
 
 export interface PartitionResourceManifestEntry {
   resourceKey: string;
+  payloadBytes?: number;
   payloadFile: string;
   version: number;
   etag: string | null;
@@ -98,6 +99,7 @@ export interface PartitionManifest {
   updatedAt: string | null;
   resources: Record<string, PartitionResourceManifestEntry>;
   scans: Record<string, PartitionScanRecord>;
+  snapshotEvictedAt?: string;
 }
 
 export interface StagingCaptureRecord<TPayload = unknown> {
@@ -295,8 +297,13 @@ export function resolvePayloadFileName(resourceKey: string): string {
 function writeFileAtomic(targetPath: string, content: string): string {
   mkdirSync(dirname(targetPath), { recursive: true });
   const tmpPath = `${targetPath}.${process.pid}.${randomUUID()}.tmp`;
-  writeFileSync(tmpPath, content, "utf8");
-  renameSync(tmpPath, targetPath);
+  try {
+    writeFileSync(tmpPath, content, { encoding: "utf8", flush: true });
+    renameSync(tmpPath, targetPath);
+  } catch (error) {
+    try { rmSync(tmpPath, { force: true }); } catch {}
+    throw error;
+  }
   return createHash("sha256").update(content).digest("hex");
 }
 
@@ -498,6 +505,25 @@ export class AccessContextPartitionStore {
     return structuredClone(this.manifest);
   }
 
+  evictSnapshot(): void {
+    const next = this.getManifest();
+    delete next.resources.snapshot;
+    next.snapshotEvictedAt = new Date().toISOString();
+    next.revision++;
+    writeFileAtomic(this.manifestPath, JSON.stringify(next));
+    this.manifest = next;
+    this.collectOldSnapshots();
+  }
+
+  collectOldSnapshots(): void {
+    if (!existsSync(this.projectDir)) return;
+    const active = this.manifest.resources.snapshot?.payloadFile;
+    for (const name of readdirSync(this.projectDir)) {
+      if (name !== active && /^resource-snapshot(?:\.[a-f0-9-]{36})?\.json(?:\.\d+\.[a-f0-9-]{36}\.tmp)?$/.test(name))
+        rmSync(join(this.projectDir, name), { force: true });
+    }
+  }
+
   get currentAuthGeneration(): number {
     return this.accessContext.authGeneration;
   }
@@ -548,7 +574,7 @@ export class AccessContextPartitionStore {
 
 
   payloadFilePath(resourceKey: string): string {
-    return join(this.projectDir, resolvePayloadFileName(resourceKey));
+    return join(this.projectDir, this.manifest.resources[resourceKey]?.payloadFile ?? resolvePayloadFileName(resourceKey));
   }
 
   private stagingFilePath(captureId: string): string {
@@ -692,15 +718,16 @@ export class AccessContextPartitionStore {
   ): PartitionResourceManifestEntry {
     this.assertWriteGeneration(input.authGeneration);
     const now = input.now ?? new Date().toISOString();
-    const payloadFile = resolvePayloadFileName(input.resourceKey);
+    const prev = this.manifest.resources[input.resourceKey];
+    const base = resolvePayloadFileName(input.resourceKey);
+    const payloadFile = prev ? base.replace(/\.json$/, `.${randomUUID()}.json`) : base;
     const payloadPath = join(this.projectDir, payloadFile);
-    const serialized = JSON.stringify(input.payload, null, 2);
+    const serialized = JSON.stringify(input.payload);
 
     // 1. 先落载荷文件
     const payloadSha256 = writeFileAtomic(payloadPath, serialized);
 
     // 2. 更新 manifest 单元并原子替换
-    const prev = this.manifest.resources[input.resourceKey];
     const changed = !prev || prev.appliedPayloadSha256 !== payloadSha256;
     const traversalComplete =
       input.traversalComplete !== undefined
@@ -710,8 +737,9 @@ export class AccessContextPartitionStore {
     const nextEntry: PartitionResourceManifestEntry = {
       resourceKey: input.resourceKey,
       payloadFile,
+      payloadBytes: Buffer.byteLength(serialized),
       version: (prev?.version ?? 0) + 1,
-      etag: input.etag !== undefined ? input.etag : (prev?.etag ?? null),
+      etag: input.etag !== undefined ? input.etag : (changed ? null : prev?.etag ?? null),
       appliedPayloadSha256: payloadSha256,
       coverage: input.coverage,
       lastCheckedAt: now,
@@ -722,11 +750,20 @@ export class AccessContextPartitionStore {
       pendingCaptureId: null,
     };
 
-    this.manifest.revision += 1;
-    this.manifest.updatedAt = now;
-    this.manifest.accessContext = { ...this.accessContext };
-    this.manifest.resources[input.resourceKey] = nextEntry;
-    writeFileAtomic(this.manifestPath, JSON.stringify(this.manifest, null, 2));
+    const nextManifest = structuredClone(this.manifest);
+    nextManifest.revision += 1;
+    nextManifest.updatedAt = now;
+    nextManifest.accessContext = { ...this.accessContext };
+    nextManifest.resources[input.resourceKey] = nextEntry;
+    if (input.resourceKey === "snapshot") delete nextManifest.snapshotEvictedAt;
+    writeFileAtomic(this.manifestPath, JSON.stringify(nextManifest, null, 2));
+    this.manifest = nextManifest;
+
+    if (input.resourceKey === "snapshot") {
+      // 清理旧版失败不改变已经发布的提交。下一次提交会再次清理。
+      try { this.collectOldSnapshots(); } catch {}
+      return structuredClone(nextEntry);
+    }
 
     // 3. manifest 已持久化指向新载荷，安全移除暂存区待应用文件
     if (input.clearCaptureId) {
@@ -746,12 +783,11 @@ export class AccessContextPartitionStore {
   /** 读取某个资源的已提交载荷；若载荷文件不存在或损坏则返回 `null`。 */
   readResourcePayload<TPayload = unknown>(resourceKey: string): TPayload | null {
     const entry = this.manifest.resources[resourceKey];
-    const targetPath = entry
-      ? join(this.projectDir, entry.payloadFile)
-      : this.payloadFilePath(resourceKey);
-    if (!existsSync(targetPath)) return null;
+    if (!entry?.appliedPayloadSha256) return null;
     try {
-      return JSON.parse(readFileSync(targetPath, "utf8")) as TPayload;
+      const bytes = readFileSync(this.payloadFilePath(resourceKey));
+      if (createHash("sha256").update(bytes).digest("hex") !== entry.appliedPayloadSha256) return null;
+      return JSON.parse(bytes.toString("utf8")) as TPayload;
     } catch {
       return null;
     }
@@ -795,6 +831,11 @@ export class AccessContextPartitionStore {
    * (d) 磁盘上的已应用载荷文件真实存在，且其实测 SHA-256 与 `appliedPayloadSha256` 完全一致！ */
   canAccept304(resourceKey: string, etag: string | null | undefined): boolean {
     if (!etag) return false;
+    const resource = this.manifest.resources[resourceKey];
+    return resource?.etag === etag && this.hasAppliedPayload(resourceKey);
+  }
+
+  hasAppliedPayload(resourceKey: string): boolean {
     if (this.manifest.accessContext.authGeneration !== this.accessContext.authGeneration) {
       return false;
     }
@@ -802,7 +843,6 @@ export class AccessContextPartitionStore {
     if (!resource) return false;
     if (resource.pendingCaptureId !== null) return false;
     if (this.listPendingCaptures(resourceKey).length > 0) return false;
-    if (!resource.etag || resource.etag !== etag) return false;
     if (!resource.appliedPayloadSha256) return false;
 
     const payloadPath = join(this.projectDir, resource.payloadFile);

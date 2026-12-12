@@ -1,8 +1,5 @@
-// 上游条件请求验证器 store + 收口后的 fetch 出口。
-// ETag 键的硬约束（P4/P11 同源裁决）：键排除每轮变动的查询参数的**值**（updated_after / since），
-// 否则键只增不减且命中率恒为零；参数是否出现保留在键里（`updated_after=*`），全量列表与增量列表
-// 分属两个键——共用一个键会让两类响应体互相覆盖验证器，全量兜底轮永远拿不到 304。
-// 影响内容的参数（scope/sort/page 等）保留在键里。本机接口（/api/*）的 ETag 是另一套，不共用存储、不共用键（P3）。
+// Issue 列表只在已提交的单页快照上使用条件请求。稳定键限制槽数，完整 URL 校验查询窗口。
+// 发现与成员核验使用独立的 EtagStore。本机接口的 ETag 不经此出口。
 // 请求归属：同步轮/图补齐以 AsyncLocalStorage 标注项目，出口按项目计数（稳态预算按项目核算）。
 import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
@@ -11,6 +8,7 @@ import type { UpstreamGateway } from "./gateway.ts";
 import { INTERACTIVE_BATCH_LIMIT } from "./gateway.ts";
 import type { QuotaClass } from "./gateway.ts";
 import type { FileLogger } from "./logger.ts";
+import type { SnapshotData } from "./store.ts";
 
 /** 每轮变动的查询参数：值不进 ETag 键（增量窗口游标），出现与否进键。 */
 const VOLATILE_PARAMS = new Set(["updated_after", "since"]);
@@ -103,6 +101,11 @@ export interface UpstreamContext {
 }
 
 let context: UpstreamContext | null = null;
+const connections = new AsyncLocalStorage<UpstreamContext>();
+
+export function withUpstreamContext<T>(ctx: UpstreamContext, fn: () => T): T {
+  return connections.run(ctx, fn);
+}
 
 /** 一后端一进程（K4）：网关与验证器以进程级上下文注入，全部平台 fetch 经此收口。 */
 export function setUpstreamContext(ctx: UpstreamContext): void {
@@ -110,12 +113,13 @@ export function setUpstreamContext(ctx: UpstreamContext): void {
 }
 
 export function currentUpstreamContext(): UpstreamContext | null {
-  return context;
+  return connections.getStore() ?? context;
 }
 
 /** 请求归属范围：同步轮/图补齐期间发出的上游请求计入该项目，并累计到本范围的计数器。
  * quotaClass 决定该工作负载走哪个配额池（C1 分类表）；quotaRequests 是批量闸门的计数。 */
 export interface UpstreamScope {
+  listValidators?: SnapshotData["listValidators"];
   projectId: string | null;
   requests: number;
   conditionalHits: number;
@@ -155,7 +159,7 @@ export interface OutletResult {
 }
 
 function logUpstream(level: "warn" | "info", message: string, extra?: unknown): void {
-  context?.logger?.[level]("upstream", message, extra);
+  currentUpstreamContext()?.logger?.[level]("upstream", message, extra);
 }
 
 /** 收口后的上游 fetch：令牌桶取令牌 + 有界并发 + 条件请求 + 限流下限（429 / GitHub 403 限流）。
@@ -167,6 +171,7 @@ export async function upstreamFetch(
   opts: { conditional?: boolean } = {},
 ): Promise<OutletResult> {
   const conditional = opts.conditional !== false;
+  const context = currentUpstreamContext();
   if (!context) {
     // 未注入上下文（单元直连）时退化为普通 fetch，不携带条件请求。
     const response = await fetch(url, init);
@@ -185,7 +190,17 @@ export async function upstreamFetch(
     if (scope) scope.quotaRequests += 1;
   }
   const key = stableKeyOf(url);
-  const etag = conditional ? etags.get(key) : null;
+  // 单页验证器只对应当前快照。其他查询窗口的旧响应不能证明当前内容未变。
+  const path = new URL(url).pathname;
+  const issuePath = /\/issues(?:\/|$)/.test(path);
+  const list = path.endsWith("/issues") ? scope?.listValidators : null;
+  const saved = list?.[key];
+  if (list && conditional) {
+    for (const previous of Object.keys(list)) if (previous !== key) delete list[previous];
+  }
+  const etag = !conditional ? null : issuePath
+    ? (saved?.url === url ? saved.etag : null)
+    : etags.get(key);
   const headers: Record<string, string> = { ...init.headers };
   if (etag) headers["If-None-Match"] = etag;
 
@@ -210,8 +225,14 @@ export async function upstreamFetch(
   } finally {
     acq.release();
   }
-  const path = new URL(url).pathname;
   if (response.status === 304 && etag) {
+    const returned = response.headers.get("etag");
+    if (returned && returned !== etag) throw new Error("响应验证器与已提交版本不匹配");
+    if (list && (response.headers.get("x-next-page") ||
+        Number(response.headers.get("x-total-pages")) > 1 ||
+        Number(response.headers.get("x-total")) > 100 ||
+        /rel="?next"?/i.test(response.headers.get("link") ?? "")))
+      throw new Error("首页未变化，但分页范围已发生变化");
     recordRequest(true);
     return { notModified: true, response, etag };
   }
@@ -229,7 +250,10 @@ export async function upstreamFetch(
   const newEtag = response.headers.get("etag");
   // 无条件请求不改写验证器（除非与已存值相同）：条件请求方的 304 语义是「与我上次处理的响应同体」，
   // 旁路的无条件请求（如成员核验取全量 detail）不能替它们推进验证器。
-  if (newEtag && response.ok && (conditional || etags.get(key) === newEtag))
+  if (list && response.ok && conditional) {
+    if (newEtag) list[key] = { url, etag: newEtag };
+    else delete list[key];
+  } else if (!issuePath && newEtag && response.ok && (conditional || etags.get(key) === newEtag))
     etags.set(key, newEtag);
   return { notModified: false, response, etag: newEtag };
 }

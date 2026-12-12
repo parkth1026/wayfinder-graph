@@ -222,7 +222,7 @@ export async function run({ run, fixtures, rootDir }) {
     cases.push(
       await caseWrap(run, "multi-page-full-round-no-data-loss", async () => {
         // 多页项目（208 条，3 页）：第 1 页变、第 2 页不变、第 3 页有删除。
-        // 兜底轮必须对账出删除与更新；空闲兜底轮以 1 次请求收工；一增一删等量边界同样对账；增量轮一次 >100 条变更不丢。
+        // 多页全量逐页核对，第一页 304 和总数无法证明后页未发生等量替换。
         const pm = await startMockGitLab(fixtures.datasets);
         extras.push(pm);
         for (let i = 0; i < 200; i += 1)
@@ -277,10 +277,11 @@ export async function run({ run, fixtures, rootDir }) {
         await resetCounts(pm);
         const idleFull = await sync(pb, 102, "full");
         const idleCounts = (await requestCounts(pm)).counts;
-        if (!idleFull.json.full || idleFull.json.requests.notModified !== true)
-          throw new Error(`空闲兜底轮未以 304 收工：${JSON.stringify(idleFull.json.requests)}`);
+        if (!idleFull.json.full || idleFull.json.requests.list !== 3 ||
+            idleFull.json.summary.total !== 207 || idleFull.json.summary.changeCount !== 0)
+          throw new Error(`空闲兜底轮未完整核对 3 页：${JSON.stringify(idleFull.json.requests)}`);
         if (
-          (idleCounts["issues-list#102"] ?? 0) !== 1 ||
+          (idleCounts["issues-list#102"] ?? 0) !== 3 ||
           (idleCounts["issues-count#102"] ?? 0) !== 0
         )
           throw new Error(`空闲兜底轮请求：${JSON.stringify(idleCounts)}`);

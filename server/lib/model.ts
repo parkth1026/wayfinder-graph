@@ -1,6 +1,8 @@
 // Wayfinder 语义派生：类型来自 wayfinder:* 标签；归属/阻塞来自正文约定行；relates 来自原生 links。
 // 规则推导只描述来源状态，不宣称实际执行或验收成功。
 
+import type { ApiErrorPayload } from "../../shared/types.ts";
+
 const WAYFINDER_KINDS = new Set(["map", "research", "prototype", "grilling", "task"]);
 
 /** 快照内的 Issue 条目：双平台归一后的内部形状（store 持久化主体）。 */
@@ -23,6 +25,10 @@ export interface IssueEntry {
   nativeLinks: NativeLink[];
   externalLinks: ExternalLink[];
   linksFetchedAtKey?: string | null;
+  linksCheckedAt?: string;
+  linksError?: ApiErrorPayload | null;
+  notesCheckedAt?: string;
+  notesError?: ApiErrorPayload | null;
   notesCount: number;
   notes: NoteEntry[] | null;
   notesFetchedAtKey: string | null;

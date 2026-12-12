@@ -1,21 +1,21 @@
 // 增量同步引擎：同项目并发请求合并为一轮上游读取。
 // 对账策略（links 无 updated_at，不承诺不存在的增量能力）：
-//   1) issue 增量：updated_after + 降序早停 + 第 1 页条件请求（304 → 整轮 1 次请求收工）；
-//   2) links 即时对账：本轮变化 issue ∪ 其旧关联邻居（links 304 → 无差异，跳过）；
+//   1) Issue 增量：按 updated_after 遍历。只有已提交的单页窗口可复用验证器。
+//   2) links 即时对账：本轮变化 issue ∪ 其旧关联邻居；
 //   3) 删除审计：X-Total 计数对账优先（净删除不可能则跳过），轮转 detail 探测（404 即移除）；
 //      平台不给总数（GitHub）时增量轮不做审计，删除交给兜底轮；
 //   4) 兜底：每 fullEvery 轮做一次全量对账（一增一删等量边界由它覆盖，A8/K9）。
-//      GitLab 兜底轮先发第 1 页条件请求：304 且 X-Total 与本地条数相等 → 无增、无删、无改，1 次请求收工；
-//      否则无条件枚举全部页并对账删除。GitHub 列表无总数头，兜底轮直接无条件全量枚举。
+//      多页逐页核验。第 1 页 304 加总数不变不能排除后页发生等量替换。
 // 每轮实际请求计数与写盘次数写入 synclog，作为增量与单轮一次落盘的证明。
 import { deriveIssue } from "./model.ts";
 import type { RawGitLabIssue, CommonIssue } from "./model.ts";
-import { ApiError } from "./errors.ts";
+import { ApiError, errors } from "./errors.ts";
 import type { PlatformClient } from "./client.ts";
 import type { ProjectStore } from "./store.ts";
 import type { SyncChanges } from "../../shared/types.ts";
 import type { FileLogger } from "./logger.ts";
 import { noteRoundUpstream, withUpstreamScope } from "./outlet.ts";
+import type { UpstreamScope } from "./outlet.ts";
 
 export interface RoundRequests {
   list: number;
@@ -52,7 +52,7 @@ export class SyncEngine {
   syncLog: SyncLog;
   auditBatchSize: number;
   fullEvery: number;
-  inflight: Map<string, Promise<SyncRoundResult>>;
+  inflight: Map<ProjectStore, Promise<SyncRoundResult>>;
   /** 最近一轮的请求/写盘观测（诊断 io.* 与 upstream.* 读取）。 */
   lastRoundInfo: RoundInfo | null;
   logger: FileLogger | null = null;
@@ -82,12 +82,12 @@ export class SyncEngine {
     store: ProjectStore,
     { reason = "auto" }: { reason?: string } = {},
   ): Promise<SyncRoundResult> {
-    const existing = this.inflight.get(projectId);
+    const existing = this.inflight.get(store);
     if (existing) return existing;
     const promise = this.round(projectId, store, reason).finally(() =>
-      this.inflight.delete(projectId),
+      this.inflight.delete(store),
     );
-    this.inflight.set(projectId, promise);
+    this.inflight.set(store, promise);
     return promise;
   }
 
@@ -99,13 +99,14 @@ export class SyncEngine {
 
   private async roundInScope(
     projectId: string,
-    store: ProjectStore,
+    published: ProjectStore,
     reason: string,
-    scope: { requests: number; conditionalHits: number },
+    scope: UpstreamScope,
   ): Promise<SyncRoundResult> {
     const startedAt = Date.now();
     const requests: RoundRequests = { list: 0, links: 0, detail: 0, notes: 0 };
-    store.roundWriteCount = 0;
+    published.roundWriteCount = 0;
+    const store = published.fork();
     const changes: SyncChanges & {
       linksAdded: [number, number][];
       linksRemoved: [number, number][];
@@ -118,7 +119,7 @@ export class SyncEngine {
       linksRemoved: [],
     };
     const since = store.data.watermark ?? store.lastSuccessAt;
-    const previousData = structuredClone(store.data);
+    scope.listValidators = published.validatedListTags();
     const roundNumber = store.data.syncCount + 1;
     const full = !since || reason === "full" || roundNumber % this.fullEvery === 0;
     const client = this.client!;
@@ -127,8 +128,6 @@ export class SyncEngine {
     try {
       let raws: (RawGitLabIssue | CommonIssue)[];
       let notModified = false;
-      let xTotal: number | null = null;
-      let countReconciled = false;
       if (full) {
         // 两次枚举（条件试探 + 无条件全量）的页数累加；GitLab 逐页回调页号，GitHub 结束时回调总页数。
         let listBase = 0;
@@ -143,7 +142,6 @@ export class SyncEngine {
           }
           if (total != null && total === store.issueCount) {
             notModified = true;
-            countReconciled = true;
             requests.countReconciled = true;
             result = { notModified: true, issues: [], xTotal: total };
           } else {
@@ -151,7 +149,6 @@ export class SyncEngine {
             result = await client.enumerateAllIssues(projectId, onPage, { conditional: false });
           }
         }
-        xTotal = result.xTotal ?? null;
         raws = result.issues ?? [];
       } else {
         const result = await client.enumerateIssuesSince(
@@ -160,7 +157,6 @@ export class SyncEngine {
           (n) => (requests.list = n),
         );
         notModified = result.notModified === true;
-        xTotal = result.xTotal ?? null;
         raws = (result.issues ?? []).filter((raw) => !since || raw.updated_at >= since);
       }
       if (notModified) requests.notModified = true;
@@ -228,46 +224,41 @@ export class SyncEngine {
         const upstreamTotal = await client.countIssues!(projectId);
         requests.count = (requests.count ?? 0) + 1;
         if (upstreamTotal != null && upstreamTotal >= store.issueCount) {
-          countReconciled = true;
           requests.countReconciled = true;
         } else {
           auditTargets = store.nextAuditBatch(this.auditBatchSize);
         }
       }
-      void countReconciled;
       for (const iid of auditTargets) {
         if (!store.issue(iid)) continue;
+        let raw;
+        requests.detail += 1;
         try {
-          const raw = await client.getIssue(projectId, iid);
-          requests.detail += 1;
-          if ((raw as { notModified?: boolean }).notModified === true) continue;
-          const entry = deriveIssue(raw as RawGitLabIssue);
-          const prev = store.issue(iid);
-          const result = store.upsertIssue(entry);
-          await this.reconcileLinks(projectId, store, iid, requests, changes);
-          if (result?.kind === "updated") {
-            changes.updated.push(iid);
-            if (prev && prev.state !== entry.state) {
-              changes.stateChanges.push({ iid, from: prev.state, to: entry.state });
-            }
-          }
+          raw = await client.getIssue(projectId, iid);
         } catch (error) {
-          if (error instanceof ApiError && error.code === "NOT_FOUND") {
-            store.removeIssue(iid);
-            changes.removed.push(iid);
-          } else if (error instanceof ApiError && error.status >= 500) {
-            throw error;
-          }
-          // 401/403 在审计探测中出现时按枚举同路径处理：交由外层分类。
-          else if (error instanceof ApiError && (error.status === 401 || error.status === 403))
-            throw error;
+          if (!(error instanceof ApiError && error.code === "NOT_FOUND")) throw error;
+          store.removeIssue(iid);
+          changes.removed.push(iid);
+          continue;
+        }
+        if ("notModified" in raw) continue;
+        if (raw.iid !== iid) throw errors.upstreamUnavailable("审计返回的事项编号不匹配");
+        const entry = deriveIssue(raw);
+        const prev = store.issue(iid);
+        const result = store.upsertIssue(entry);
+        await this.reconcileLinks(projectId, store, iid, requests, changes);
+        if (result?.kind === "updated") {
+          changes.updated.push(iid);
+          if (prev && prev.state !== entry.state)
+            changes.stateChanges.push({ iid, from: prev.state, to: entry.state });
         }
       }
 
       let watermark = since;
       for (const raw of raws) if (raw.updated_at > (watermark ?? "")) watermark = raw.updated_at;
       store.bumpSuccess(watermark);
-      store.persist();
+      store.data.listValidators = requests.list === 1 || notModified ? scope.listValidators : {};
+      published.commit(store);
       const summary = this.summarize(store, changes);
       requests.upstream = scope.requests;
       this.syncLog.append(projectId, {
@@ -283,7 +274,7 @@ export class SyncEngine {
         linksRemoved: changes.linksRemoved.length,
         revision: store.revision,
         watermark,
-        writeCount: store.roundWriteCount,
+        writeCount: published.roundWriteCount,
         upstreamRequests: scope.requests,
         conditionalHits: scope.conditionalHits,
         changes: {
@@ -296,12 +287,12 @@ export class SyncEngine {
         projectId,
         requests: scope.requests,
         conditionalHits: scope.conditionalHits,
-        writeCount: store.roundWriteCount,
+        writeCount: published.roundWriteCount,
         at: new Date().toISOString(),
       };
       this.logger?.info(
         "sync",
-        `project=${projectId} round=${store.data.syncCount} reason=${reason} full=${full} requests=${scope.requests} conditional=${scope.conditionalHits} writes=${store.roundWriteCount} changed=${summary.changeCount} durationMs=${Date.now() - startedAt}`,
+        `project=${projectId} round=${store.data.syncCount} reason=${reason} full=${full} requests=${scope.requests} conditional=${scope.conditionalHits} writes=${published.roundWriteCount} changed=${summary.changeCount} durationMs=${Date.now() - startedAt}`,
       );
       return {
         ok: true,
@@ -313,12 +304,16 @@ export class SyncEngine {
         summary,
       };
     } catch (error) {
-      store.data = previousData;
+      if (error instanceof ApiError && error.status === 409) throw error;
+      if (error instanceof ApiError && error.code === "NOT_FOUND")
+        error = errors.upstreamUnavailable("事项的关联资源不可用");
       const code = error instanceof ApiError ? error.code : "UPSTREAM_UNAVAILABLE";
       const state =
         error instanceof ApiError && [403, 404].includes(error.status) ? "forbidden" : "offline";
-      store.markFailure(code, (error as Error).message ?? String(error), state);
-      store.persist();
+      const failure = published.fork();
+      delete failure.data.listValidators;
+      failure.markFailure(code, (error as Error).message ?? String(error), state);
+      published.commit(failure);
       requests.upstream = scope.requests;
       this.syncLog.append(projectId, {
         at: new Date().toISOString(),
@@ -350,6 +345,8 @@ export class SyncEngine {
     if (!current) return [];
     const relations = await this.client!.getRelations(projectId, iid);
     requests.links += 1;
+    current.linksCheckedAt = new Date().toISOString();
+    current.linksError = null;
     // 条件命中：links 与本地一致 → 同样落缓存键（否则 304 命中的节点永远 stale，
     // 快照优先队列会把它们无限重排队——「无差异」也是一次有效验证）。
     if (relations.notModified === true) {
@@ -425,20 +422,22 @@ export class SyncEngine {
     if (!pending.length) return; // 空补齐不重置也不汇报写盘计数（图路由会连续调用两次）
     await withUpstreamScope(projectId, async (scope) => {
       store.roundWriteCount = 0;
+      const draft = store.fork();
       const CONCURRENCY = 6;
       let next = 0;
       const workers = Array.from({ length: Math.min(CONCURRENCY, pending.length) }, async () => {
         for (;;) {
           const index = next++;
           if (index >= pending.length) return;
-          await this.reconcileLinks(projectId, store, pending[index], requests, {
+          await this.reconcileLinks(projectId, draft, pending[index], requests, {
             linksAdded: [],
             linksRemoved: [],
           });
         }
       });
       await Promise.all(workers);
-      store.persist();
+      draft.data.revision++;
+      store.commit(draft);
       this.lastRoundInfo = {
         projectId,
         requests: scope.requests,

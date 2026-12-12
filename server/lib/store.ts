@@ -1,8 +1,12 @@
 // 项目快照存储：内存为主、JSON 落盘；缓存键 = 后端数据目录 × 项目，绝不跨实例/身份/项目混用。
-import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync, statSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { AccessContextRef, ProjectRecord } from "../../shared/types.ts";
+import type { PersistedOperationEntry } from "./command-service.ts";
+import { AccessContextPartitionStore, evictOrdinaryPartitions } from "./partition-store.ts";
 import type { IssueEntry } from "./model.ts";
 import { blockingEdges } from "./relations.ts";
+import { ApiError } from "./errors.ts";
 
 export interface SnapshotFailure {
   code: string;
@@ -10,7 +14,7 @@ export interface SnapshotFailure {
   at: string;
 }
 
-/** 落盘形状（snapshots/{projectId}.json 的全部字段）。 */
+/** 一个不可分割的快照版本，包括已应用的列表验证器和遍历水位。 */
 export interface SnapshotData {
   revision: number;
   lastSuccessAt: string | null;
@@ -21,6 +25,7 @@ export interface SnapshotData {
   lastError: SnapshotFailure | null;
   syncState: string;
   watermark?: string;
+  listValidators?: Record<string, { url: string; etag: string }>;
 }
 
 const EMPTY: SnapshotData = {
@@ -39,7 +44,43 @@ function pairKey(a: number, b: number): string {
 }
 
 export class ProjectStore {
-  file: string;
+  /** 仅在分区冷启动时执行。已移除的项目不在候选清单中。 */
+  static prune(dataRoot: string, accessContext: AccessContextRef, projects: ProjectRecord[]): void {
+    const configured = Number(process.env.WAYFINDER_SNAPSHOT_BUDGET_BYTES);
+    const budget = Number.isSafeInteger(configured) && configured >= 0 ? configured : 512 * 1024 ** 2;
+    const partitions = new Map<string, AccessContextPartitionStore>();
+    const candidates = [];
+    for (const project of projects) {
+      const key = String(project.id);
+      const partition = new AccessContextPartitionStore({ dataRoot, accessContext, projectId: key });
+      const snapshot = partition.getManifest().resources.snapshot;
+      if (!snapshot) continue;
+      partitions.set(key, partition);
+      const journal = join(partition.projectDir, "operations.json");
+      let protectedWrites = existsSync(journal);
+      if (protectedWrites) {
+        try {
+          const { entries } = JSON.parse(readFileSync(journal, "utf8")) as { entries: PersistedOperationEntry[] };
+          protectedWrites = entries.some(({ record }) =>
+            record.dispatchState === "draft" || record.remoteOutcome !== "succeeded" ||
+            record.projectionState !== "applied" || record.blocksTargetWrites);
+        } catch { /* 日志无法解析时保留快照。 */ }
+      }
+      candidates.push({
+        key, byteSize: snapshot.payloadBytes, lastAccessedAt: snapshot.lastCheckedAt ?? 0,
+        hasUnknownOperations: protectedWrites,
+        retainedOnRevocation: !project.membership || project.issueAccess !== "readable",
+      });
+    }
+    for (const key of evictOrdinaryPartitions(candidates, budget).evictedKeys)
+      partitions.get(key)!.evictSnapshot();
+  }
+
+  private retired = false;
+  private serial = 0;
+  private source?: ProjectStore;
+  private partition: AccessContextPartitionStore;
+  get file(): string { return this.partition.payloadFilePath("snapshot"); }
   projectId: string;
   data: SnapshotData;
   dirty: boolean;
@@ -67,33 +108,76 @@ export class ProjectStore {
     this.blockerIndexCache = null;
   }
 
-  constructor(dataDir: string, projectId: string) {
-    this.file = join(dataDir, "snapshots", `${projectId}.json`);
+  constructor(dataDir: string, projectId: string, context: AccessContextRef | ProjectStore) {
     this.projectId = projectId;
-    this.data = structuredClone(EMPTY);
+    this.source = context instanceof ProjectStore ? context : undefined;
+    this.partition = context instanceof ProjectStore
+      ? context.partition
+      : new AccessContextPartitionStore({ dataRoot: dataDir, projectId, accessContext: context });
+    this.serial = this.source?.serial ?? this.partition.revision;
+    this.data = structuredClone(this.source?.data ?? EMPTY);
     this.dirty = false;
-    this.load();
+    if (!this.source) this.load();
+  }
+
+  fork(): ProjectStore {
+    return new ProjectStore(this.partition.dataRoot, this.projectId, this);
+  }
+
+  validatedListTags(): NonNullable<SnapshotData["listValidators"]> {
+    const tags = this.data.listValidators;
+    return tags && Object.keys(tags).length && this.partition.hasAppliedPayload("snapshot") ? { ...tags } : {};
+  }
+
+  retire(): void {
+    this.retired = true;
+  }
+
+  commit(draft: ProjectStore): void {
+    if (draft.source !== this || draft.serial !== this.serial)
+      throw new ApiError(409, "SNAPSHOT_CHANGED", "项目已有更新，本轮结果已放弃，请重试", null, true);
+    this.publish(draft.data);
   }
 
   load(): void {
-    try {
-      const raw = JSON.parse(readFileSync(this.file, "utf8")) as Partial<SnapshotData>;
-      this.data = { ...structuredClone(EMPTY), ...raw };
-    } catch {
-      if (!existsSync(dirname(this.file))) mkdirSync(dirname(this.file), { recursive: true });
+    const raw = this.partition.readResourcePayload<SnapshotData>("snapshot");
+    this.data = { ...structuredClone(EMPTY), ...raw };
+    if (!raw) {
+      const manifest = this.partition.getManifest();
+      this.data.revision = manifest.revision;
+      if (manifest.snapshotEvictedAt)
+        this.markFailure("SNAPSHOT_EVICTED", "本地缓存已清理，请重新同步", "idle");
+      else if (manifest.resources.snapshot || (manifest.revision === 0 && existsSync(this.partition.manifestPath)))
+        this.markFailure("SNAPSHOT_CORRUPT", "本地快照校验失败，请重新同步", "idle");
     }
+    this.invalidateBlockerIndex();
   }
 
   persist(): void {
-    mkdirSync(dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.tmp`;
-    const body = JSON.stringify(this.data);
-    writeFileSync(tmp, body, "utf8");
-    renameSync(tmp, this.file);
+    try {
+      delete this.data.listValidators;
+      this.publish(this.data);
+    } catch (error) {
+      this.load();
+      throw error;
+    }
+  }
+
+  private publish(data: SnapshotData): void {
+    if (this.retired || this.source)
+      throw new ApiError(409, "IDENTITY_CHANGED", "当前快照不能提交，请重新加载");
+    const entry = this.partition.commitResource({
+      resourceKey: "snapshot",
+      payload: data,
+      coverage: data.lastError ? "partial" : data.syncCount ? "complete" : "none",
+    });
+    this.data = data;
+    this.invalidateBlockerIndex();
+    this.serial++;
     this.dirty = false;
     this.lastWriteCount += 1;
     this.roundWriteCount += 1;
-    this.lastWriteBytes = statSync(this.file).size;
+    this.lastWriteBytes = entry.payloadBytes ?? 0;
   }
 
   get revision(): number {
@@ -156,6 +240,10 @@ export class ProjectStore {
       nativeLinks: prev?.nativeLinks ?? [],
       externalLinks: prev?.externalLinks ?? [],
       linksFetchedAtKey: prev?.linksFetchedAtKey,
+      linksCheckedAt: prev?.linksCheckedAt,
+      linksError: prev?.linksError,
+      notesCheckedAt: prev?.notesCheckedAt,
+      notesError: prev?.notesError,
       notes: prev?.notes ?? null,
       notesFetchedAtKey: prev?.notesFetchedAtKey ?? null,
     };

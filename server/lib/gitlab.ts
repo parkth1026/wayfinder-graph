@@ -1,6 +1,6 @@
 // GitLab REST 只读客户端：分页枚举、增量(updated_after)、links、notes；失败映射为闭集错误。
 // 全部请求经 outlet 收口（令牌桶/有界并发/条件请求/Retry-After 下限）；
-// ETag 键排除每轮变动的 updated_after（P4），列表/detail/links 均带条件请求（内网实测三类端点均支持 304）。
+// Issue 列表验证器只对应已提交的同一单页查询窗口。
 import { classifyUpstreamFailure, errors } from "./errors.ts";
 import { upstreamFetch } from "./outlet.ts";
 import type { RawGitLabIssue, RawLink } from "./model.ts";
@@ -12,6 +12,8 @@ const MAX_PAGES = 400; // 4 万条上限；超出视为异常而非静默截断�
 const DISCOVERY_CONCURRENCY = 6;
 
 export interface GitLabNote {
+  id?: number | string;
+  updated_at?: string;
   body: string | null;
   system?: boolean;
   created_at: string;
@@ -110,9 +112,36 @@ function xTotalOf(headers: Headers | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/** 全量枚举（按 updated_at 降序分页）。只有第 1 页带条件请求：第 1 页 304 说明最新的一页未变，
- * 返回 notModified 与 304 头里的 X-Total，由调用方用总数判定是否仍需无条件全量对账；
- * 第 1 页已取回 200 之后的各页一律无条件请求——中途某页 304 拿不到页体，不能据此丢弃已取的页。 */
+class PageTraversal {
+  total: number | null = null;
+  private count = 0;
+  private seen = new Set<string>();
+
+  complete<T>(batch: JsonOutcome<T[]>, page: number, key: (row: T) => string | null): boolean {
+    const total = xTotalOf(batch.headers);
+    if (total != null && this.total != null && total !== this.total)
+      throw errors.upstreamUnavailable("枚举期间总数变化");
+    this.total = total ?? this.total;
+    const list = batch.json;
+    if (!Array.isArray(list)) throw errors.upstreamUnavailable("无效的分页响应");
+    for (const item of list) {
+      const id = key(item);
+      if (id == null) continue;
+      if (this.seen.has(id)) throw errors.upstreamUnavailable("分页枚举出现重复条目");
+      this.seen.add(id);
+    }
+    this.count += list.length;
+    const next = batch.headers?.get("x-next-page");
+    if (next && (Number(next) !== page + 1 || list.length === 0))
+      throw errors.upstreamUnavailable("分页游标未前进");
+    if (next || (list.length === PER_PAGE && this.count !== this.total)) return false;
+    if (this.total != null && this.count !== this.total)
+      throw errors.upstreamUnavailable("枚举条数与总数不符");
+    return true;
+  }
+}
+
+/** 全量与增量使用相同的分页检查。多页遍历必须取得每页正文。 */
 export async function enumerateAllIssues(
   apiBase: string,
   token: string,
@@ -120,29 +149,9 @@ export async function enumerateAllIssues(
   onPage: (page: number) => void = () => {},
   { conditional = true }: { conditional?: boolean } = {},
 ): Promise<ListOutcome> {
-  const out: RawGitLabIssue[] = [];
-  let xTotal: number | null = null;
-  for (let page = 1; page <= MAX_PAGES; page += 1) {
-    onPage(page);
-    const batch = await gitlabJson<RawGitLabIssue[]>(
-      `${apiBase}${pagePath(`projects/${projectId}/issues?scope=all&order_by=updated_at&sort=desc`, page)}`,
-      token,
-      undefined,
-      conditional && page === 1,
-      "list-issues",
-    );
-    if (batch.notModified)
-      return { notModified: true, issues: [], xTotal: xTotalOf(batch.headers) };
-    xTotal = xTotalOf(batch.headers) ?? xTotal;
-    const list = batch.json ?? [];
-    out.push(...list);
-    if (list.length < PER_PAGE) return { notModified: false, issues: out, xTotal };
-  }
-  throw errors.upstreamUnavailable(`issue 数超过 ${MAX_PAGES * PER_PAGE}，未作为成功返回`);
+  return enumerateIssues(apiBase, token, projectId, onPage, conditional);
 }
 
-/** 增量枚举：服务端 updated_after 过滤 + 客户端按降序早停；第 1 页 304 → notModified，
- * 其余页无条件请求（同全量枚举的理由）。 */
 export async function enumerateIssuesSince(
   apiBase: string,
   token: string,
@@ -150,29 +159,39 @@ export async function enumerateIssuesSince(
   sinceIso: string,
   onPage: (page: number) => void = () => {},
 ): Promise<ListOutcome> {
+  return enumerateIssues(apiBase, token, projectId, onPage, true, sinceIso);
+}
+
+async function enumerateIssues(
+  apiBase: string,
+  token: string,
+  projectId: string | number,
+  onPage: (page: number) => void,
+  conditional: boolean,
+  sinceIso?: string,
+): Promise<ListOutcome> {
+  const cursor = sinceIso ? `&updated_after=${encodeURIComponent(sinceIso)}` : "";
+  const path = `projects/${projectId}/issues?scope=all&order_by=updated_at&sort=desc${cursor}`;
   const out: RawGitLabIssue[] = [];
-  let xTotal: number | null = null;
+  const pages = new PageTraversal();
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     onPage(page);
     const batch = await gitlabJson<RawGitLabIssue[]>(
-      `${apiBase}${pagePath(
-        `projects/${projectId}/issues?scope=all&order_by=updated_at&sort=desc&updated_after=${encodeURIComponent(sinceIso)}`,
-        page,
-      )}`,
+      apiBase + pagePath(path, page),
       token,
       undefined,
-      page === 1,
+      conditional && page === 1,
       "list-issues",
     );
-    if (batch.notModified) return { notModified: true, issues: [], xTotal: null };
-    xTotal = xTotalOf(batch.headers) ?? xTotal;
-    const list = batch.json ?? [];
-    out.push(...list);
-    const oldest = list.length ? list[list.length - 1].updated_at : "";
-    if (list.length < PER_PAGE || !oldest || oldest < sinceIso)
-      return { notModified: false, issues: out, xTotal };
+    if (batch.notModified) return { notModified: true, issues: [], xTotal: xTotalOf(batch.headers) };
+    const complete = pages.complete(batch, page, row => {
+      if (!Number.isSafeInteger(row.iid)) throw errors.upstreamUnavailable("无效的事项编号");
+      return String(row.iid);
+    });
+    out.push(...batch.json!);
+    if (complete) return { notModified: false, issues: out, xTotal: pages.total };
   }
-  return { notModified: false, issues: out, xTotal };
+  throw errors.upstreamUnavailable(`分页超过 ${MAX_PAGES} 页，未推进水位`);
 }
 
 /** GitLab 项目 detail 报文（成员判定读 permissions）。 */
@@ -204,7 +223,7 @@ export async function getProject(
   return result.json!;
 }
 
-/** detail 读取（条件请求）：未变化时返回 notModified（审计探测据此跳过，1 次请求完成）。 */
+/** 逐项审计只以事项详情接口返回的 404 作为缺失证据。 */
 export async function getIssue(
   apiBase: string,
   token: string,
@@ -234,14 +253,16 @@ export async function getIssueLinks(
     if (total != null && total <= PER_PAGE) return { notModified: true };
   }
   const out: RawLink[] = [];
+  const pages = new PageTraversal();
   for (let page = 1; page <= MAX_PAGES; page++) {
     const batch =
       page === 1 && !first.notModified
         ? first
         : await gitlabJson<RawLink[]>(url(page), token, undefined, false);
-    const list = batch.json ?? [];
-    out.push(...list);
-    if (list.length < PER_PAGE) return out;
+    const complete = pages.complete(batch, page, link =>
+      `${link.project_id ?? projectId}:${link.iid}:${link.link_type ?? ""}`);
+    out.push(...batch.json!);
+    if (complete) return out;
   }
   throw errors.upstreamUnavailable("原生关系分页未完成");
 }
@@ -253,6 +274,7 @@ export async function getNotes(
   iid: number,
 ): Promise<GitLabNote[]> {
   const out: GitLabNote[] = [];
+  const pages = new PageTraversal();
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const batch = await gitlabJson<GitLabNote[]>(
       `${apiBase}${pagePath(`projects/${projectId}/issues/${iid}/notes?sort=asc&order_by=created_at`, page)}`,
@@ -260,11 +282,11 @@ export async function getNotes(
       undefined,
       false,
     );
-    const list = batch.json ?? [];
-    out.push(...list);
-    if (list.length < PER_PAGE) return out;
+    const complete = pages.complete(batch, page, note => note.id == null ? null : String(note.id));
+    out.push(...batch.json!);
+    if (complete) return out;
   }
-  return out;
+  throw errors.upstreamUnavailable("评论分页未完成");
 }
 
 /** 计数对账（A7）：per_page=1 只读 X-Total 头。无条件请求：per_page=1 的首条在真实 GitLab 上
