@@ -1,5 +1,5 @@
 import { safe } from "./dom.js";
-import { arrangeStars, indexProject, pathConnector, rowConnector } from "./constellation.js";
+import { arrangeStars, indexProject, rowConnector } from "./constellation.js";
 import type { Box, Mode } from "./constellation.js";
 import type {
   AppContext,
@@ -41,8 +41,8 @@ function place(element: HTMLElement, box: Box) {
   });
 }
 
-function drawEdges(edges: Iterable<Edge>, layout: ReturnType<typeof arrangeStars>, focus: number) {
-  const { positions, path, bands } = layout;
+function drawEdges(edges: Iterable<Edge>, layout: ReturnType<typeof arrangeStars>) {
+  const { positions, path, routes } = layout;
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
   svg.setAttribute("class", "star-edges");
@@ -54,17 +54,10 @@ function drawEdges(edges: Iterable<Edge>, layout: ReturnType<typeof arrangeStars
     const a = positions.get(edge.from),
       b = positions.get(edge.to);
     if (!a || !b || a === b) continue;
-    if (
-      path &&
-      edge.kind !== "blocks" &&
-      edge.from !== focus &&
-      edge.to !== focus &&
-      !(a.h === 40 && b.h === 40)
-    )
-      continue;
+    const route = routes ? routes.get(edge) : rowConnector(a, b, layout.w);
+    if (!route) continue;
     const line = document.createElementNS(ns, "path");
-    line.setAttribute("d", !path || layout.vertical ? rowConnector(a, b, layout.w) :
-      pathConnector(a, b, bands));
+    line.setAttribute("d", route);
     line.setAttribute("class", "star-edge star-edge-" + edge.kind);
     line.dataset.from = String(edge.from);
     line.dataset.to = String(edge.to);
@@ -213,6 +206,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
       if (notes.length) guide.append("　·　");
     }
     guide.append(notes.join("　·　"));
+    if (positions.size > 1) guide.append("　", button("对比标题 · " + positions.size + " 项", () => showProof(selected, true)));
   } else {
     stats.textContent = `${data.matchingCount} 项命中 · ${groups.length} 个目标${outsideCount}`;
     guide.textContent =
@@ -235,32 +229,36 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     stage.append(caption);
   }
   const dense = mode === "issues" && positions.size > 20;
-  let allEdges = !dense;
-  let { svg, lines } = drawEdges([], layout, focus);
-  function refreshEdges() {
+  const busyPath = (layout.routes?.size ?? 0) > 20;
+  let allEdges = !dense && !busyPath;
+  let { svg, lines } = drawEdges([], layout);
+  function refreshEdges(center = selected.iid) {
     const visible = new Set<Edge>();
-    const candidates = allEdges ? buttons.keys() : [selected.iid];
+    const candidates = allEdges ? buttons.keys() : [center];
     for (const id of candidates) {
       for (const edge of incident.get(id) ?? []) {
         if (buttons.has(edge.from) && buttons.has(edge.to)) visible.add(edge);
       }
     }
-    const next = drawEdges(visible, layout, focus);
-    for (const edge of incident.get(selected.iid) ?? []) next.lines.get(edge)?.classList.add("is-incident");
+    const next = drawEdges(visible, layout);
+    for (const edge of incident.get(center) ?? []) next.lines.get(edge)?.classList.add("is-incident");
     svg.replaceWith(next.svg);
     ({ svg, lines } = next);
   }
   const prev = button("上一屏", () => turn(-1));
   const next = button("下一屏", () => turn(1));
   const range = document.createElement("span");
-  if (dense) {
+  if (dense || busyPath) {
     const toggle = button("完整关系", () => {
       allEdges = !allEdges;
       toggle.textContent = allEdges ? "只看一跳" : "完整关系";
       refreshEdges();
     });
-    guide.classList.add("star-guide-pages");
-    guide.replaceChildren(toggle, range, prev, next);
+    if (busyPath) guide.append(" ", toggle);
+    else {
+      guide.classList.add("star-guide-pages");
+      guide.replaceChildren(toggle, range, prev, next);
+    }
   }
   stage.append(svg);
   const preview = (n: Issue) => {
@@ -275,7 +273,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
         : `[data-hud-open="${n.iid}"]`,
     });
   };
-  function showProof(n: Issue) {
+  function showProof(n: Issue, compare = false) {
     const edges = path
       ? project.edges.filter(
           (e) =>
@@ -285,10 +283,37 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     proof.replaceChildren();
     const header = document.createElement("header");
     header.append(
-      `关系依据 · #${n.iid}`,
+      compare ? `标题对比 · 当前选中 #${n.iid}` : `关系依据 · #${n.iid}`,
       button("关闭", () => proof.close()),
     );
     proof.append(header);
+    if (compare && path) {
+      const sections: [string, Issue[]][] = [];
+      for (const [depth, items] of path.tiers) {
+        const direction = depth < 0 ? "前置" : "影响";
+        const heading = !depth ? "起点" : Math.abs(depth) === 1 ? "直接" + direction :
+          "间接" + direction + " · " + Math.abs(depth) + " 层";
+        sections.push([heading, items]);
+      }
+      if (path.parents.length) sections.push(["归属", path.parents]);
+      if (path.members.length) sections.push(["目标内命中", path.members]);
+      const current = sections.findIndex(([, items]) => items.includes(n));
+      if (current > 0) sections.unshift(...sections.splice(current, 1));
+      for (const [heading, items] of sections) {
+        const section = document.createElement("div");
+        section.append(`路径起点 #${focus} · ${heading} · ${items.length} 项`);
+        for (const item of items) {
+          const title = document.createElement("p");
+          title.textContent = item.title;
+          section.append(button("定位 #" + item.iid, () => {
+            proof.close();
+            focusNode(item.iid);
+          }), item === n ? "　当前选中" : "", hits.has(item.iid) ? "" : "　筛选外", title);
+        }
+        proof.append(section);
+      }
+      proof.append("关系依据");
+    }
     for (const id of new Set([n.iid, ...unknown])) {
       const dependent = byId.get(id)!;
       if (!dependent.unknownBlockerCount) continue;
@@ -337,6 +362,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
       proof.append(row);
     }
     proof.showModal();
+    proof.scrollTop = 0;
   }
   function highlight(id: number) {
     for (const [edge, line] of lines) {
@@ -435,7 +461,8 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
   }
   function endInspection() {
     if (!hud.classList.contains("star-popover")) return;
-    highlight(selected.iid);
+    if (busyPath && !allEdges) refreshEdges();
+    else highlight(selected.iid);
     showDetails(selected);
   }
   const prefixes = new Map<string, number>();
@@ -498,7 +525,8 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     const inspect = () => {
       if (sky.classList.contains("is-dragging") || hud.contains(document.activeElement)) return;
       if (!path) select(n);
-      else highlight(id);
+      else if (allEdges) highlight(id);
+      else refreshEdges(id);
       showDetails(n, true);
     };
     b.onpointerenter = () => {

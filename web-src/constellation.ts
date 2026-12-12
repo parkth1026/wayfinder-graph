@@ -43,41 +43,104 @@ export function rowConnector(a: Box, b: Box, width: number) {
   return `M${x1} ${y1} V${track}${bypass} H${x2} V${y2}`;
 }
 
-// Within each band, columns have a clear vertical gutter on either side.
-// Between bands, horizontal gutters run the full width of the stage.
-export function pathConnector(a: Box, b: Box, bands: Map<Box, Band>) {
-  const from = bands.get(a)!;
-  const to = bands.get(b)!;
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const side = Math.sign(dx) || -1;
-  const down = Math.sign(dy);
-  const ax = a.x + side * a.w / 2;
-  const bx = b.x - side * b.w / 2;
-  if (from === to && !dx) {
-    const gap = Math.abs(dy) - (a.h + b.h) / 2;
-    if (gap >= 12 && gap <= 24)
-      return `M${a.x} ${a.y + down * a.h / 2} V${b.y - down * b.h / 2}`;
-    // Offset both ports away from the incoming dependency arrows.
-    const y1 = a.y - down * a.h / 4;
-    const y2 = b.y + down * b.h / 4;
-    return `M${ax} ${y1} H${a.x - from.pitch / 2} V${y2} H${ax}`;
+// Reserve separate ports and bypass tracks before drawing. In the phone
+// layout the same routing problem is rotated by swapping x and y.
+function routePath(
+  edges: StarMapEdgeDto[], positions: Map<number, Box>, bands: Map<Box, Band>,
+  captions: { x: number; y: number }[], vertical: boolean, width: number, height: number,
+) {
+  const boxes = new Map<number, Box>();
+  const phone = { top: 0, bottom: width, pitch: 0 };
+  for (const [id, box] of positions) {
+    if (!vertical) boxes.set(id, box);
+    else {
+      const rotated = { x: box.y, y: box.x, w: box.h, h: box.w };
+      boxes.set(id, rotated);
+      bands.set(rotated, phone);
+    }
   }
-  if (from === to && Math.abs(dx) <= from.pitch + 0.01) {
-    const tilt = 0.4 * dy / (Math.abs(dy) + 50);
-    return `M${ax} ${a.y + tilt * a.h} L${bx} ${b.y - tilt * b.h}`;
+  type Slot = { position: number; order: number };
+  const ports = new Map<string, Slot[]>();
+  const tracks = new Map<number, Slot[]>();
+  const bypass = new Map<number, Slot[]>();
+  function reserve<K>(bank: Map<K, Slot[]>, key: K, order = 0) {
+    if (!bank.has(key)) bank.set(key, []);
+    const slot = { position: 0, order };
+    bank.get(key)!.push(slot);
+    return slot;
   }
-  if (!dx && from.pitch === to.pitch) {
-    return `M${a.x + a.w / 2} ${a.y + down * a.h / 4} H${a.x + from.pitch / 2} V${b.y - down * b.h / 4} H${b.x + b.w / 2}`;
+  const point = (x: number, y: number) => vertical ? y + " " + x : x + " " + y;
+  const paths = new Map<StarMapEdgeDto, () => string>();
+  for (const edge of edges) {
+    const a = boxes.get(edge.from)!, b = boxes.get(edge.to)!;
+    const from = bands.get(a)!, to = bands.get(b)!;
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const down = Math.sign(dy);
+    if (!dx && from === to && Math.abs(dy) - (a.h + b.h) / 2 <= 24) {
+      const start = reserve(ports, edge.from + ":v" + down);
+      const end = reserve(ports, edge.to + ":v" + -down);
+      paths.set(edge, () => "M" + point(a.x + start.position, a.y + down * a.h / 2) +
+        " L" + point(b.x + end.position, b.y - down * b.h / 2));
+      continue;
+    }
+    const side = Math.sign(dx) || -1;
+    const opposite = dx ? -side : side;
+    const direct = dx && from === to && Math.abs(dx) - (a.w + b.w) / 2 <= 40;
+    const start = reserve(ports, edge.from + ":h" + side, direct ? dy : Infinity);
+    const end = reserve(ports, edge.to + ":h" + opposite, direct ? -dy : Infinity);
+    const origin = () => point(a.x + side * a.w / 2, a.y + start.position);
+    const target = () => point(b.x + opposite * b.w / 2, b.y + end.position);
+    if (direct) {
+      paths.set(edge, () => "M" + origin() + " L" + target());
+      continue;
+    }
+    const gutter = (box: Box, dir: number, band: Band) =>
+      Math.round((box.x + dir * (band.pitch || box.w + 26) / 2) * 100) / 100;
+    const x1 = gutter(a, side, from), x2 = gutter(b, opposite, to);
+    const first = reserve(tracks, x1, -side);
+    const last = x1 === x2 ? first : reserve(tracks, x2, -opposite);
+    const cross = first === last ? null : reserve(bypass, from === to || down > 0 ? from.bottom : to.bottom);
+    paths.set(edge, () => {
+      const points = [origin(), point(first.position, a.y + start.position)];
+      if (cross) points.push(point(first.position, cross.position), point(last.position, cross.position));
+      points.push(point(last.position, b.y + end.position), target());
+      return "M" + points.join(" L");
+    });
   }
-  // Keep the return route below forward dependencies at both terminals.
-  const offset = from === to && dx < 0 ? Math.min(a.h, b.h) * 0.31 : 0;
-  const start = a.x + side * from.pitch / 2;
-  const end = b.x - side * to.pitch / 2;
-  const y1 = from === to || down > 0 ? from.bottom : from.top;
-  const y2 = from === to || down < 0 ? to.bottom : to.top;
-  const bypass = y1 === y2 ? "" : ` H-4 V${y2}`;
-  return `M${ax} ${a.y + offset} H${start} V${y1}${bypass} H${end} V${b.y + offset} H${bx}`;
+  for (const [key, slots] of ports) {
+    const [id, axis] = key.split(":");
+    const box = boxes.get(Number(id))!;
+    const spacing = Math.min(16, ((axis.startsWith("v") ? box.w : box.h) - 12) / slots.length);
+    slots.sort((a, b) => a.order - b.order);
+    slots.forEach((s, i) => s.position = (i - (slots.length - 1) / 2) * spacing);
+  }
+  // Expand only saturated gutters. Track spacing also clears the 7px casing.
+  const labels = captions.map(c => vertical ? { x: c.y, y: c.x } : c);
+  function allocate(bank: Map<number, Slot[]>, axis: "x" | "y") {
+    const sites = [...boxes.values(), ...labels];
+    sites.sort((a, b) => a[axis] - b[axis]);
+    let extra = 0, cursor = 0;
+    for (const [key, slots] of [...bank].sort(([a], [b]) => a - b)) {
+      while (cursor < sites.length && sites[cursor][axis] < key) sites[cursor++][axis] += extra;
+      slots.sort((a, b) => a.order - b.order);
+      const growth = Math.max(0, slots.length - 2) * 8;
+      slots.forEach((s, i) => s.position = key + extra + growth / 2 + (i - (slots.length - 1) / 2) * 8);
+      extra += growth;
+    }
+    while (cursor < sites.length) sites[cursor++][axis] += extra;
+    return extra;
+  }
+  const dx = allocate(tracks, "x"), dy = allocate(bypass, "y");
+  if (vertical) captions.forEach((c, i) => { c.x = labels[i].y; c.y = labels[i].x; });
+  if (vertical) for (const [id, box] of positions) {
+    box.x = boxes.get(id)!.y;
+    box.y = boxes.get(id)!.x;
+  }
+  return {
+    routes: new Map([...paths].map(([edge, draw]) => [edge, draw()])),
+    w: width + (vertical ? dy : dx),
+    h: height + (vertical ? dx : dy),
+  };
 }
 
 export function indexProject(data: ProjectStarMapData) {
@@ -276,5 +339,10 @@ export function arrangeStars(project: Project, width: number, mode: Mode, focus:
       y += compact(project.independent, 0, cols) * row;
     }
   }
-  return { positions, tiles, lanes, captions, w, h: y, path, bands, vertical };
+  const routes = path ? routePath(project.edges.filter(edge => {
+    const a = positions.get(edge.from), b = positions.get(edge.to);
+    return a && b && a !== b && (edge.kind === "blocks" || edge.from === focus.iid ||
+      edge.to === focus.iid || a.h === 40 && b.h === 40);
+  }), positions, bands, captions, vertical, w, y) : { w, h: y, routes: null };
+  return { positions, tiles, lanes, captions, path, ...routes };
 }
