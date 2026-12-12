@@ -124,6 +124,12 @@ const glFixtureId = hasPrivateGitLab
   : "gitlab-unknown-blocks-incoming-open";
 const glFixture = loadIssueFixture(glFixtureId);
 const glDomainInput = fromFixtureDataset(glFixture);
+// The public synthetic fixture stores Part of as evidence only. GitLab transports it in the description.
+if (!hasPrivateGitLab) {
+  for (const issue of glDomainInput.issues) {
+    if (!issue.body && issue.bodyPartOfIid != null) issue.body = "Part of #" + issue.bodyPartOfIid;
+  }
+}
 export const glExpectedMapTaskOr = queryBillboard(buildDomainGraph(glDomainInput), {
   status: "open",
   tags: ["wayfinder:map", "wayfinder:task"],
@@ -190,56 +196,27 @@ export async function startReviewWorkspace({ isolatedWriteTest = true } = {}) {
     rmSync(tmpGlDir, { recursive: true, force: true });
   }
   try {
-    ghMock = await startMockPlatformServer("github");
-    glMock = await startMockPlatformServer("gitlab");
-    ghMock.snapshotCounts = new Map([["1001", ghDomainInput.issues.length], ["1002", workflowConflictInput.issues.length]]);
-    glMock.snapshotCounts = new Map([["2390", glDomainInput.issues.length]]);
+    function project(id, platform, path, origin) {
+      return {
+        id, path, name: path.split("/").at(-1), webUrl: origin + "/" + path, platform,
+        membership: true, issueAccess: "readable", snapshot: { lastSuccessAt: "2026-12-12T02:00:00Z" },
+      };
+    }
+    const ghProjects = [
+      project(1001, "github", "parkth1026/parking-agents", "https://github.com"),
+      project(1002, "github", "parkth1026/workflow-lab", "https://github.com"),
+    ];
+    const glProjects = [project(2390, "gitlab", "neon/TWE/aes-agent", "http://git.51vr.local")];
+    writeFileSync(join(tmpGhDir, "projects.json"), JSON.stringify(ghProjects));
+    writeFileSync(join(tmpGlDir, "projects.json"), JSON.stringify(glProjects));
+    const ghToken = "gh-u2-test-token";
+    const glToken = "gl-u2-test-token";
+    ghMock = await startMockPlatformServer("github", ghProjects, ghToken, {
+      1001: ghDomainInput.issues, 1002: workflowConflictInput.issues,
+    });
+    glMock = await startMockPlatformServer("gitlab", glProjects, glToken, { 2390: glDomainInput.issues });
     const ghMockPort = ghMock.address().port;
     const glMockPort = glMock.address().port;
-
-    writeFileSync(
-      join(tmpGhDir, "projects.json"),
-      JSON.stringify([
-        {
-          id: 1001,
-          path: "parkth1026/parking-agents",
-          name: "parking-agents",
-          webUrl: "https://github.com/parkth1026/parking-agents",
-          platform: "github",
-          membership: true,
-          issueAccess: "readable",
-          snapshot: { lastSuccessAt: "2026-12-12T02:00:00Z" },
-        },
-        {
-          id: 1002,
-          path: "parkth1026/workflow-lab",
-          name: "workflow-lab",
-          webUrl: "https://github.com/parkth1026/workflow-lab",
-          platform: "github",
-          membership: true,
-          issueAccess: "readable",
-          snapshot: { lastSuccessAt: "2026-12-12T02:00:00Z" },
-        },
-      ]),
-      "utf8",
-    );
-
-    writeFileSync(
-      join(tmpGlDir, "projects.json"),
-      JSON.stringify([
-        {
-          id: 2390,
-          path: "neon/TWE/aes-agent",
-          name: "aes-agent",
-          webUrl: "http://git.51vr.local/neon/TWE/aes-agent",
-          platform: "gitlab",
-          membership: true,
-          issueAccess: "readable",
-          snapshot: { lastSuccessAt: "2026-12-12T02:00:00Z" },
-        },
-      ]),
-      "utf8",
-    );
 
     ghBackend = new Backend({
       isolatedWriteTest,
@@ -253,7 +230,7 @@ export async function startReviewWorkspace({ isolatedWriteTest = true } = {}) {
           baseUrl: `http://127.0.0.1:${ghMockPort}`,
           apiBase: `http://127.0.0.1:${ghMockPort}/`,
         },
-        auth: { adapter: "static-token", token: "gh-u2-test-token" },
+        auth: { adapter: "static-token", token: ghToken },
       },
     });
 
@@ -269,7 +246,7 @@ export async function startReviewWorkspace({ isolatedWriteTest = true } = {}) {
           baseUrl: `http://127.0.0.1:${glMockPort}`,
           apiBase: `http://127.0.0.1:${glMockPort}/api/v4/`,
         },
-        auth: { adapter: "static-token", token: "gl-u2-test-token" },
+        auth: { adapter: "static-token", token: glToken },
       },
     });
 
