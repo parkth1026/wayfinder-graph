@@ -31,6 +31,21 @@ import type { ExternalLink, IssueEntry } from "./model.ts";
 import type { ProjectStore } from "./store.ts";
 import { normalizeLegacyNotes } from "./partition-store.ts";
 
+// Issue numbers are local to a project. Imported rows can carry a stale URL from a different project.
+export function projectIssueUrl(project: ProjectRecord | null, iid: number): string {
+  if (!project?.webUrl || !project.path || !Number.isSafeInteger(iid) || iid < 1) return "";
+  try {
+    const base = new URL(project.webUrl);
+    const path = base.pathname.replace(/\/+$/, "");
+    if (!/^https?:$/.test(base.protocol) || base.username || base.password ||
+        !decodeURIComponent(path).toLowerCase().endsWith("/" + project.path.toLowerCase())) return "";
+    const segment = project.platform === "github" ? "/issues/" : "/-/issues/";
+    return base.origin + path + segment + iid;
+  } catch {
+    return "";
+  }
+}
+
 export function toBoundaryApiError(err: unknown): ApiError {
   if (err instanceof DomainValidationError) {
     return errors.badRequest(err.message);
@@ -229,13 +244,7 @@ export function fromProjectStore(
 
     const ext = classifyExternalLinks(platform, entry.externalLinks ?? []);
     const nativeParent = entry.nativeParent ?? inferredNativeParent.get(entry.iid) ?? null;
-    const webUrl =
-      entry.webUrl ||
-      (project?.webUrl
-        ? platform === "github"
-          ? `${project.webUrl.replace(/\/$/, "")}/issues/${entry.iid}`
-          : `${project.webUrl.replace(/\/$/, "")}/-/issues/${entry.iid}`
-        : "");
+    const webUrl = projectIssueUrl(project, entry.iid);
 
     return {
       iid: entry.iid,

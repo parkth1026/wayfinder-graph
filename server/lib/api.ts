@@ -34,6 +34,7 @@ import type { Identity, Platform, ProjectRecord, SyncChanges } from "../../share
 import {
   buildAccessContextRef,
   executeBillboardQuery,
+  projectIssueUrl,
   executeIssueReaderQuery,
   executeProjectStarMapQuery,
   IssueSubresourceRefresher,
@@ -1652,13 +1653,6 @@ export class Backend {
     writeJsonAtomic(this.projectsFile, this.projects);
   }
 
-  sourceUrlFor(project: ProjectRecord | null, entry: { iid: number; webUrl: string }): string {
-    if (!project) return entry.webUrl;
-    if (this.platform === "github")
-      return `${project.webUrl.replace(/\/$/, "")}/issues/${entry.iid}`;
-    return `${project.webUrl.replace(/\/$/, "")}/-/issues/${entry.iid}`;
-  }
-
   buildIssueDetail(
     store: ProjectStore,
     project: ProjectRecord | null,
@@ -1802,7 +1796,7 @@ export class Backend {
       nativeChildren: entry.nativeChildren ?? [],
       blockers: entry.blockers,
       relations,
-      sourceUrl: this.sourceUrlFor(project, entry),
+      sourceUrl: projectIssueUrl(project, entry.iid),
       project: project
         ? { id: project.id, path: project.path, name: project.name, platform: this.platform }
         : null,

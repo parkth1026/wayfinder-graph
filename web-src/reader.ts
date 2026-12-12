@@ -985,7 +985,7 @@ async function buildPromptSection(
     `目标：#${targetData.issue.iid} ${targetData.issue.title}`,
     `状态：${targetData.issue.status}`,
     `判断：${readingVerdict(targetData)}`,
-    `来源：${targetData.issue.webUrl || proj?.webUrl || "快照"}`,
+    `来源：${targetData.issue.webUrl || "无法核实原页地址，请在当前项目核对编号"}`,
     `同步时间：${syncWaterline}`,
     `关系检查：${targetData.subResources.relations.lastCheckedAt ?? "尚未检查"}`,
     "",

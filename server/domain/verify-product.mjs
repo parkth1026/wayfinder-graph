@@ -81,6 +81,19 @@ try {
       await page.waitForSelector(".record");
       assert.equal(await page.inputValue("#query"), "");
       await check("conflicts", ["#query"]);
+      // The derived conflict input deliberately retains the original repository URL.
+      const wrong = "https://github.com/parkth1026/parking-agents/issues/171";
+      const correct = "https://github.com/parkth1026/workflow-lab/issues/171";
+      await page.fill("#query", wrong);
+      await page.waitForFunction(() => document.querySelector("#resultSummary").textContent.includes("命中 0 / 3"));
+      await page.fill("#query", correct + "#issuecomment-1");
+      await page.click('[data-row-open="171"]');
+      await page.waitForSelector("#gitlabOriginal[href]");
+      assert.equal(await page.getAttribute("#gitlabOriginal", "href"), correct);
+      await page.click('[data-reader-tab="prompt"]');
+      const handoff = await page.inputValue(".prompt-text");
+      assert.ok(handoff.includes("来源：" + correct) && !handoff.includes("来源：" + wrong));
+      await check("source", ["#gitlabOriginal"]);
       await page.goto(workspace.glBase + "/?project=2390");
       await page.waitForSelector(".record");
       await check("gitlab", ["#query"]);
