@@ -2,7 +2,8 @@ import { safe } from "./dom.js";
 import { arrangeStars, indexProject, rowConnector } from "./constellation.js";
 import type { Box, Mode } from "./constellation.js";
 import type {
-  AppContext,
+  GraphHost,
+  GraphView,
   Camera,
   ProjectStarMapData,
   StarMapEdgeDto,
@@ -77,7 +78,48 @@ function drawEdges(edges: Iterable<Edge>, layout: ReturnType<typeof arrangeStars
   return { svg, lines };
 }
 
-export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData): void {
+let pointerMovedSinceStarLock = true;
+
+function preservePosition(action: () => void): void {
+  const sky = document.getElementById("starSky");
+  if (sky) sky.dataset.restoringFocus = "true";
+  try {
+    action();
+  } finally {
+    if (sky) delete sky.dataset.restoringFocus;
+  }
+}
+
+export const graph: GraphView = {
+  render: renderProjectStarMap,
+  preservePosition,
+  locate(state, iid) {
+    state.selected = state.activeStarIid = state.starFocusIid = iid;
+    state.starMode = "path";
+  },
+  focusFirst(root) {
+    root.querySelector<HTMLElement>(".star-node, .star-card")?.focus();
+  },
+  restoreFocus(root, { kind, iid }) {
+    pointerMovedSinceStarLock = false;
+    const sky = root.querySelector<HTMLElement>("#starSky");
+    const target = kind === "history"
+      ? sky?.querySelector<HTMLElement>(".is-active, .star-card") ?? sky
+      : sky?.querySelector<HTMLElement>(`.atlas-issue[data-iid="${iid}"]`) ??
+        root.querySelector<HTMLElement>(`[data-hud-open="${iid}"]`);
+    if (target && sky?.contains(target)) {
+      const viewport = sky.getBoundingClientRect();
+      const box = target.getBoundingClientRect();
+      if (Math.min(box.right, viewport.right) - Math.max(box.left, viewport.left) < 16 ||
+          Math.min(box.bottom, viewport.bottom) - Math.max(box.top, viewport.top) < 16) {
+        return sky.focus({ preventScroll: true });
+      }
+    }
+    preservePosition(() => (target ?? root).focus({ preventScroll: true }));
+  },
+};
+
+function renderProjectStarMap(ctx: GraphHost, data: ProjectStarMapData): void {
   const root = ctx.dom.mainContent;
   if (!root) return;
   const project = indexProject(data);
@@ -121,7 +163,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     state.starFocusIid = next === "path" ? id : null;
     state.activeStarIid = id;
     state.selected = id;
-    ctx.pointerMovedSinceStarLock = false;
+    pointerMovedSinceStarLock = false;
     ctx.save();
     ctx.persistHistory();
     if ((data.groups && next !== "goals") || (data.focusIid !== null && state.starFocusIid !== data.focusIid) ||
@@ -264,14 +306,9 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
   const preview = (n: Issue) => {
     state.activeStarIid = n.iid;
     state.selected = n.iid;
-    ctx.pointerMovedSinceStarLock = false;
+    pointerMovedSinceStarLock = false;
     ctx.save();
-    void ctx.openReader(n.iid, {
-      mode: "preview",
-      returnFocusSelector: buttons.has(n.iid)
-        ? `#starStage [data-iid="${n.iid}"]`
-        : `[data-hud-open="${n.iid}"]`,
-    });
+    ctx.openReader(n.iid);
   };
   function showProof(n: Issue, compare = false) {
     const edges = path
@@ -532,10 +569,10 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
       showDetails(n, true);
     };
     b.onpointerenter = () => {
-      if (ctx.pointerMovedSinceStarLock) inspect();
+      if (pointerMovedSinceStarLock) inspect();
     };
     b.onpointermove = ev => {
-      if (!ctx.pointerMovedSinceStarLock && (ev.movementX || ev.movementY)) inspect();
+      if (!pointerMovedSinceStarLock && (ev.movementX || ev.movementY)) inspect();
     };
     b.onpointerleave = endInspection;
     b.addEventListener("focus", () => {
@@ -646,7 +683,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     zoomAt(ev.deltaY < 0 ? 1.15 : 1 / 1.15, ev.clientX - r.left, ev.clientY - r.top);
   };
   sky.onkeydown = (ev) => {
-    ctx.pointerMovedSinceStarLock = true;
+    pointerMovedSinceStarLock = true;
     const step = 70;
     if (ev.key === "ArrowLeft") camera.x += step;
     else if (ev.key === "ArrowRight") camera.x -= step;
@@ -665,7 +702,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, originX: camera.x, originY: camera.y };
   };
   sky.onpointermove = (ev) => {
-    if (ev.movementX || ev.movementY) ctx.pointerMovedSinceStarLock = true;
+    if (ev.movementX || ev.movementY) pointerMovedSinceStarLock = true;
     if (!drag || ev.pointerId !== drag.id) return;
     const dx = ev.clientX - drag.x,
       dy = ev.clientY - drag.y;
@@ -686,7 +723,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     if (sky.dataset.restoringFocus === "true") return;
     if (
       !sky.matches(":focus-within") ||
-      (!(ev.target as HTMLElement).matches(":focus-visible") && ctx.pointerMovedSinceStarLock) ||
+      (!(ev.target as HTMLElement).matches(":focus-visible") && pointerMovedSinceStarLock) ||
       ev.target === sky
     )
       return;
@@ -707,7 +744,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     }
   });
   function focusNode(id: number) {
-    ctx.pointerMovedSinceStarLock = false;
+    pointerMovedSinceStarLock = false;
     const box = positions.get(id);
     if (box && !buttons.has(id)) {
       camera.x = sky.clientWidth / 2 - box.x * camera.z;

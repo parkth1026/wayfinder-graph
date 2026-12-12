@@ -110,10 +110,8 @@ export function syncReaderDialogPresentation(ctx: AppContext): void {
     document.body.classList.remove("has-preview-split", "mode-fullpage");
     if (dialog.open) {
       // Closing a native dialog also restores its opener synchronously.
-      const sky = maybeById("starSky");
-      if (sky) sky.dataset.restoringFocus = "true";
-      dialog.close();
-      if (sky) delete sky.dataset.restoringFocus;
+      if (ctx.view.preservePosition) ctx.view.preservePosition(() => dialog.close());
+      else dialog.close();
     }
     return;
   }
@@ -210,11 +208,7 @@ export async function openReader(
       trail: [],
       nav: defaultNavState(options.preferredNavGroup ?? null),
       originView: ctx.state.view,
-      returnFocusSelector:
-        options.returnFocusSelector ??
-        (ctx.state.view === "graph"
-          ? `.star-node[data-iid="${iid}"]`
-          : `.record[data-iid="${iid}"] [data-row-open="${iid}"]`),
+      originTrigger: options.originTrigger,
       scrollTop: 0,
       target: iid,
       includeComments: false,
@@ -273,13 +267,12 @@ export async function popOrCloseReader(ctx: AppContext): Promise<void> {
 export function returnToWorkspaceFromReader(ctx: AppContext): void {
   const reader = ctx.state.reader;
   if (!reader) return;
-  const { originView, returnFocusSelector, mode } = reader;
+  const { originView, originTrigger, mode } = reader;
   const originIid = reader.trail[0]?.id ?? reader.id;
   const changedView = originView !== ctx.state.view;
   ctx.state.reader = null;
   ctx.state.view = originView;
   ctx.state.selected = originIid;
-  ctx.pointerMovedSinceStarLock = false;
 
   const url = new URL(location.href);
   url.searchParams.delete("issue");
@@ -295,7 +288,7 @@ export function returnToWorkspaceFromReader(ctx: AppContext): void {
 
   ctx.save();
   syncReaderDialogPresentation(ctx);
-  const restoreFocus = () => ctx.restoreOriginFocus(returnFocusSelector, originIid);
+  const restoreFocus = () => ctx.restoreOriginFocus(originIid, originTrigger);
   if (changedView || ctx.pendingChanges || !ctx.data) {
     const epoch = ctx.projectEpoch;
     void ctx.refreshWorkspace().then(() => {

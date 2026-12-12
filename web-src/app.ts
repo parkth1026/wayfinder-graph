@@ -6,6 +6,8 @@
 import { accessKey, createApi, connectionId, hubConnections, hubStart } from "./api.js";
 import {
   PAGE,
+  actionLabels,
+  flatList,
   defaultFilters,
   defaultState,
   normalizeView,
@@ -19,8 +21,8 @@ import { wireCreate } from "./create.js";
 import { wireQuickActions } from "./shell.js";
 import { connectEvents, disconnectEvents } from "./events.js";
 import type { RevisionEvent } from "./events.js";
-import { mountBillboardRows } from "./billboard.js";
-import { renderProjectStarMap } from "./graph.js";
+import { billboard as listView } from "./billboard.js";
+import { graph as graphView } from "./graph.js";
 import {
   openReader,
   popOrCloseReader,
@@ -40,6 +42,7 @@ import {
   maybeById,
   normalizeError,
   shortTime,
+  textSpan,
 } from "./dom.js";
 import type {
   AppContext,
@@ -50,7 +53,7 @@ import type {
   CanonicalView,
   ConnectionEntry,
   ContextError,
-  DecisionView,
+  BillboardHost,
   DiscoveryItem,
   FilterSelectKey,
   Filters,
@@ -88,7 +91,7 @@ const ctx: AppContext = {
   detailCache: new Map(),
   readerEnvelopeCache: new Map(),
   knownIids: new Set(),
-  pointerMovedSinceStarLock: true,
+  get view() { return state.view === "graph" ? graphView : listView; },
   epoch: 0,
   projectEpoch: 0,
   data: null,
@@ -159,25 +162,7 @@ function currentProject(): ProjectRecord | null {
   return findProjectByRef(state.projectId);
 }
 
-function focusWithoutMovingCamera(target: HTMLElement): void {
-  const sky = target.closest<HTMLElement>("#starSky");
-  if (sky) {
-    const viewport = sky.getBoundingClientRect();
-    const box = target.getBoundingClientRect();
-    if (Math.min(box.right, viewport.right) - Math.max(box.left, viewport.left) < 16 ||
-        Math.min(box.bottom, viewport.bottom) - Math.max(box.top, viewport.top) < 16) {
-      return sky.focus({ preventScroll: true });
-    }
-    sky.dataset.restoringFocus = "true";
-  }
-  try {
-    target.focus({ preventScroll: true });
-  } finally {
-    if (sky) delete sky.dataset.restoringFocus;
-  }
-}
-
-function restoreOriginFocus(selector: string | null, fallbackIid?: number | null): void {
+function restoreOriginFocus(iid: number, trigger?: string): void {
   const mainEl = maybeById<HTMLElement>("mainContent");
   if (mainEl && state.projectId != null) {
     const savedScroll = state.scroll[`${state.projectId}:${state.view}`];
@@ -186,28 +171,12 @@ function restoreOriginFocus(selector: string | null, fallbackIid?: number | null
     }
   }
   queueMicrotask(() => {
-    if (selector) {
-      const target = document.querySelector<HTMLElement>(selector);
-      if (target) {
-        focusWithoutMovingCamera(target);
-        return;
-      }
-    }
-    if (fallbackIid != null) {
-      const fallback =
-        state.view === "graph"
-          ? document.querySelector<HTMLElement>(`.star-node[data-iid="${fallbackIid}"]`)
-          : document.querySelector<HTMLElement>(
-              `.record[data-iid="${fallbackIid}"] [data-row-open="${fallbackIid}"]`,
-            );
-      if (fallback) focusWithoutMovingCamera(fallback);
-      else mainEl?.focus({ preventScroll: true });
-    }
+    if (mainEl) ctx.view.restoreFocus(mainEl, { kind: "reader", iid, trigger });
   });
 }
 
 // ── 历史与显式深链优先（显式 ?view=graph / ?issue=N / ?show=N 优先于旧缓存阅读态）──
-function historyPush(leavingSnapshot: AppState | null): void {
+function historyPush(leavingSnapshot: AppState | null, trigger?: string): void {
   try {
     const url = new URL(location.href);
     url.search = "";
@@ -221,7 +190,6 @@ function historyPush(leavingSnapshot: AppState | null): void {
       }
     }
     state.routeQuery = url.search;
-    const trigger = document.activeElement?.getAttribute("data-history-trigger");
     history.replaceState({ ...(leavingSnapshot ?? snapshotState()), trigger }, "");
     history.pushState(snapshotState(), "", url);
   } catch {}
@@ -349,10 +317,7 @@ function clearAllSharedFilters(): void {
 let enterResults = false;
 function focusResult(): void {
   if (!enterResults || document.activeElement !== byId("query")) return;
-  const first = byId("mainContent").querySelector<HTMLElement>(
-    '.record[data-hit="true"] [data-row-open], .star-node, .star-card',
-  );
-  if (first) first.focus();
+  ctx.view.focusFirst(byId("mainContent"));
 }
 
 let queryDebounce: number | undefined;
@@ -428,7 +393,7 @@ async function refreshData(reason: "refresh" | "navigate" | "restore" = "refresh
       const compact = state.starMode !== "issues" && state.starMode !== "path";
       starMap = await api.starMap(projectId, { ...sharedParams, focus, compact }, signal);
     } else if (!graph && !billboard) {
-      const flat = state.flat ?? (sharedParams.action === "impact" || sharedParams.action === "recent");
+      const flat = flatList(state);
       billboard = await api.billboard(projectId, { ...sharedParams, rows: flat ? "flat" : "first" }, signal);
     }
     if (myEpoch !== ctx.epoch) return;
@@ -452,9 +417,9 @@ async function refreshData(reason: "refresh" | "navigate" | "restore" = "refresh
 
     if (graph) {
       clearListActions();
-      renderProjectStarMap(ctx, starMap!.data);
+      graphView.render(ctx, starMap!.data);
     } else if (billboard) {
-      renderBillboard(billboard.data);
+      listView.render(billboardHost, billboard.data);
       if (billboard !== reusable?.billboard) cacheOfflineBillboard(billboard.data);
     }
 
@@ -572,238 +537,24 @@ function mountDynamicFilterControls(data: Pick<BillboardQueryData,
   }
 }
 
-// ── Billboard 层级渲染（纯函数派生自动展开 + 祖先上下文保留 + 手动折叠记忆）──
-function isParentExpandedInBillboard(node: Pick<BillboardNodeDto, "iid" | "autoExpanded">, hasDeepFilter: boolean): boolean {
-  if (hasDeepFilter) {
-    const override = state.filterExpandOverrides[String(node.iid)];
-    if (typeof override === "boolean") return override;
-    return node.autoExpanded || Boolean(state.expanded?.includes(node.iid));
-  }
-  return Boolean(state.expanded?.includes(node.iid));
-}
-
-const actionLabels: Record<DecisionView, string> = {
-  ready: "可推进", impact: "关键阻塞", human: "待决策", recent: "近期变化",
-  blocked: "受阻", uncertain: "待核实", cycle: "依赖环",
+const billboardHost: BillboardHost = {
+  get state() { return state; },
+  get checkedAt() { return ctx.data?.billboard?.resourceState.lastCheckedAt ?? ctx.syncedAt; },
+  get projectPath() { return currentProject()?.path; },
+  dom: ctx.dom,
+  openReader: ctx.openReader,
+  navigate,
+  save,
+  rememberPosition,
+  persistHistory: persistHistorySnapshot,
+  isCurrent: data => ctx.data?.billboard?.data === data,
+  loadRange: loadBoardRange,
+  clearListActions,
+  renderSummary,
+  filtersChanged: onFilterMutated,
+  clearFilters: clearAllSharedFilters,
+  pickProject: openRepositoryDialog,
 };
-
-function showDecision(action: DecisionView | "all"): void {
-  state.query = "";
-  state.flat = undefined;
-  state.filters = defaultFilters();
-  state.filters.action = action;
-  if (action === "impact") state.filters.sort = "impact";
-  if (action === "recent") state.filters.state = "all";
-  onFilterMutated();
-}
-
-function boardText(text: string, cls = ""): HTMLSpanElement {
-  const span = document.createElement("span");
-  span.className = cls;
-  span.textContent = text;
-  return span;
-}
-
-function flatList(data: BillboardQueryData): boolean {
-  return state.flat ?? (data.filters.action === "impact" || data.filters.action === "recent");
-}
-
-function appendHighlight(el: HTMLElement, value: string, needle: string): void {
-  const offset = needle ? value.toLowerCase().indexOf(needle.toLowerCase()) : -1;
-  if (offset < 0) {
-    el.textContent = value;
-    return;
-  }
-  const mark = document.createElement("mark");
-  mark.textContent = value.slice(offset, offset + needle.length);
-  el.append(value.slice(0, offset), mark, value.slice(offset + needle.length));
-}
-
-function goalActivity(node: Pick<BillboardNodeDto, "decision">) {
-  const source = node.decision?.activity;
-  const cutoff = Date.parse(ctx.data?.billboard?.resourceState.lastCheckedAt ?? ctx.syncedAt ?? "");
-  const since = Date.parse(source?.updatedAt ?? "");
-  const days = Math.floor((cutoff - since) / 86_400_000);
-  if (!source || !Number.isFinite(days) || days < 0) return null;
-  const local = (ms: number) => new Date(ms).toLocaleString("zh-CN", {
-    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  }) + " 本地";
-  return {
-    since, cutoff: local(cutoff), source: source.iid,
-    label: days ? `${days} 天未更新` : "24 小时内有更新",
-    evidence: `目标及已收录后代最近更新于 ${local(since)}（#${source.iid}），截至 ${local(cutoff)}`,
-  };
-}
-
-function renderOverview(data: BillboardQueryData): void {
-  clearListActions();
-  const o = data.overview;
-  if (!o) return;
-  const { filters, hasDeepFilter } = data;
-  const section = document.createElement("section");
-  section.id = "boardSummary";
-  section.setAttribute("aria-label", "项目概览");
-  if (o.topBlocker && !hasDeepFilter && filters.status === "open" && filters.action === "all") {
-    const top = o.topBlocker;
-    const lead = createButton("", () => navigate("graph", top.iid), "board-focus");
-    lead.dataset.historyTrigger = "overview";
-    const context = boardText("优先核对", "focus-kicker");
-    if (top.goal) {
-      const progress = (data.rowIndex?.goals ?? data.nodes).find(n => n.iid === top.goal)?.decision?.progress;
-      context.append(boardText(`◆ 目标 #${top.goal}`, "focus-goal"));
-      if (progress) context.append(boardText(`已收录后代中已关闭 ${progress.closed} / ${progress.total}`, "focus-progress"));
-    }
-    if (top.uncertain) context.append(boardText("关系待核实", "board-note"));
-    const title = boardText("", "board-focus-title");
-    title.append(boardText(`#${top.iid}`), " ", top.title);
-    const refs = (ids: number[], count: number) =>
-      ids.map(id => "#" + id).join("、") + (ids.length < count ? ` 等 ${count} 项` : "");
-    const reason = boardText("", "focus-reason");
-    if (top.direct && top.indirect) {
-      reason.append(boardText("直接阻塞 " + refs(top.direct, top.directCount)));
-      if (top.indirect.length) reason.append(boardText("间接影响 " + refs(top.indirect, top.count - top.directCount)));
-    }
-    reason.append(boardText(`去重后共影响 ${top.count} 项未关闭事项`));
-    lead.append(context, title, reason, boardText("查看路径 →", "focus-go"));
-    section.append(lead);
-  }
-  const drawer = document.createElement("details");
-  drawer.className = "project-overview";
-  const headline = document.createElement("summary");
-  const count = boardText(`未关闭 ${o.open} / ${data.totalCount}`);
-  headline.append(boardText(`开放目标 ${o.targets}`), count,
-    boardText(`受阻 ${o.actions.blocked}`, o.actions.blocked ? "board-risk" : ""),
-    boardText(`阻塞其他事项 ${o.actions.impact}`), boardText(`待决策 ${o.actions.human}`));
-  if (o.actions.uncertain) headline.append(boardText(`待核实 ${o.actions.uncertain}`, "board-note"));
-  if (o.actions.cycle) headline.append(boardText(`依赖环 ${o.actions.cycle}`, "board-risk"));
-  headline.append(boardText("项目概览", "overview-toggle"));
-  const line = document.createElement("div");
-  line.className = "board-overview-line";
-  const summary = createButton("恢复项目默认视图", () => showDecision("all"), "board-heading");
-  line.append(summary);
-  drawer.append(headline, boardText("以下分组可重叠。选择分组会重置当前筛选。", "board-help"));
-  const windowEnd = o.recentAnchor?.slice(0,10);
-  const help: Record<DecisionView, string> = {
-    ready: "未关闭、非目标、没有开放子项及已知阻塞。排除关系不完整、冲突和待人工处理的事项。仅供筛选候选工作。",
-    impact: "影响数合并直接和间接影响的未关闭事项。重复路径只计一次，已关闭节点会截断路径。",
-    human: "未关闭且带有 ready-for-human 或 wayfinder:grilling 标签的事项。",
-    recent: windowEnd ? `截至项目最近一次更新（${windowEnd} UTC）的 7 天内，包含已关闭事项。` : "没有可用的更新时间。",
-    blocked: "至少有一项未关闭前置。待核实的关系可能同时存在。",
-    cycle: "处在闭合阻塞路径上的未关闭事项。请先核对关系方向。",
-    uncertain: "关系冲突、前置未收录或关系尚未完整更新。请查证后再开始。",
-  };
-  const actionButton = (action: DecisionView): HTMLButtonElement => {
-    const active = filters.action === action;
-    const btn = createButton(actionLabels[action], () => showDecision(active ? "all" : action), "board-action");
-    btn.dataset.actionFilter = action;
-    btn.append(boardText(String(o.actions[action]), "board-count"));
-    btn.setAttribute("aria-pressed", String(active));
-    btn.title = `切换项目视图并重置筛选。 ${help[action]}`;
-    return btn;
-  };
-  line.append(actionButton("blocked"));
-  if (o.actions.uncertain) line.append(actionButton("uncertain"));
-  if (o.actions.cycle) line.append(actionButton("cycle"));
-  drawer.append(line);
-  const actions = document.createElement("div");
-  actions.className = "board-actions";
-  for (const action of ["ready", "impact", "human", "recent"] as const) actions.append(actionButton(action));
-  drawer.append(actions);
-  section.append(drawer);
-  if (filters.action !== "all") section.append(boardText(help[filters.action], "board-help"));
-  if (o.targets && !hasDeepFilter && filters.status === "open") {
-    const goals = (data.rowIndex?.goals ?? data.nodes.filter(n => n.wayfinderKind === "map" && n.status === "open"))
-      .map(n => ({ node: n, activity: goalActivity(n) }))
-      .sort((a, b) => (a.activity?.since ?? Infinity) - (b.activity?.since ?? Infinity) || a.node.iid - b.node.iid);
-    const oldest = goals[0];
-    if (oldest?.activity) {
-      const panel = document.createElement("details");
-      panel.className = "goal-activity";
-      const heading = document.createElement("summary");
-      heading.append(boardText("目标动态"), boardText(`#${oldest.node.iid} ${oldest.node.title}`, "board-focus-title"),
-        boardText(oldest.activity.label), boardText(`截至 ${oldest.activity.cutoff}`, "goal-cutoff"));
-      heading.title = `按最久未更新排序。 ${oldest.activity.evidence}`;
-      panel.append(heading, boardText("按目标及已收录后代（含已关闭）的最后更新时间排序。每满 24 小时计一天，更新不代表进度。", "board-help"));
-      const list = document.createElement("div");
-      for (const { node, activity } of goals) {
-        const item = createButton("", () => ctx.openReader(node.iid), "goal-item");
-        item.append(boardText(`#${node.iid} ${node.title}`, "board-focus-title"),
-          boardText(activity?.label ?? "更新时间待核实"));
-        if (activity) {
-          item.title = activity.evidence;
-          item.append(boardText(`最近 #${activity.source} · ${new Date(activity.since).toLocaleDateString("zh-CN")}`, "goal-cutoff"));
-        }
-        list.append(item);
-      }
-      panel.append(list);
-      drawer.append(panel);
-    } else {
-      drawer.append(boardText("目标动态 · 更新或同步时间待核实", "board-help"));
-    }
-  }
-  byId("boardIntro").replaceChildren(section);
-
-  const control = document.createElement("div");
-  control.className = "board-control";
-  const roots = data.rootIids.length;
-  const flat = flatList(data);
-  const caption = boardText(flat ? `${data.matchingIids.length} 项` :
-    hasDeepFilter ? `${data.matchingIids.length} 个命中 · ${data.visibleIids.length - data.matchingIids.length} 个祖先` :
-    `${roots} 个根事项`, "board-caption");
-  if (filters.q && !/^#?\d+$|^https?:\/\//i.test(filters.q)) {
-    const narrow = filters.scope === "title";
-    const scope = createButton(narrow ? "搜索全文" : "只看标题", () => {
-      state.filters.scope = narrow ? "all" : "title";
-      onFilterMutated();
-    }, "board-link");
-    control.append(scope);
-  }
-  if (!flat) {
-    const parents = data.rowIndex?.branches ?? data.nodes.filter(n => n.childIids.length > 0);
-    const collapsed = parents.some(n => !isParentExpandedInBillboard(n, hasDeepFilter));
-    if (parents.length) {
-      const expand = createButton(hasDeepFilter ? "展开命中路径" : collapsed ? "全部展开" : "全部折叠", () => {
-        if (hasDeepFilter) state.filterExpandOverrides = {};
-        else state.expanded = parents.some(n => !isParentExpandedInBillboard(n, false)) ? parents.map(n => n.iid) : [];
-        save();
-        renderBillboard(data);
-        byId("expandBoard").focus({ preventScroll: true });
-      }, "board-link");
-      expand.id = "expandBoard";
-      expand.hidden = hasDeepFilter && !collapsed;
-      control.append(expand);
-    }
-  }
-  const toggle = createButton(flat ? "切换层级" : "平铺", () => {
-    state.flat = !flat;
-    state.listLimit = PAGE;
-    if (state.projectId) state.scroll[`${state.projectId}:billboard`] = 0;
-    save();
-    renderSummary();
-    renderBillboard(data);
-    byId<HTMLButtonElement>("toggleFlat").focus({ preventScroll: true });
-  }, "board-link");
-  toggle.id = "toggleFlat";
-  toggle.setAttribute("aria-pressed", String(flat));
-  toggle.title = flat ? "恢复树状层级和手动展开位置" : "平铺命中事项并对全部结果排序";
-  control.append(toggle);
-  const sort = document.createElement("select");
-  sort.className = "board-sort";
-  sort.setAttribute("aria-label", flat ? "排序" : "同级排序");
-  for (const opt of byId<HTMLSelectElement>("fSort").options) sort.add(new Option(opt.text, opt.value));
-  sort.value = filters.sort;
-  sort.onchange = () => {
-    updateFilter(state.filters, "sort", sort.value);
-    onFilterMutated();
-  };
-  control.append(sort);
-  byId("boardTools").replaceChildren(control);
-  if (!hasAnyNonDefaultFilter(state)) {
-    count.replaceWith(byId("resultSummary"), caption);
-  } else if (!flat && !hasDeepFilter) {
-    control.prepend(caption);
-  }
-}
 
 async function loadBoardRange(ids: number[]): Promise<BillboardNodeDto[] | undefined> {
   const previous = ctx.data?.billboard;
@@ -832,296 +583,6 @@ async function loadBoardRange(ids: number[]): Promise<BillboardNodeDto[] | undef
     byId("resultSummary").textContent = "列表范围已变化或读取失败";
     renderErrorState({ ...e, retryable: true });
   }
-}
-
-function renderBillboard(data: BillboardQueryData): void {
-  const root = byId<HTMLElement>("mainContent");
-  root.replaceChildren();
-  renderOverview(data);
-
-  if (data.nodes.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "empty";
-    const link = /^https?:\/\//i.test(data.filters.q);
-    const heading = document.createElement("h2");
-    heading.textContent = "没有匹配的事项";
-    const hint = document.createElement("p");
-    hint.textContent = link
-      ? `链接仅匹配当前项目 ${currentProject()?.path}。请核对仓库、编号和状态。`
-      : data.filters.status === "all"
-        ? "请检查编号或关键词，也可以清除其他筛选条件。"
-        : "其他状态中可能有匹配项。查看全部状态会保留关键词和其他条件。";
-    empty.append(heading, hint);
-    if (link) empty.append(createButton("选择项目", openRepositoryDialog, "small"));
-    if (data.filters.status !== "all") empty.append(createButton("查看全部状态", () => {
-      state.filters.state = "all";
-      onFilterMutated();
-    }, "small"));
-    if (hasAnyNonDefaultFilter(state)) empty.append(createButton("清除条件", clearAllSharedFilters, "small"));
-    root.append(empty);
-    return;
-  }
-
-  mountBillboardRows(root, {
-    state, data, flat: flatList(data),
-    load: loadBoardRange,
-    expanded: node => isParentExpandedInBillboard(node, data.hasDeepFilter),
-    render: (refresh, ...row) => buildBillboardRow(...row, data, refresh),
-    save: () => { rememberPosition(); persistHistorySnapshot(); },
-  });
-
-  if (state.projectId != null) {
-    const savedTop = state.scroll[`${state.projectId}:${state.view}`];
-    if (typeof savedTop === "number") {
-      root.scrollTop = savedTop;
-    }
-  }
-}
-
-function buildBillboardRow(
-  node: BillboardNodeDto,
-  visualDepth: number,
-  hasChildren: boolean,
-  expanded: boolean,
-  data: BillboardQueryData,
-  refresh: () => void,
-): HTMLElement {
-  const row = document.createElement("article");
-  row.className =
-    "record" +
-    (state.selected === node.iid ? " selected" : "") +
-    (node.isAncestorContext && !node.isHit ? " is-ancestor-context" : "");
-  row.dataset.iid = String(node.iid);
-  row.dataset.hit = String(node.isHit);
-  row.dataset.ancestorContext = String(node.isAncestorContext && !node.isHit);
-  row.dataset.depth = String(visualDepth);
-
-  const indent = document.createElement("div");
-  indent.className = "record-indent";
-  if (visualDepth > 0) {
-    indent.style.paddingLeft = `${Math.min(72, visualDepth * 18)}px`;
-  }
-
-  if (hasChildren) {
-    const expBtn = document.createElement("button");
-    expBtn.type = "button";
-    expBtn.dataset.slot = "button";
-    expBtn.className = "record-expand-btn";
-    expBtn.dataset.toggleExpand = String(node.iid);
-    expBtn.setAttribute("aria-expanded", String(expanded));
-    expBtn.setAttribute("aria-label", `${expanded ? "折叠" : "展开"} #${node.iid} 子项`);
-    expBtn.textContent = expanded ? "▾" : "▸";
-    expBtn.onclick = (ev) => {
-      ev.stopPropagation();
-      if (data.hasDeepFilter) {
-        state.filterExpandOverrides[String(node.iid)] = !expanded;
-      } else {
-        const manual = new Set(state.expanded ?? []);
-        if (expanded) manual.delete(node.iid);
-        else manual.add(node.iid);
-        state.expanded = [...manual];
-      }
-      refresh();
-      const toggleAll = maybeById<HTMLButtonElement>("expandBoard");
-      if (toggleAll) {
-        const collapsed = (data.rowIndex?.branches ?? data.nodes).some(n =>
-          n.childIids.length > 0 && !isParentExpandedInBillboard(n, data.hasDeepFilter));
-        toggleAll.hidden = data.hasDeepFilter && !collapsed;
-        if (!data.hasDeepFilter) toggleAll.textContent = collapsed ? "全部展开" : "全部折叠";
-      }
-      rememberPosition();
-      document.querySelector<HTMLElement>(`[data-toggle-expand="${node.iid}"]`)?.focus({preventScroll:true});
-    };
-    indent.append(expBtn);
-  } else {
-    const spacer = document.createElement("span");
-    spacer.className = "record-expand-spacer";
-    indent.append(spacer);
-  }
-
-  const dot = document.createElement("span");
-  dot.className = `record-status-dot${node.status === "closed" ? " is-closed" : ""}`;
-  dot.title = node.status === "closed" ? "已关闭" : "未关闭";
-  dot.setAttribute("aria-label", dot.title);
-  dot.setAttribute("role", "img");
-  dot.textContent = node.status === "closed" ? "✓" : "○";
-
-  const main = document.createElement("div");
-  main.className = "record-main";
-
-  const head = document.createElement("div");
-  head.className = "record-head";
-
-  const iidSpan = document.createElement("span");
-  iidSpan.className = "record-iid";
-  iidSpan.textContent = `#${node.iid}`;
-
-  const titleTextSpan = document.createElement("span");
-  titleTextSpan.className = "record-title-copy";
-  appendHighlight(titleTextSpan, node.title, node.match?.source === "标题" ? data.filters.q : "");
-
-  const titleBtn = document.createElement("button");
-  titleBtn.type = "button";
-  titleBtn.dataset.slot = "button";
-  titleBtn.className = "record-open-btn title";
-  titleBtn.dataset.rowOpen = String(node.iid);
-  titleBtn.append(iidSpan, document.createTextNode(" "), titleTextSpan);
-  titleBtn.onclick = (ev) => {
-    ev.stopPropagation();
-    if (!titleBtn.isConnected || ctx.data?.billboard?.data !== data) return;
-    void openReader(ctx, node.iid, {
-      mode: "preview",
-      returnFocusSelector: `.record[data-iid="${node.iid}"] [data-row-open="${node.iid}"]`,
-    });
-  };
-
-  head.append(titleBtn);
-
-  if (node.isAncestorContext && !node.isHit) {
-    const ctxBadge = document.createElement("span");
-    ctxBadge.className = "ancestor-pill";
-    ctxBadge.textContent = "上下文父项";
-    head.append(ctxBadge);
-  }
-
-  const meta = document.createElement("div");
-  meta.className = "record-meta metadata";
-
-  const statusBadge = document.createElement("span");
-  statusBadge.className = `badge wf-status-pill is-${node.status}`;
-  statusBadge.textContent = node.status === "closed" ? "已关闭" : "未关闭";
-  if (node.status === "closed" || data.filters.status === "all" || !node.isHit) meta.append(statusBadge);
-
-  if (node.openBlockerIids.length > 0) {
-    const blkGroup = document.createElement("span");
-    blkGroup.className = "nav-inline-blockers";
-    const verb = document.createElement("span");
-    verb.className = "nav-blocker-verb";
-    verb.textContent = "blocked by";
-    blkGroup.append(verb);
-
-    for (const bIid of node.openBlockerIids) {
-      const bBtn = document.createElement("button");
-      bBtn.type = "button";
-      bBtn.dataset.slot = "button";
-      bBtn.className = "rel-iid-pill is-blockedBy";
-      bBtn.dataset.rowBlocker = String(bIid);
-      bBtn.textContent = `#${bIid}`;
-      bBtn.onclick = (ev) => {
-        ev.stopPropagation();
-        void openReader(ctx, bIid, {
-          mode: "preview",
-          preferredNavGroup: "blocks",
-          returnFocusSelector: `.record[data-iid="${node.iid}"] [data-row-blocker="${bIid}"]`,
-        });
-      };
-      blkGroup.append(bBtn);
-    }
-    meta.append(blkGroup);
-  }
-
-  for (const unk of node.unknownBlockers) {
-    const unkBadge = document.createElement("span");
-    unkBadge.className = "rel-iid-unknown";
-    unkBadge.title = unk.evidence;
-    unkBadge.textContent = `blocked by #${unk.displayNumber}（未收录 / 状态未知）· ${unk.projectLocator}`;
-    meta.append(unkBadge);
-  }
-
-  if (node.conflicts.length > 0) {
-    const cBadge = document.createElement("span");
-    cBadge.className = "rel-iid-unknown";
-    cBadge.dataset.rowConflict = String(node.iid);
-    cBadge.textContent = `关系冲突 ×${node.conflicts.length}`;
-    meta.append(cBadge);
-  }
-
-  const d = node.decision;
-  if (d?.ready) meta.append(boardText("可推进", "board-ready"));
-  if (d?.human) meta.append(boardText("待决策", "board-note"));
-  if (d?.cycle) meta.append(boardText("依赖环", "board-risk"));
-  if (d?.uncertain && !node.conflicts.length && !node.unknownBlockers.length) {
-    meta.append(boardText("关系待核实", "board-note"));
-  }
-  if (data.hasNativeWorkflow && node.workflowStatus) {
-    const wf = document.createElement("span");
-    wf.className = "wf-workflow-pill";
-    wf.textContent = node.workflowStatus;
-    meta.append(wf);
-  }
-
-  for (const tag of node.tags) {
-    meta.append(createTagBadge(tag));
-  }
-  if (node.owner || data.filters.owner === "none") {
-    meta.append(boardText(node.owner && node.owner !== "未分配" ? `@${node.owner}` : "未分配", "board-owner"));
-  }
-  if (data.filters.map === "none") meta.append(boardText("无所属Map", "board-owner"));
-  if (node.wayfinderKind === "map" && node.status === "open") {
-    const activity = goalActivity(node);
-    if (activity) {
-      meta.append(boardText(activity.label, "board-owner"));
-      const link = createButton(`最近 #${activity.source}`,
-        () => ctx.openReader(activity.source), "board-link goal-source");
-      link.title = activity.evidence;
-      link.setAttribute("aria-label", `${link.textContent}。 ${activity.evidence}`);
-      meta.append(link);
-    } else meta.append(boardText("更新时间待核实", "board-note"));
-  }
-  if (flatList(data)) {
-    if (d?.map) meta.append(createButton(`所属目标 #${d.map}`, () => ctx.openReader(d.map!), "board-link"));
-    if (node.updatedAt) meta.append(boardText(`${node.wayfinderKind === "map" ? "目标本身" : ""}更新于 ${node.updatedAt.slice(0,10)}`, "board-owner"));
-  }
-
-  main.append(head);
-  if (meta.childElementCount) main.append(meta);
-  if (node.match && !["标题", "编号"].includes(node.match.source)) {
-    const excerpt = boardText("", "board-excerpt");
-    const detail = boardText("");
-    appendHighlight(detail, node.match.excerpt, data.filters.q);
-    excerpt.append(boardText(`${node.match.source}命中`), detail);
-    main.append(excerpt);
-  }
-  const progress = d?.progress;
-  if (progress) {
-    const stats = document.createElement("div");
-    stats.className = "board-progress";
-    const bar = document.createElement("progress");
-    bar.max = progress.total;
-    bar.value = progress.closed;
-    bar.setAttribute("aria-label", `#${node.iid} 后代中已关闭比例`);
-    stats.append(bar, boardText(`${progress.closed} / ${progress.total} 已关闭`));
-    if (progress.blocked) stats.append(boardText(`${progress.blocked} 受阻`, "board-risk"));
-    if (progress.ready) stats.append(boardText(`${progress.ready} 可推进`, "board-ready"));
-    const top = d?.topBlocker;
-    if (top) {
-      const jump = createButton(`主要阻塞 #${top.iid}`, () => navigate("graph", top.iid), "board-link");
-      jump.dataset.historyTrigger = `blocker-${node.iid}`;
-      jump.title = `${top.title} · 影响 ${top.count} 项`;
-      stats.append(jump);
-    }
-    main.append(stats);
-  }
-  const locate = createButton(d?.impact ? `影响 ${d.impact} 项 →` : "星图",
-    () => navigate("graph", node.iid), "board-locate");
-  locate.dataset.locate = String(node.iid);
-  locate.dataset.historyTrigger = `locate-${node.iid}`;
-  locate.setAttribute("aria-label", `在星图中定位 #${node.iid}`);
-  locate.title = `在星图中查看 #${node.iid} 的归属和依赖路径`;
-  row.append(indent, dot, main, locate);
-
-  // 点击整行空白区域同样打开右侧预览（不篡改列表网址）
-  row.onclick = (ev) => {
-    if (!row.isConnected || ctx.data?.billboard?.data !== data) return;
-    const target = ev.target as HTMLElement | null;
-    if (target?.closest("button, a, input, select, summary")) return;
-    void openReader(ctx, node.iid, {
-      mode: "preview",
-      returnFocusSelector: `.record[data-iid="${node.iid}"] [data-row-open="${node.iid}"]`,
-    });
-  };
-
-  return row;
 }
 
 // ── 头部、摘要与芯片渲染 ──
@@ -1192,7 +653,7 @@ function renderSummary(): void {
   }
   const hitCount = bb.matchingIids.length;
   const contextExtra = bb.visibleIids.length - hitCount;
-  const flat = flatList(bb);
+  const flat = flatList(state);
   const ctxNote = state.view === "billboard" && contextExtra > 0 && !flat ? ` · 另有 ${contextExtra} 个祖先` : "";
   const stale = ctx.offline ? " · 离线快照" : "";
   summary.textContent = `命中 ${hitCount} / ${bb.totalCount} 条${ctxNote}${stale}`;
@@ -1685,21 +1146,16 @@ function rememberPosition(): void {
   save();
 }
 
-function navigate(view: CanonicalView, id?: number): void {
+function navigate(view: CanonicalView, id?: number, trigger?: string): void {
   rememberPosition();
   const leaving = snapshotState();
   state.view = view;
-  if (id != null) {
-    state.selected = id;
-    state.activeStarIid = id;
-    state.starFocusIid = id;
-    state.starMode = "path";
-  }
+  if (view === "graph" && id != null) graphView.locate(state, id);
   if (state.reader?.mode === "full" || (view === "graph" && id != null)) {
     state.reader = null;
   }
   syncReaderDialogPresentation(ctx);
-  historyPush(leaving);
+  historyPush(leaving, trigger);
   render();
   if (state.projectId) showPendingQuery();
   if (view === "graph" && state.projectId) ctx.dom.mainContent?.focus({ preventScroll: true });
@@ -2026,12 +1482,12 @@ function hubConnectionCard(connection: HubConnectionCard): HTMLElement {
         window.open(entry, "_blank", "noopener,noreferrer");
       }, "small"));
     } else {
-      card.append(boardText("直连后端未运行，请先从本机启动。"));
+      card.append(textSpan("直连后端未运行，请先从本机启动。"));
     }
     return card;
   }
   if (connection.connectionId !== connectionId) {
-    const status = boardText("");
+    const status = textSpan("");
     status.setAttribute("role", "status");
     const action = createButton(connection.running ? "切换" : "启动并切换", async () => {
       action.disabled = true;
@@ -2339,16 +1795,7 @@ function wireEvents(): void {
     const previous = document.activeElement;
     void refreshData("restore").then(() => {
       if (epoch !== ctx.projectEpoch || state.reader || document.activeElement !== previous) return;
-      const source = trigger && document.querySelector<HTMLElement>(`[data-history-trigger="${CSS.escape(trigger)}"]`);
-      if (source) return source.focus({ preventScroll: true });
-      if (state.view === "graph") {
-        const sky = maybeById("starSky");
-        const active = sky?.querySelector<HTMLElement>(".is-active, .star-card");
-        if (active) return focusWithoutMovingCamera(active);
-        if (sky) return sky.focus({ preventScroll: true });
-      }
-      restoreOriginFocus(null, state.selected);
-      ctx.dom.mainContent?.focus({ preventScroll: true });
+      ctx.view.restoreFocus(byId("mainContent"), { kind: "history", iid: state.selected, trigger });
     });
     armSync();
   });
@@ -2498,7 +1945,7 @@ function renderOfflineSnapshot(): boolean {
   document.body.dataset.offlineSnapshot = "1";
   mountDynamicFilterControls(cached.data);
   render();
-  renderBillboard(cached.data);
+  listView.render(billboardHost, cached.data);
   // Only the unfiltered open list is cached. No network-backed action can target a stale identity.
   byId<HTMLElement>("projectFilters").inert = true;
   byId<HTMLElement>("footer").inert = true;

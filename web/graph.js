@@ -69,7 +69,48 @@ function drawEdges(edges, layout) {
     svg.append(overpasses);
     return { svg, lines };
 }
-export function renderProjectStarMap(ctx, data) {
+let pointerMovedSinceStarLock = true;
+function preservePosition(action) {
+    const sky = document.getElementById("starSky");
+    if (sky)
+        sky.dataset.restoringFocus = "true";
+    try {
+        action();
+    }
+    finally {
+        if (sky)
+            delete sky.dataset.restoringFocus;
+    }
+}
+export const graph = {
+    render: renderProjectStarMap,
+    preservePosition,
+    locate(state, iid) {
+        state.selected = state.activeStarIid = state.starFocusIid = iid;
+        state.starMode = "path";
+    },
+    focusFirst(root) {
+        root.querySelector(".star-node, .star-card")?.focus();
+    },
+    restoreFocus(root, { kind, iid }) {
+        pointerMovedSinceStarLock = false;
+        const sky = root.querySelector("#starSky");
+        const target = kind === "history"
+            ? sky?.querySelector(".is-active, .star-card") ?? sky
+            : sky?.querySelector(`.atlas-issue[data-iid="${iid}"]`) ??
+                root.querySelector(`[data-hud-open="${iid}"]`);
+        if (target && sky?.contains(target)) {
+            const viewport = sky.getBoundingClientRect();
+            const box = target.getBoundingClientRect();
+            if (Math.min(box.right, viewport.right) - Math.max(box.left, viewport.left) < 16 ||
+                Math.min(box.bottom, viewport.bottom) - Math.max(box.top, viewport.top) < 16) {
+                return sky.focus({ preventScroll: true });
+            }
+        }
+        preservePosition(() => (target ?? root).focus({ preventScroll: true }));
+    },
+};
+function renderProjectStarMap(ctx, data) {
     const root = ctx.dom.mainContent;
     if (!root)
         return;
@@ -113,7 +154,7 @@ export function renderProjectStarMap(ctx, data) {
         state.starFocusIid = next === "path" ? id : null;
         state.activeStarIid = id;
         state.selected = id;
-        ctx.pointerMovedSinceStarLock = false;
+        pointerMovedSinceStarLock = false;
         ctx.save();
         ctx.persistHistory();
         if ((data.groups && next !== "goals") || (data.focusIid !== null && state.starFocusIid !== data.focusIid) ||
@@ -267,14 +308,9 @@ export function renderProjectStarMap(ctx, data) {
     const preview = (n) => {
         state.activeStarIid = n.iid;
         state.selected = n.iid;
-        ctx.pointerMovedSinceStarLock = false;
+        pointerMovedSinceStarLock = false;
         ctx.save();
-        void ctx.openReader(n.iid, {
-            mode: "preview",
-            returnFocusSelector: buttons.has(n.iid)
-                ? `#starStage [data-iid="${n.iid}"]`
-                : `[data-hud-open="${n.iid}"]`,
-        });
+        ctx.openReader(n.iid);
     };
     function showProof(n, compare = false) {
         const edges = path
@@ -538,11 +574,11 @@ export function renderProjectStarMap(ctx, data) {
             showDetails(n, true);
         };
         b.onpointerenter = () => {
-            if (ctx.pointerMovedSinceStarLock)
+            if (pointerMovedSinceStarLock)
                 inspect();
         };
         b.onpointermove = ev => {
-            if (!ctx.pointerMovedSinceStarLock && (ev.movementX || ev.movementY))
+            if (!pointerMovedSinceStarLock && (ev.movementX || ev.movementY))
                 inspect();
         };
         b.onpointerleave = endInspection;
@@ -656,7 +692,7 @@ export function renderProjectStarMap(ctx, data) {
         zoomAt(ev.deltaY < 0 ? 1.15 : 1 / 1.15, ev.clientX - r.left, ev.clientY - r.top);
     };
     sky.onkeydown = (ev) => {
-        ctx.pointerMovedSinceStarLock = true;
+        pointerMovedSinceStarLock = true;
         const step = 70;
         if (ev.key === "ArrowLeft")
             camera.x += step;
@@ -684,7 +720,7 @@ export function renderProjectStarMap(ctx, data) {
     };
     sky.onpointermove = (ev) => {
         if (ev.movementX || ev.movementY)
-            ctx.pointerMovedSinceStarLock = true;
+            pointerMovedSinceStarLock = true;
         if (!drag || ev.pointerId !== drag.id)
             return;
         const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
@@ -707,7 +743,7 @@ export function renderProjectStarMap(ctx, data) {
         if (sky.dataset.restoringFocus === "true")
             return;
         if (!sky.matches(":focus-within") ||
-            (!ev.target.matches(":focus-visible") && ctx.pointerMovedSinceStarLock) ||
+            (!ev.target.matches(":focus-visible") && pointerMovedSinceStarLock) ||
             ev.target === sky)
             return;
         const rect = ev.target.getBoundingClientRect();
@@ -725,7 +761,7 @@ export function renderProjectStarMap(ctx, data) {
         }
     });
     function focusNode(id) {
-        ctx.pointerMovedSinceStarLock = false;
+        pointerMovedSinceStarLock = false;
         const box = positions.get(id);
         if (box && !buttons.has(id)) {
             camera.x = sky.clientWidth / 2 - box.x * camera.z;

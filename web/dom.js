@@ -329,3 +329,9 @@ export function renderSafeMarkdown(rawBody, knownIids) {
     }
     return blocks.join("\n");
 }
+export function textSpan(text, cls = "") {
+    const span = document.createElement("span");
+    span.className = cls;
+    span.textContent = text;
+    return span;
+}

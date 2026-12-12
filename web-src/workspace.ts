@@ -1,4 +1,4 @@
-import type { AppState, CanonicalView, Filters, FilterSelectKey, SharedIssueFilterInput } from "./types.js";
+import type { AppState, CanonicalView, DecisionView, Filters, FilterSelectKey, SharedIssueFilterInput } from "./types.js";
 
 export const PAGE = 100;
 
@@ -117,4 +117,13 @@ export function restoreWorkspace(saved: Partial<AppState>): AppState {
     filterExpandOverrides: saved.filterExpandOverrides ?? {},
     listLimit: Number.isSafeInteger(limit) && limit >= PAGE ? limit : PAGE,
   };
+}
+
+export const actionLabels: Record<DecisionView, string> = {
+  ready: "可推进", impact: "关键阻塞", human: "待决策", recent: "近期变化",
+  blocked: "受阻", uncertain: "待核实", cycle: "依赖环",
+};
+
+export function flatList({ flat, filters }: AppState): boolean {
+  return flat ?? (filters.action === "impact" || filters.action === "recent");
 }

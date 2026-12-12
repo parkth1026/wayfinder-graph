@@ -169,7 +169,7 @@ export interface ReaderState {
   trail: ReaderTrailEntry[];
   nav: IssueNavViewState;
   originView: CanonicalView;
-  returnFocusSelector: string | null;
+  originTrigger?: string;
   scrollTop: number;
   target: number;
   includeComments: boolean;
@@ -217,6 +217,7 @@ export interface LoadedData {
 
 export interface ReaderOpenOptions {
   mode?: ReaderMode;
+  originTrigger?: string;
   returnFocusSelector?: string | null;
   preferredNavGroup?: IssueNavGroupKey | null;
   pushTrail?: boolean;
@@ -239,7 +240,7 @@ export interface AppContext {
   detailCache: Map<string, { detail: IssueDetail; syncKey: string | null }>;
   readerEnvelopeCache: Map<string, QueryEnvelope<IssueReaderQueryData>>;
   knownIids: Set<number>;
-  pointerMovedSinceStarLock: boolean;
+  readonly view: ViewInteraction;
   epoch: number;
   projectEpoch: number;
   lastSyncError?: ContextError | null;
@@ -251,9 +252,45 @@ export interface AppContext {
   save(): void;
   persistHistory(): void;
   rememberPosition(): void;
-  navigate(view: CanonicalView, id?: number): void;
+  navigate(view: CanonicalView, id?: number, trigger?: string): void;
   openReader(iid: number, options?: ReaderOpenOptions): void;
   refreshWorkspace(): Promise<void>;
-  restoreOriginFocus(selector: string | null, fallbackIid?: number | null): void;
+  restoreOriginFocus(iid: number, trigger?: string): void;
   reportError(error: unknown): void;
+}
+
+// A trigger is an opaque, serializable key owned by the originating view.
+export interface ViewFocus {
+  kind: "reader" | "history";
+  iid: number | null;
+  trigger?: string;
+}
+
+export interface ViewInteraction {
+  preservePosition?(action: () => void): void;
+  focusFirst(root: HTMLElement): void;
+  restoreFocus(root: HTMLElement, target: ViewFocus): void;
+}
+
+export interface ProjectView<Data, Host> extends ViewInteraction {
+  render(host: Host, data: Data): void;
+}
+
+export type GraphHost = Pick<AppContext, "state" | "dom" | "openReader" | "save" | "persistHistory" | "refreshWorkspace">;
+
+export interface GraphView extends ProjectView<ProjectStarMapData, GraphHost> {
+  locate(state: AppState, iid: number): void;
+}
+
+export interface BillboardHost extends Pick<AppContext,
+  "state" | "dom" | "openReader" | "navigate" | "save" | "persistHistory" | "rememberPosition"> {
+  readonly checkedAt: string | null;
+  readonly projectPath: string | undefined;
+  isCurrent(data: BillboardQueryData): boolean;
+  loadRange(ids: number[]): Promise<BillboardQueryData["nodes"] | undefined>;
+  clearListActions(): void;
+  renderSummary(): void;
+  filtersChanged(): void;
+  clearFilters(): void;
+  pickProject(): void;
 }

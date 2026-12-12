@@ -376,3 +376,10 @@ export function renderSafeMarkdown(rawBody: string, knownIids?: ReadonlySet<numb
   }
   return blocks.join("\n");
 }
+
+export function textSpan(text: string, cls = ""): HTMLSpanElement {
+  const span = document.createElement("span");
+  span.className = cls;
+  span.textContent = text;
+  return span;
+}
