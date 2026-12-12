@@ -304,97 +304,109 @@ try {
         // 完整 GitLab 202 单快照：先放大星图并拖动位置，记录 #125 的缩放、平移与屏幕坐标，再走 #125 -> (+8 展开) #128 -> #120 -> 逐层关回星图
         await page.locator('[data-star-zoom="in"]').click();
         await page.locator('[data-star-zoom="in"]').click();
-        const skyBox = await page.locator("#starSky").boundingBox();
-        await page.mouse.move(skyBox.x + 180, skyBox.y + 180);
+        const sky = page.locator("#starSky");
+        const skyBox = await sky.boundingBox();
+        const initialPan = await sky.evaluate(node => [Number(node.dataset.panX), Number(node.dataset.panY)]);
+        const star = page.locator('.star-node[data-iid="125"]');
+        const box = await star.boundingBox();
+        // 把节点拖入画布并偏离中心。若返回时强制居中，原坐标断言必须失败。
+        const dx = skyBox.x + skyBox.width * 0.45 - (box.x + box.width / 2);
+        const dy = skyBox.y + skyBox.height * 0.55 - (box.y + box.height / 2);
+        const cx = skyBox.x + skyBox.width / 2;
+        const cy = skyBox.y + skyBox.height / 2;
+        await page.mouse.move(cx - dx / 2, cy - dy / 2);
         await page.mouse.down();
-        await page.mouse.move(skyBox.x + 235, skyBox.y + 145, { steps: 5 });
+        await page.mouse.move(cx + dx / 2, cy + dy / 2, { steps: 5 });
         await page.mouse.up();
 
-        const beforeStar = await page.evaluate(() => {
+        const readStar = () => star.evaluate((node) => {
           const sky = document.querySelector("#starSky");
-          const n125 = document.querySelector('.star-node[data-iid="125"]');
-          const rect = n125.getBoundingClientRect();
+          const frame = sky.getBoundingClientRect();
+          const rect = node.getBoundingClientRect();
+          const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
           return {
-            zoomText: document.querySelector("#starZoomLabel")?.textContent,
-            zoom: sky?.getAttribute("data-zoom"),
-            panX: sky?.getAttribute("data-pan-x"),
-            panY: sky?.getAttribute("data-pan-y"),
+            zoomText: document.querySelector("#starZoomLabel").textContent,
+            zoom: sky.dataset.zoom,
+            panX: sky.dataset.panX,
+            panY: sky.dataset.panY,
             x: Math.round(rect.left),
             y: Math.round(rect.top),
-          };
-        });
-
-        await page.locator('.star-node[data-iid="125"]').evaluate((el) => el.click());
-        await page.waitForFunction(() =>
-          document.querySelector("#readerTitle")?.textContent?.includes("#125"),
-        );
-
-        // 展开 #125 的 blocked by +8，点最后一个 #128，再点 blocks #120
-        await page.locator("[data-expand-header-blocked-by]").click();
-        await page.waitForSelector('[data-header-blocker="128"]');
-        await page.locator('[data-header-blocker="128"]').click();
-        await page.waitForFunction(() =>
-          document.querySelector("#readerTitle")?.textContent?.includes("#128"),
-        );
-        await page.locator('[data-header-blocks="120"]').click();
-        await page.waitForFunction(() =>
-          document.querySelector("#readerTitle")?.textContent?.includes("#120"),
-        );
-
-        // 第 1 层退栈：#120 -> #128
-        await page.keyboard.press("Escape");
-        await page.waitForFunction(() =>
-          document.querySelector("#readerTitle")?.textContent?.includes("#128"),
-        );
-        check(
-          await page.evaluate(
-            () => document.activeElement?.getAttribute("data-header-blocks") === "120",
-          ),
-          "closing #120 returns focus to blocks #120 on #128",
-        );
-
-        // 第 2 层退栈：#128 -> #125（10 个上游单号保持展开，焦点回到 #128）
-        await page.keyboard.press("Escape");
-        await page.waitForFunction(() =>
-          document.querySelector("#readerTitle")?.textContent?.includes("#125"),
-        );
-        check(
-          (await page.locator('[data-header-blocker="128"]').count()) === 1 &&
-            (await page.evaluate(
-              () => document.activeElement?.getAttribute("data-header-blocker") === "128",
-            )),
-          "closing #128 keeps #125 blocked by expanded and focuses #128",
-        );
-
-        // 第 3 层退栈：#125 -> 项目星图（精确恢复缩放、平移、#125 屏幕坐标与锁定高亮）
-        await page.keyboard.press("Escape");
-        await page.waitForSelector("#reader[open]", { state: "hidden" });
-
-        const afterStar = await page.evaluate(() => {
-          const sky = document.querySelector("#starSky");
-          const n125 = document.querySelector('.star-node[data-iid="125"]');
-          const rect = n125.getBoundingClientRect();
-          return {
-            zoomText: document.querySelector("#starZoomLabel")?.textContent,
-            zoom: sky?.getAttribute("data-zoom"),
-            panX: sky?.getAttribute("data-pan-x"),
-            panY: sky?.getAttribute("data-pan-y"),
-            x: Math.round(rect.left),
-            y: Math.round(rect.top),
-            active125: n125.getAttribute("data-active") === "true",
+            visible: rect.left >= frame.left && rect.right <= frame.right &&
+              rect.top >= frame.top && rect.bottom <= frame.bottom && node.contains(hit),
+            active125: node.dataset.active === "true",
             hudText: document.querySelector("#starHud")?.textContent ?? "",
             focusedIid: document.activeElement?.getAttribute("data-iid"),
+            focusVisible: node.matches(":focus-visible"),
           };
         });
 
-        assert.equal(afterStar.zoomText, beforeStar.zoomText, "star-map zoom readout preserved");
-        assert.equal(afterStar.zoom, beforeStar.zoom, "star-map zoom factor preserved");
-        assert.equal(afterStar.panX, beforeStar.panX, "star-map panX preserved");
-        assert.equal(afterStar.panY, beforeStar.panY, "star-map panY preserved");
-        assert.equal(afterStar.x, beforeStar.x, "#125 screen X preserved");
-        assert.equal(afterStar.y, beforeStar.y, "#125 screen Y preserved");
-        check(afterStar.active125 && afterStar.hudText.includes("#125"), "#125 remains active in star-map HUD");
-        check(afterStar.focusedIid === "125", "#125 star node regains keyboard focus");
+        // 鼠标点开后用 Esc 逐层返回；再从恢复的键盘焦点按 Enter 打开，逐层点击关闭。
+        for (const openBy of ["mouse", "keyboard"]) {
+          const beforeStar = await readStar();
+          check(beforeStar.visible, "#125 must be visible and clickable before preview");
+          check(Number(beforeStar.zoom) > 1, "start at a zoomed-in view");
+          check(Math.abs(Number(beforeStar.panX) - initialPan[0]) > 1 &&
+            Math.abs(Number(beforeStar.panY) - initialPan[1]) > 1, "drag must change both pan coordinates");
+          const back = () => openBy === "mouse" ? page.keyboard.press("Escape") : page.locator("#readerClose").click();
+          if (openBy === "mouse") await star.click();
+          else await page.keyboard.press("Enter");
+          await page.waitForFunction(() =>
+            document.querySelector("#readerTitle")?.textContent?.includes("#125"),
+          );
+
+          // 展开 #125 的 blocked by +8，点最后一个 #128，再点 blocks #120
+          await page.locator("[data-expand-header-blocked-by]").click();
+          await page.waitForSelector('[data-header-blocker="128"]');
+          await page.locator('[data-header-blocker="128"]').click();
+          await page.waitForFunction(() =>
+            document.querySelector("#readerTitle")?.textContent?.includes("#128"),
+          );
+          await page.locator('[data-header-blocks="120"]').click();
+          await page.waitForFunction(() =>
+            document.querySelector("#readerTitle")?.textContent?.includes("#120"),
+          );
+
+          // 第 1 层退栈：#120 -> #128
+          await back();
+          await page.waitForFunction(() =>
+            document.querySelector("#readerTitle")?.textContent?.includes("#128"),
+          );
+          check(
+            await page.evaluate(
+              () => document.activeElement?.getAttribute("data-header-blocks") === "120",
+            ),
+            "closing #120 returns focus to blocks #120 on #128",
+          );
+
+          // 第 2 层退栈：#128 -> #125（10 个上游单号保持展开，焦点回到 #128）
+          await back();
+          await page.waitForFunction(() =>
+            document.querySelector("#readerTitle")?.textContent?.includes("#125"),
+          );
+          check(
+            (await page.locator('[data-header-blocker="128"]').count()) === 1 &&
+              (await page.evaluate(
+                () => document.activeElement?.getAttribute("data-header-blocker") === "128",
+              )),
+            "closing #128 keeps #125 blocked by expanded and focuses #128",
+          );
+
+          // 第 3 层退栈：#125 -> 项目星图（精确恢复缩放、平移、#125 屏幕坐标与锁定高亮）
+          await back();
+          await page.waitForSelector("#reader[open]", { state: "hidden" });
+
+          const afterStar = await readStar();
+          assert.equal(afterStar.zoomText, beforeStar.zoomText, "star-map zoom readout preserved");
+          assert.equal(afterStar.zoom, beforeStar.zoom, "star-map zoom factor preserved");
+          assert.equal(afterStar.panX, beforeStar.panX, "star-map panX preserved");
+          assert.equal(afterStar.panY, beforeStar.panY, "star-map panY preserved");
+          assert.equal(afterStar.x, beforeStar.x, "#125 screen X preserved");
+          assert.equal(afterStar.y, beforeStar.y, "#125 screen Y preserved");
+          check(afterStar.active125 && afterStar.hudText.includes("#125"), "#125 remains active in star-map HUD");
+          check(afterStar.focusedIid === "125", "#125 star node regains keyboard focus");
+          check(afterStar.visible, "#125 remains visible and clickable after return");
+          if (openBy === "mouse") check(afterStar.focusVisible, "Escape restores visible keyboard focus on #125");
+        }
       }
 
       // 4. 原生工作流可见性、5 类分诊色卡区分度、冲突诊断、未收录阻塞、以及 U5 草稿/unknown 写入屏障 E2E
