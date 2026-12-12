@@ -1,0 +1,168 @@
+import { byId, createButton, errorText } from "./dom.js";
+import { openReader } from "./reader.js";
+import type { AppContext, OperationRecord, ProjectRecord } from "./types.js";
+
+export function wireCreate(ctx: AppContext, openRepositoryDialog: () => void, currentProject: () => ProjectRecord | null) {
+  const dialog = byId<HTMLDialogElement>("createIssueDialog");
+  const feedback = byId<HTMLElement>("createIssueFeedback");
+  const draftList = byId<HTMLElement>("createDraftList");
+  const policy = byId<HTMLElement>("createIssuePolicy");
+  const titleInput = byId<HTMLInputElement>("createIssueTitleInput");
+  const bodyInput = byId<HTMLTextAreaElement>("createIssueBodyInput");
+  const publish = byId<HTMLButtonElement>("submitCreateIssue");
+  const saveDraft = byId<HTMLButtonElement>("saveCreateIssueDraft");
+  let draftId: string | null = null;
+  let writing = false;
+  let formEpoch = -1;
+  let trusted = false;
+  let permit = false;
+  let requestId = crypto.randomUUID();
+  let awaitingReceipt: { operationId?: string; clientRequestId?: string } | null = null;
+  let loadSequence = 0;
+
+  function lockForm(): void {
+    publish.disabled = writing || !permit || !trusted;
+    saveDraft.disabled = writing || !trusted;
+    titleInput.disabled = bodyInput.disabled = writing;
+    draftList.inert = writing;
+  }
+
+  async function applyReceipt(op: OperationRecord): Promise<void> {
+    const epoch = formEpoch;
+    awaitingReceipt = null;
+    if (op.dispatchState === "draft") {
+      draftId = op.operationId;
+      requestId = crypto.randomUUID();
+      saveDraft.textContent = "另存草稿";
+      feedback.textContent = op.error ? "未发布，已保留草稿。" + op.error.message : "已保存本地草稿，未提交到平台。";
+    } else if (op.remoteOutcome === "succeeded" && op.verificationState === "verified" &&
+        op.projectionState === "applied" && op.target.kind === "issue" && op.target.displayNumber) {
+      const iid = op.target.displayNumber;
+      feedback.textContent = `远端已确认创建 #${iid}`;
+      if (draftId === op.operationId || op.clientRequestId.endsWith(requestId)) {
+        titleInput.value = bodyInput.value = "";
+        requestId = crypto.randomUUID();
+        draftId = null;
+        saveDraft.textContent = "存为离线草稿";
+      }
+      const show = dialog.open;
+      dialog.close();
+      await ctx.refreshWorkspace();
+      if (show && epoch === ctx.projectEpoch) await openReader(ctx, iid, { mode: "preview" });
+    } else {
+      feedback.textContent = op.error?.message ?? "尚未核实创建结果，请勿重复提交。";
+    }
+  }
+
+  async function loadDrafts(): Promise<void> {
+    if (!ctx.state.projectId) return;
+    const epoch = ctx.projectEpoch;
+    const sequence = ++loadSequence;
+    const current = () => epoch === ctx.projectEpoch && sequence === loadSequence;
+    trusted = false;
+    permit = false;
+    lockForm();
+    draftList.replaceChildren();
+    policy.textContent = "正在核对写入权限…";
+    try {
+      const { capabilities, operations, drafts } = await ctx.api.operations(ctx.state.projectId, AbortSignal.timeout(4000));
+      if (!current()) return;
+      if (awaitingReceipt) {
+        const receipt = operations.find(op => op.action === "create-issue" &&
+          (op.operationId === awaitingReceipt?.operationId || op.clientRequestId === awaitingReceipt?.clientRequestId));
+        if (receipt) await applyReceipt(receipt);
+        if (!current() || !dialog.open) return;
+      }
+      trusted = true;
+      const cap = capabilities?.createIssue;
+      permit = cap?.status === "supported";
+      policy.textContent = permit
+        ? "仅创建标题与正文。请在平台原页设置标签与父单。"
+        : (cap?.reason ?? "此连接未开放远端创建。") + " 可保存本地草稿，不自动提交。";
+      for (const op of operations) {
+        if (op.action !== "create-issue" || !op.blocksTargetWrites) continue;
+        permit = false;
+        const verify = createButton("核验创建结果", () => void submitCreate("verify", op.operationId));
+        draftList.append("有一条创建结果未知。请核对远端，暂时不要重发。", verify);
+      }
+      for (const draft of drafts ?? []) {
+        if (draft.action !== "create-issue" || !("title" in draft.payload)) continue;
+        const { title, body } = draft.payload;
+        const load = createButton(`载入草稿 · ${title}`, () => {
+          titleInput.value = title ?? "";
+          bodyInput.value = body ?? "";
+          draftId = draft.operationId;
+          feedback.textContent = "已载入草稿。立即创建会提交当前内容，另存会保留原草稿。";
+          saveDraft.textContent = "另存草稿";
+          titleInput.focus();
+        });
+        draftList.append(load);
+      }
+    } catch {
+      if (!current()) return;
+      policy.textContent = "未能核实连接和草稿，已暂停写入。";
+      draftList.append(createButton("重新核对", () => void loadDrafts()));
+    } finally {
+      lockForm();
+    }
+  }
+
+  byId<HTMLButtonElement>("newIssueButton").onclick = () => {
+    if (ctx.state.projectId == null) {
+      openRepositoryDialog();
+      return;
+    }
+    if (formEpoch !== ctx.projectEpoch) {
+      formEpoch = ctx.projectEpoch;
+      awaitingReceipt = null;
+      writing = false;
+      titleInput.value = bodyInput.value = feedback.textContent = "";
+      saveDraft.textContent = "存为离线草稿";
+      draftId = null;
+      requestId = crypto.randomUUID();
+    }
+    byId<HTMLElement>("createIssueTarget").textContent =
+      `${currentProject()?.path} · ${ctx.backendInfo?.identity?.username ?? ""}`;
+    dialog.showModal();
+    void loadDrafts();
+  };
+
+  async function submitCreate(mode: "save" | "send" | "verify", opId?: string): Promise<void> {
+    const project = ctx.state.projectId;
+    const epoch = formEpoch;
+    if (!project || writing || epoch !== ctx.projectEpoch || !trusted || (mode === "send" && !permit)) return;
+    const title = titleInput.value.trim();
+    const body = bodyInput.value;
+    if (!title && mode !== "verify") {
+      feedback.textContent = "请填写 Issue 标题。";
+      return;
+    }
+    writing = true;
+    lockForm();
+    feedback.textContent = mode === "save" ? "正在保存…" : "正在核对远端结果…";
+    try {
+      const operationId = opId ?? (mode === "send" ? draftId : null);
+      const clientRequestId = `create-issue-${mode}-${requestId}`;
+      awaitingReceipt = operationId ? { operationId } : { clientRequestId };
+      const res = opId ? await ctx.api.verifyOperation(project, opId)
+        : operationId ? await ctx.api.submitDraft(project, operationId, { payload: { title, body } })
+        : await ctx.api.submitCommand(project, {
+            clientRequestId, action: "create-issue", payload: { title, body }, saveAsDraftOnly: mode === "save",
+          });
+      if (epoch !== ctx.projectEpoch) return;
+      await applyReceipt(res.operation);
+      if (dialog.open && epoch === ctx.projectEpoch) await loadDrafts();
+    } catch (err) {
+      if (epoch !== ctx.projectEpoch) return;
+      feedback.textContent = errorText(err);
+      await loadDrafts();
+    } finally {
+      if (epoch !== ctx.projectEpoch) return;
+      writing = false;
+      lockForm();
+    }
+  }
+
+  publish.onclick = () => void submitCreate("send");
+  saveDraft.onclick = () => void submitCreate("save");
+}

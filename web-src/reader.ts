@@ -95,10 +95,6 @@ function chooseInitialNavGroup(
   return preferred ?? "children";
 }
 
-function makeClientRequestId(prefix: string): string {
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
 export function isWideSplitViewport(): boolean {
   return typeof window !== "undefined" && window.innerWidth >= WIDE_SPLIT_BREAKPOINT;
 }
@@ -108,6 +104,8 @@ export function syncReaderDialogPresentation(ctx: AppContext): void {
   const dialog = byId<HTMLDialogElement>("reader");
   const reader = ctx.state.reader;
   if (!reader) {
+    ledgerRequest?.abort();
+    window.clearTimeout(refreshTimer);
     document.body.classList.remove("has-preview-split", "mode-fullpage");
     if (dialog.open) dialog.close();
     return;
@@ -154,6 +152,7 @@ export async function fetchReaderEnvelope(
 ): Promise<QueryEnvelope<IssueReaderQueryData>> {
   const projectId = ctx.state.projectId;
   if (projectId == null) throw new Error("尚未选择项目");
+  const epoch = ctx.projectEpoch;
   const cacheKey = `${projectId}:${iid}`;
   if (!options.refresh) {
     const cached = ctx.readerEnvelopeCache.get(cacheKey);
@@ -162,6 +161,7 @@ export async function fetchReaderEnvelope(
   const envelope = await ctx.api.issueReader(projectId, iid, {
     refresh: options.refresh,
   });
+  if (epoch !== ctx.projectEpoch || projectId !== ctx.state.projectId) throw new Error("项目已切换");
   ctx.readerEnvelopeCache.set(cacheKey, envelope);
   return envelope;
 }
@@ -267,6 +267,11 @@ export async function popOrCloseReader(ctx: AppContext): Promise<void> {
   const originSelector = reader.returnFocusSelector;
   const originIid = reader.id;
   ctx.state.reader = null;
+  const url = new URL(location.href);
+  if (url.searchParams.has("show")) {
+    url.searchParams.delete("show");
+    history.replaceState(structuredClone(ctx.state), "", url);
+  }
   ctx.pointerMovedSinceStarLock = false;
   ctx.save();
   syncReaderDialogPresentation(ctx);
@@ -1104,9 +1109,9 @@ async function buildPromptSection(
 
   return panel;
 }
-// 输入中的评论仅随本次阅读栈保留，不落入浏览器历史或跨身份缓存。
-type Composition = { body: string; clientRequestId?: string };
-const compositions = new WeakMap<ReaderState, Map<number, Composition>>();
+// 输入只在当前项目会话内存中保留，随项目或授权切换失效。
+type Composition = { body: string; clientRequestId?: string; draft?: boolean };
+let compositions: { scope: string; pending: Map<number, Composition> } | undefined;
 
 function commandMessage(op: OperationRecord): string {
   if (op.blocksTargetWrites || op.remoteOutcome === "unknown") return "结果未知，请先核验，勿重复提交。";
@@ -1137,16 +1142,25 @@ function buildWritebackSection(
   const issueOps = ledger.operations.filter(
     (op) =>
       op.target.kind !== "new-issue" &&
-      (op.target.displayNumber === iid || op.target.stableId === String(iid)),
+      op.target.displayNumber === iid,
   );
   const barrierOp = issueOps.find((op) => op.blocksTargetWrites || op.remoteOutcome === "unknown");
   const draftOps = issueOps.filter((op) => op.dispatchState === "draft");
   const commentCap = (ledger.capabilities ?? data.capabilities).createComment;
   const canComment = !ctx.offline && commentCap?.status === "supported";
-  const pending = compositions.get(reader) ?? new Map<number, Composition>();
-  compositions.set(reader, pending);
-  const current = () => ctx.state.projectId === project && ctx.state.reader === reader && reader.id === iid;
+  const epoch = ctx.projectEpoch;
+  const scope = JSON.stringify([epoch, project, ledger.accessContext]);
+  if (compositions?.scope !== scope) compositions = { scope, pending: new Map() };
+  const { pending } = compositions;
+  const current = () => epoch === ctx.projectEpoch && ctx.state.projectId === project && ctx.state.reader === reader && reader.id === iid;
   const status = byId("readerStatus");
+  const receipt = issueOps.find(op => op.clientRequestId === pending.get(iid)?.clientRequestId);
+  if (receipt) {
+    status.textContent = commandMessage(receipt);
+    if (receipt.dispatchState === "draft" || receipt.remoteOutcome === "succeeded") pending.delete(iid);
+  } else if (pending.get(iid)?.clientRequestId) {
+    status.textContent = "未查到回执。已保留输入，可重试同一请求。";
+  }
   const perform = async (
     send: () => Promise<CommandExecutionResponse>,
   ) => {
@@ -1160,7 +1174,7 @@ function buildWritebackSection(
           (operation.remoteOutcome === "succeeded" && operation.projectionState === "applied"))) {
         pending.delete(iid);
       }
-      if (ctx.state.projectId !== project) return;
+      if (ctx.projectEpoch !== epoch || ctx.state.projectId !== project) return;
       ctx.readerEnvelopeCache.delete(`${project}:${iid}`);
       await ctx.refreshWorkspace();
       if (!current()) return;
@@ -1168,7 +1182,8 @@ function buildWritebackSection(
       if (current()) status.textContent = commandMessage(operation);
     } catch (error) {
       if (!current()) return;
-      status.textContent = errorText(error);
+      status.textContent = errorText(error) + " 正在核对操作记录…";
+      ctx.readerEnvelopeCache.delete(`${project}:${iid}`);
       await renderReader(ctx);
     } finally {
       wrap.inert = false;
@@ -1221,7 +1236,9 @@ function buildWritebackSection(
   textarea.value = pending.get(iid)?.body ?? "";
   textarea.placeholder = "写评论，或先保存为本地草稿…";
   textarea.disabled = Boolean(barrierOp);
-  textarea.oninput = () => pending.set(iid, { body: textarea.value });
+  textarea.oninput = () => {
+    if (textarea.value !== pending.get(iid)?.body) pending.set(iid, { body: textarea.value });
+  };
 
   const dispatchComment = (saveAsDraftOnly: boolean) => {
     const body = textarea.value.trim();
@@ -1230,8 +1247,10 @@ function buildWritebackSection(
       textarea.focus();
       return;
     }
-    const clientRequestId = makeClientRequestId(`comment-${iid}`);
-    pending.set(iid, { body: textarea.value, clientRequestId });
+    const last = pending.get(iid);
+    const clientRequestId = last?.draft === saveAsDraftOnly && last.clientRequestId
+      ? last.clientRequestId : crypto.randomUUID();
+    pending.set(iid, { body: textarea.value, clientRequestId, draft: saveAsDraftOnly });
     void perform(() => ctx.api.submitCommand(project, {
       clientRequestId,
       action: "create-comment",
@@ -1257,6 +1276,7 @@ function buildWritebackSection(
   return wrap;
 }
 
+let ledgerRequest: AbortController | undefined;
 let latestRender = 0;
 let refreshTimer: number | undefined;
 
@@ -1286,7 +1306,9 @@ export async function renderReader(
   const project = ctx.state.projectId;
   const iid = reader.id;
   const revision = ++latestRender;
-  const current = () => revision === latestRender && ctx.state.projectId === project &&
+  const epoch = ctx.projectEpoch;
+  ledgerRequest?.abort();
+  const current = () => revision === latestRender && epoch === ctx.projectEpoch && ctx.state.projectId === project &&
     ctx.state.reader === reader && reader.id === iid;
   window.clearTimeout(refreshTimer);
 
@@ -1331,16 +1353,9 @@ export async function renderReader(
   );
 
   let envelope: QueryEnvelope<IssueReaderQueryData>;
-  let ledger: OperationsListResponse | null;
   try {
-    const [envRes, opsRes] = await Promise.all([
-      fetchReaderEnvelope(ctx, iid, { refresh: options.forceRefresh }),
-      ctx.api.operations(project).catch(() => null),
-    ]);
+    envelope = await fetchReaderEnvelope(ctx, iid, { refresh: options.forceRefresh });
     if (!current()) return;
-    envelope = envRes;
-    ledger = opsRes;
-    if (ctx.data) ctx.data.operations = opsRes?.operations;
   } catch (err) {
     if (!current()) return;
     titleEl.textContent = `#${reader.id}`;
@@ -1676,7 +1691,20 @@ export async function renderReader(
     }
   }
 
-  mainCol.append(commentsSec, buildWritebackSection(ctx, data, ledger));
+  const form = document.createElement("div");
+  mainCol.append(commentsSec, form);
+  const loadOperations = async () => {
+    if (!current()) return;
+    const request = ledgerRequest = new AbortController();
+    form.textContent = "正在核对操作记录，暂时无法写入…";
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(4000)]);
+    const ledger = await ctx.api.operations(project, signal).catch(() => null);
+    if (!current() || request.signal.aborted) return;
+    if (ctx.data) ctx.data.operations = ledger?.operations;
+    form.replaceChildren(buildWritebackSection(ctx, data, ledger));
+    if (!ledger) form.append(createButton("重试核对操作记录", () => void loadOperations()));
+  };
+  void loadOperations();
 
   // 属性侧栏（桌面宽屏右侧单列，窄屏/760px 半屏自动折叠为 <details class="p-meta-disclosure">「属性」）
   const asideDetails = document.createElement("details");

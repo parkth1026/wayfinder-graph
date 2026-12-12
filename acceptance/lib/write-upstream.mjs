@@ -8,7 +8,7 @@ export async function startMockPlatformServer(platform) {
   const calls = [];
   let sequence = 9000;
   const srv = createServer(async (req, res) => {
-    const url = new URL(req.url, "http://127.0.0.1");
+    const url = new URL(req.url, "http://127.0.0.1:" + srv.address().port);
     const path = url.pathname.replace(/^\/api\/v4/, "");
     const reply = (status, value, total = Array.isArray(value) ? value.length : 1) => {
       res.writeHead(status, { "Content-Type": "application/json", "X-Page": "1", "X-Per-Page": "100", "X-Next-Page": "", "X-Total-Pages": "1", "X-Total": String(total) });

@@ -1,6 +1,6 @@
 import type { AccessContextRef, CapabilityMatrix, OperationRecord, RemoteRef } from "../../shared/types.ts";
 import { CliTransport } from "./cli-transport.ts";
-import { UncertainDeliveryError, type ResolvedRemoteCommand, type UnknownOperationVerifier } from "./command-service.ts";
+import { UncertainDeliveryError, type RemoteCommandResult, type ResolvedRemoteCommand, type UnknownOperationVerifier } from "./command-service.ts";
 import { ApiError } from "./errors.ts";
 
 type Creation = Extract<ResolvedRemoteCommand, { kind: "create-issue" | "create-comment" }>;
@@ -11,11 +11,16 @@ type WireItem = {
   project_id?: number;
   noteable_iid?: number;
   issue_url?: string;
+  repository_url?: string;
+  repository?: { id?: number; full_name?: string };
   title?: string;
   body?: string;
   description?: string;
-  author?: { id: number };
-  user?: { id: number };
+  author?: { id: number; username?: string };
+  user?: { id: number; login?: string };
+  created_at?: string;
+  updated_at?: string;
+  state?: string;
   html_url?: string;
   web_url?: string;
 };
@@ -87,25 +92,48 @@ export function createRemoteWriter(opts: {
     if (issue && item.title !== cmd.title) return null;
     const body = issue && !github ? item.description : item.body;
     if (body === undefined || (body ?? "").replace(/\r\n/g, "\n") !== cmd.body.replace(/\r\n/g, "\n")) return null;
-    if (!github && String(item.project_id) !== opts.projectId && (issue || item.project_id !== undefined)) return null;
-    if (!issue && github) {
-      const ownerPath = "/repos/" + cmd.projectKey.toLowerCase() + "/issues/" + iid;
-      const issuePath = new URL(item.issue_url ?? "").pathname.toLowerCase();
-      if (issuePath !== ownerPath && issuePath !== "/repositories/" + opts.projectId + "/issues/" + iid) return null;
-    }
+    if (item.project_id !== undefined && String(item.project_id) !== opts.projectId) return null;
+    if (!github && issue && item.project_id === undefined) return null;
     if (!issue && !github && item.noteable_iid !== iid) return null;
+
+    const project = cmd.projectKey.toLowerCase();
+    const matches = (raw: string, host: string, paths: string[]) => {
+      const url = new URL(raw);
+      return /^https?:$/.test(url.protocol) && !url.username && !url.password &&
+        url.host === host.toLowerCase() && paths.includes(decodeURIComponent(url.pathname).toLowerCase());
+    };
+    if (github) {
+      const repos = ["repos/" + project, "repositories/" + opts.projectId]
+        .map(path => apiBase.pathname.toLowerCase() + path);
+      if (item.repository?.id !== undefined && String(item.repository.id) !== opts.projectId) return null;
+      if (item.repository?.full_name !== undefined && item.repository.full_name.toLowerCase() !== project) return null;
+      if (item.repository_url !== undefined && !matches(item.repository_url, apiBase.host, repos)) return null;
+      if ((!issue || item.issue_url !== undefined) &&
+          !matches(item.issue_url ?? "", apiBase.host, repos.map(repo => repo + "/issues/" + iid))) return null;
+    }
     const webUrl = github ? item.html_url : item.web_url;
+    const root = github ? "/" : apiBase.pathname.replace(/api\/v4\/$/i, "");
+    const webPath = root.toLowerCase() + project + (github ? "/issues/" : "/-/issues/") + iid;
+    if (webUrl !== undefined && !matches(webUrl, ctx.host, [webPath])) return null;
     return { platform: cmd.platform, host: ctx.host, projectKey: cmd.projectKey,
       kind: issue ? "issue" : "comment", stableId: issue ? String(item.id) : iid + ":" + item.id,
-      displayNumber: iid, webUrl: webUrl && new URL(webUrl).host === ctx.host && /^https?:\/\//.test(webUrl) ? webUrl : undefined };
+      displayNumber: iid, webUrl };
   };
 
   const confirm = async (ctx: AccessContextRef, cmd: Creation, target: RemoteRef) => {
     const { status, json } = await request(ctx, path(cmd, target));
-    if (status !== 200 || !json) return false;
+    if (status !== 200 || !json) return null;
     const actual = targetFrom(ctx, cmd, json);
-    if (!actual || actual.stableId !== target.stableId || actual.displayNumber !== target.displayNumber) return false;
-    return true;
+    if (!actual || actual.stableId !== target.stableId || actual.displayNumber !== target.displayNumber) return null;
+    const item: RemoteCommandResult["item"] = {
+      title: json.title,
+      body: (cmd.kind === "create-issue" && cmd.platform === "gitlab" ? json.description : json.body) ?? "",
+      author: cmd.platform === "github" ? json.user?.login : json.author?.username,
+      state: json.state === "closed" ? "closed" : json.state === "open" || json.state === "opened" ? "opened" : undefined,
+      createdAt: json.created_at,
+      updatedAt: json.updated_at ?? json.created_at,
+    };
+    return { target: actual, verified: true, item };
   };
 
   const execute = async (cmd: ResolvedRemoteCommand, op: OperationRecord) => {
@@ -124,11 +152,14 @@ export function createRemoteWriter(opts: {
     try {
       const { status, json } = await request(ctx, path(cmd), payload);
       if (status && [400, 401, 403, 404, 405, 409, 410, 413, 415, 422, 429].includes(status))
-        throw new ApiError(status, "WRITE_REJECTED", "平台拒绝写入 (HTTP " + status + ")，请检查权限和内容");
+        throw new ApiError(status, status === 401 || status === 403 ? "WRITE_FORBIDDEN" : "WRITE_REJECTED", "平台拒绝写入 (HTTP " + status + ")，请检查权限和内容");
       if (status === 201 && json) target = targetFrom(ctx, cmd, json);
-      if (target && await confirm(ctx, cmd, target)) return { target, verified: true };
+      if (target) {
+        const result = await confirm(ctx, cmd, target);
+        if (result) return result;
+      }
     } catch (err) {
-      if (err instanceof ApiError && err.code === "WRITE_REJECTED") throw err;
+      if (err instanceof ApiError && (err.code === "WRITE_REJECTED" || err.code === "WRITE_FORBIDDEN")) throw err;
     }
     const err = new UncertainDeliveryError("未能回读与本次写入一致的远端内容，请核对原平台，勿重复提交。");
     err.receipt = target ?? undefined;
@@ -144,7 +175,8 @@ export function createRemoteWriter(opts: {
     try {
       const user = await request(op.accessContext, "user");
       if (user.status !== 200 || String(user.json?.id) !== op.accessContext.principalId) return { status: "inconclusive", authUnavailable: true };
-      if (await confirm(op.accessContext, cmd, t)) return { status: "succeeded", resolvedTarget: t };
+      const result = await confirm(op.accessContext, cmd, t);
+      if (result) return { status: "succeeded", resolvedTarget: result.target, item: result.item };
     } catch {
       // A timeout or a disappeared resource cannot prove that a previous POST was rejected.
     }

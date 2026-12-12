@@ -163,6 +163,14 @@ export type ResolvedRemoteCommand =
 
 export interface RemoteCommandResult {
   verified?: boolean;
+  item?: {
+    title?: string;
+    body: string;
+    author?: string;
+    state?: "opened" | "closed";
+    createdAt?: string;
+    updatedAt?: string;
+  };
   target?: RemoteRef;
   appliedRevision?: number;
 }
@@ -194,6 +202,7 @@ export interface UnknownVerificationOutcome {
   authUnavailable?: boolean;
   status: "succeeded" | "not-applied" | "inconclusive";
   resolvedTarget?: RemoteRef;
+  item?: RemoteCommandResult["item"];
   reason?: string;
 }
 
@@ -476,7 +485,17 @@ export class CommandService {
   evaluateCapabilities(draft = false): CapabilityMatrix {
     const base = this.getCapabilityContext();
     const matrix = deriveCapabilityMatrix({ ...base, writebackImplemented: Boolean(this.executor) });
-    return this.restrictCapabilities ? this.restrictCapabilities(matrix, draft) : matrix;
+    const result = this.restrictCapabilities ? this.restrictCapabilities(matrix, draft) : matrix;
+    if (!draft) {
+      for (const { record } of this.entries) {
+        if (record.error?.code !== "WRITE_FORBIDDEN") continue;
+        const key = record.action === "create-comment" ? "createComment" : "createIssue";
+        const cap = result[key];
+        if (cap?.implemented) result[key] = { ...cap, status: "forbidden", authorized: false,
+          reason: "平台已拒绝此操作。请检查权限并重新连接，草稿会保留。" };
+      }
+    }
+    return result;
   }
 
   listOperations(): OperationsListResponse {
@@ -539,55 +558,18 @@ export class CommandService {
   private assertNoTargetWriteBarrier(target: OperationRecord["target"], excludeOperationId?: string): void {
     if (target.kind === "new-issue") return;
 
-    const targetIssueKey =
-      target.kind === "issue"
-        ? `${target.projectKey}:issue:${target.stableId}`
-        : target.displayNumber !== undefined
-          ? `${target.projectKey}:issue:${target.displayNumber}`
-          : null;
-    const targetExactKey = `${target.projectKey}:${target.kind}:${target.stableId}`;
-
-    for (const entry of this.entries) {
-      const rec = entry.record;
-      if (excludeOperationId && rec.operationId === excludeOperationId) continue;
-      if (!rec.blocksTargetWrites) continue;
-      if (rec.target.kind === "new-issue") continue;
-
-      const recExactKey = `${rec.target.projectKey}:${rec.target.kind}:${rec.target.stableId}`;
-      if (recExactKey === targetExactKey) {
-        throw new ApiError(
-          409,
-          "TARGET_WRITE_BARRIER_UNKNOWN",
-          "该目标存在结果未知的前置写入，核验完成前暂停同目标修改",
-          null,
-          false,
-        );
-      }
-      // 若整个 Issue 处于 unknown（例如 delete-issue / edit-issue / create-comment），阻塞该 Issue 及其下属评论修改
-      if (rec.target.kind === "issue" && targetIssueKey === recExactKey) {
-        throw new ApiError(
-          409,
-          "TARGET_WRITE_BARRIER_UNKNOWN",
-          "该目标存在结果未知的前置写入，核验完成前暂停同目标修改",
-          null,
-          false,
-        );
-      }
-      // 若某条评论处于 unknown，同时阻塞针对宿主 Issue 的删除动作，但放行无关 Issue
-      if (rec.target.kind === "comment" && target.kind === "issue") {
-        const hostKey =
-          rec.target.displayNumber !== undefined
-            ? `${rec.target.projectKey}:issue:${rec.target.displayNumber}`
-            : null;
-        if (hostKey && hostKey === targetIssueKey) {
-          throw new ApiError(
-            409,
-            "TARGET_WRITE_BARRIER_UNKNOWN",
-            "该目标存在结果未知的前置写入，核验完成前暂停同目标修改",
-            null,
-            false,
-          );
-        }
+    for (const { record } of this.entries) {
+      if (record.operationId === excludeOperationId || !record.blocksTargetWrites) continue;
+      const other = record.target;
+      if (other.kind === "new-issue" || other.platform !== target.platform || other.host !== target.host ||
+          other.projectKey !== target.projectKey) continue;
+      // Stable IDs and project-local issue numbers belong to different namespaces.
+      const sameIssue = target.displayNumber !== undefined && target.displayNumber === other.displayNumber;
+      const sameResource = other.kind === target.kind && other.stableId === target.stableId &&
+        (other.displayNumber === undefined || target.displayNumber === undefined);
+      if (sameResource || (sameIssue && (other.kind === "issue" || target.kind === "issue" || other.stableId === target.stableId))) {
+        throw new ApiError(409, "TARGET_WRITE_BARRIER_UNKNOWN",
+          "该目标存在结果未知的前置写入，核验完成前暂停同目标修改", null, false);
       }
     }
   }
@@ -1312,7 +1294,7 @@ export class CommandService {
       remoteOutcome: "pending",
       projectionState: "pending",
       verificationState: "not-needed",
-      blocksTargetWrites: false,
+      blocksTargetWrites: true,
       createdAt,
       updatedAt: createdAt,
       error: null,
@@ -1428,7 +1410,7 @@ export class CommandService {
     entry.record.remoteOutcome = "pending";
     entry.record.projectionState = "pending";
     entry.record.verificationState = "not-needed";
-    entry.record.blocksTargetWrites = false;
+    entry.record.blocksTargetWrites = true;
     entry.record.error = null;
     entry.record.updatedAt = this.nowFn().toISOString();
     // 远端发送前必须先原子落盘 dispatched 状态
@@ -1599,29 +1581,27 @@ export class CommandService {
     }
 
     if (outcome.status === "succeeded") {
-      if (outcome.resolvedTarget) {
-        entry.record.target = structuredClone(outcome.resolvedTarget);
-      }
-      entry.record.remoteOutcome = "succeeded";
-      entry.record.verificationState = "verified";
-      entry.record.blocksTargetWrites = false;
-      entry.record.error = null;
-
-      if (this.onProject && entry.resolvedCommand) {
-        const rev = await this.onProject(
-          structuredClone(entry.record),
-          entry.resolvedCommand,
-          outcome.resolvedTarget ? { target: outcome.resolvedTarget } : undefined,
-        );
-        if (typeof rev === "number") {
-          this.localRevision = rev;
-        } else {
-          this.localRevision += 1;
-        }
-        entry.record.projectionState = "applied";
-      } else {
-        this.localRevision += 1;
-        entry.record.projectionState = "applied";
+      const confirmed = structuredClone(entry.record);
+      if (outcome.resolvedTarget) confirmed.target = structuredClone(outcome.resolvedTarget);
+      confirmed.remoteOutcome = "succeeded";
+      confirmed.verificationState = "verified";
+      confirmed.blocksTargetWrites = false;
+      confirmed.error = null;
+      try {
+        const rev = this.onProject && entry.resolvedCommand
+          ? await this.onProject(confirmed, entry.resolvedCommand,
+              outcome.resolvedTarget ? { target: outcome.resolvedTarget, item: outcome.item, verified: true } : undefined)
+          : undefined;
+        this.localRevision = typeof rev === "number" ? rev : this.localRevision + 1;
+        confirmed.projectionState = "applied";
+        entry.record = confirmed;
+      } catch {
+        entry.record.error = {
+          code: "PROJECTION_PENDING",
+          message: "远端已回读，本地更新失败。请刷新项目后重新核验，勿重复提交。",
+          action: null,
+          retryable: true,
+        };
       }
 
       entry.record.updatedAt = this.nowFn().toISOString();
