@@ -91,20 +91,6 @@ export function indexProject(data: ProjectStarMapData) {
       incident.get(id)!.push(edge);
     }
   }
-  const ancestry = (node: Node) => {
-    const chain: Node[] = [];
-    const seen = new Set([node.iid]);
-    let parent = node.parentIid;
-    while (parent && !seen.has(parent)) {
-      const candidate = byId.get(parent);
-      if (!candidate) break;
-      seen.add(parent);
-      chain.push(candidate);
-      parent = candidate.parentIid;
-    }
-    return chain;
-  };
-
   // Use the nearest goal even when a filter excludes the goal itself.
   const owner = new Map<number, number>();
   const goals = new Map<number, Group>();
@@ -136,49 +122,22 @@ export function indexProject(data: ProjectStarMapData) {
     peers.sort((a, b) => rank(a) - rank(b));
     if (goal) groups.unshift(...groups.splice(groups.indexOf(goal), 1));
   }
-  return { hits, byId, edges, incident, ancestry, owner, goals, groups, independent };
+  return { hits, byId, edges, incident, path: data.path, owner, goals, groups, independent };
 }
 export type Project = ReturnType<typeof indexProject>;
 
-export function dependencyPath(project: Project, target: Node) {
-  const visit = (key: "openBlockerIids" | "openBlockingIids") => {
-    const distance = new Map<number, number>([[target.iid, 0]]);
-    const queue = [target];
-    for (const node of queue) {
-      for (const id of node[key]) {
-        const next = project.byId.get(id);
-        if (next && !distance.has(id)) {
-          distance.set(id, distance.get(node.iid)! + 1);
-          queue.push(next);
-        }
-      }
-    }
-    distance.delete(target.iid);
-    return distance;
-  };
-  const before = visit("openBlockerIids");
-  const after = visit("openBlockingIids");
-  const cycle = [...before.keys()].some((id) => after.has(id));
-  const tiers = new Map<number, Node[]>([[0, [target]]]);
-  const group = (id: number, depth: number) => {
-    if (!tiers.has(depth)) tiers.set(depth, []);
-    tiers.get(depth)!.push(project.byId.get(id)!);
-  };
-  for (const [id, depth] of before) group(id, -depth);
-  for (const [id, depth] of after) if (!before.has(id)) group(id, depth);
-  const chain = project.ancestry(target).reverse();
-  const parents = chain.filter((n) => !before.has(n.iid) && !after.has(n.iid));
-  const shown = new Set([
-    target.iid,
-    ...before.keys(),
-    ...after.keys(),
-    ...parents.map((n) => n.iid),
-  ]);
+function pathRows(project: Project, target: Node) {
+  const path = project.path;
+  if (path?.iid !== target.iid) return null;
+  const node = (id: number) => project.byId.get(id)!;
+  const tiers = new Map(path.tiers.map(([depth, ids]) => [depth, ids.map(node)]));
+  const parents = path.parents.map(node);
+  const shown = new Set([...path.parents, ...path.tiers.flatMap(([, ids]) => ids)]);
   const members = (project.goals.get(target.iid)?.members ?? []).filter(
     (n) => !shown.has(n.iid) && project.hits.has(n.iid),
   );
   for (const n of members) shown.add(n.iid);
-  return { before, after, cycle, tiers, parents, members, shown };
+  return { ...path, tiers, parents, members, shown };
 }
 
 export function arrangeStars(project: Project, width: number, mode: Mode, focus: Node) {
@@ -191,7 +150,7 @@ export function arrangeStars(project: Project, width: number, mode: Mode, focus:
   const cols = Math.max(2, Math.floor(extent / 152));
   const pitch = extent / cols;
   const row = project.hits.size > 20 && (project.groups[0]?.members.length ?? 0) <= 4 * cols ? 94 : 86;
-  const path = mode === "path" ? dependencyPath(project, focus) : null;
+  const path = mode === "path" ? pathRows(project, focus) : null;
   let y = 0;
   let w = extent;
   const compact = (items: Node[], left: number, span: number) => {

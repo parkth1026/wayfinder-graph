@@ -98,7 +98,8 @@ export function renderProjectStarMap(ctx, data) {
             '<div class="empty">没有符合条件的事项。清除条件可查看项目中的未关闭事项。</div>';
         return;
     }
-    const mode = state.starMode ?? (requested || data.matchingCount === 1 ? "path" : data.matchingCount > 90 ? "goals" : "issues");
+    const mode = state.starMode === "goals" || state.starMode === "issues"
+        ? state.starMode : data.path?.iid === first.iid ? "path" : data.matchingCount > 90 ? "goals" : "issues";
     shell.dataset.mode = mode;
     let selected = first;
     const focus = first.iid;
@@ -120,7 +121,7 @@ export function renderProjectStarMap(ctx, data) {
         ctx.save();
         ctx.persistHistory();
         if ((data.groups && next !== "goals") || (data.focusIid !== null && state.starFocusIid !== data.focusIid) ||
-            (next === "path" && !hits.has(id))) {
+            (next === "path" && data.path?.iid !== id)) {
             shell.replaceChildren("正在查询关系…");
             void ctx.refreshWorkspace();
             return;
@@ -171,24 +172,16 @@ export function renderProjectStarMap(ctx, data) {
     const outside = [...positions.keys()].filter((id) => !hits.has(id));
     const outsideCount = outside.length ? " · 筛选外 " + outside.length : "";
     const guide = el(".star-guide");
-    const upstream = path ? [...path.before.keys()] : [];
-    const chain = path ? [focus, ...upstream] : [];
-    const unknown = chain.filter((id) => byId.get(id).unknownBlockerCount);
+    const unknown = path?.unknown ?? [];
     if (path) {
-        const unknownCount = unknown.reduce((sum, id) => sum + byId.get(id).unknownBlockerCount, 0);
-        const conflicts = new Set(data.diagnostics.map((d) => d.issueIid));
-        const disputed = chain.filter((id) => conflicts.has(id));
+        const { actionable, beforeCount, disputed, incomplete, unknownCount } = path;
         const count = unknownCount
-            ? `已知前置 ${upstream.length} · 未知前置 ${unknownCount}`
-            : `前置 ${upstream.length}`;
-        stats.textContent = `#${focus} · ${count} · 影响 ${path.after.size}${outsideCount}${path.cycle ? " · 依赖环" : ""}`;
-        const initial = upstream.filter((id) => !byId.get(id).openBlockerIids.length);
-        const incomplete = chain.filter((id) => byId.get(id).relationsIncomplete);
-        const actionable = initial.filter((id) => !byId.get(id).unknownBlockerCount &&
-            !byId.get(id).relationsIncomplete && !conflicts.has(id));
+            ? `已知前置 ${beforeCount} · 未知前置 ${unknownCount}`
+            : `前置 ${beforeCount}`;
+        stats.textContent = `#${focus} · ${count} · 影响 ${path.impact}${outsideCount}${path.cycle ? " · 依赖环" : ""}`;
         const notes = [];
         const brief = (ids) => pretty(ids.slice(0, 4)) + (ids.length > 4 ? " 等 " + ids.length + " 项" : "");
-        if (first.status === "closed")
+        if (path.historical)
             notes.push("已关闭，历史依赖见关系依据");
         if (disputed.length)
             notes.push(brief(disputed) + " 来源冲突，请先核实关系依据");
@@ -196,9 +189,11 @@ export function renderProjectStarMap(ctx, data) {
             notes.push(brief(incomplete) + " 关系待核实");
         if (path.cycle)
             notes.push("存在循环阻塞，请先检查关系依据");
+        else if (path.upstreamCycles.length)
+            notes.push(brief(path.upstreamCycles) + " 存在循环阻塞，请先检查关系依据");
         if (unknown.length)
             notes.push(brief(unknown) + " 有未收录前置，见关系依据");
-        if (!notes.length && !actionable.length)
+        if (path.noOpenPrerequisite)
             notes.push("未发现未关闭的直接前置");
         if (outside.length)
             notes.push("虚线边框为筛选外事项");

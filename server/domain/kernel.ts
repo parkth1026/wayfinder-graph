@@ -762,6 +762,32 @@ function isAction(issue: ResolvedDomainIssue, decision: Decision, action: Decisi
   return decision[action];
 }
 
+// Breadth-first order gives each issue one shortest distance. Keep alternate
+// edges for evidence, but never enqueue the same issue twice.
+function walkDependencies(
+  graph: DomainGraph,
+  roots: Iterable<number>,
+  before: boolean,
+  visit?: (from: number, peer: number, edge: StarMapEdgeDto, fresh: boolean) => void,
+  historicalRoot?: number,
+) {
+  const seen = new Set(roots);
+  const root = seen.size === 1 ? seen.values().next().value : undefined;
+  let cycle = false;
+  for (const id of seen) {
+    const issue = graph.issuesById.get(id)!;
+    if (id !== historicalRoot && issue.input.status !== "open") continue;
+    for (const edge of before ? issue.blockedByEdges : issue.blocksEdges) {
+      const peer = before ? edge.from : edge.to;
+      if (graph.issuesById.get(peer)?.input.status !== "open") continue;
+      if (peer === root) cycle = true;
+      visit?.(id, peer, edge, !seen.has(peer));
+      seen.add(peer);
+    }
+  }
+  return { seen, cycle };
+}
+
 // Compute on all committed issues before filtering. Closed intermediates break an active
 // dependency path. A diamond contributes each reachable downstream issue only once.
 function projectDecisions(graph: DomainGraph) {
@@ -782,14 +808,8 @@ function projectDecisions(graph: DomainGraph) {
       overview.maps.push({ iid, title });
       if (status === "open") overview.targets++;
     }
-    const downstream = new Set<number>();
-    if (status === "open") {
-      for (const id of item.openBlockingIids) downstream.add(id);
-      for (const id of downstream) {
-        for (const child of graph.issuesById.get(id)!.openBlockingIids) downstream.add(child);
-      }
-    }
-    const cycle = downstream.delete(iid);
+    const { seen: downstream, cycle } = walkDependencies(graph, [iid], false);
+    downstream.delete(iid);
     const human = status === "open" &&
       (item.triageLabels.includes("ready-for-human") || item.wayfinderKind === "grilling");
     const uncertain = !!(item.unknownBlockers.length || item.conflicts.length || item.input.relationsIncomplete);
@@ -1081,6 +1101,53 @@ export function queryBillboard(
   };
 }
 
+function projectPath(graph: DomainGraph, iid: number, decisions: Map<number, Decision>) {
+  const { impact, cycle } = decisions.get(iid)!;
+  const levels = new Map<number, number[]>([[0, [iid]]]);
+  const placed = new Set([iid]);
+  const actionable: number[] = [];
+  const upstream = [iid];
+  for (const before of [true, false]) {
+    const depths = new Map([[iid, 0]]);
+    walkDependencies(graph, [iid], before, (from, peer, _edge, fresh) => {
+      if (!fresh) return;
+      const depth = depths.get(from)! + (before ? -1 : 1);
+      depths.set(peer, depth);
+      if (placed.has(peer)) return;
+      placed.add(peer);
+      if (!levels.has(depth)) levels.set(depth, []);
+      levels.get(depth)!.push(peer);
+      if (before) upstream.push(peer);
+    });
+  }
+  const unknown: number[] = [], disputed: number[] = [], incomplete: number[] = [], upstreamCycles: number[] = [];
+  let unknownCount = 0;
+  for (const id of upstream) {
+    const item = graph.issuesById.get(id)!;
+    const decision = decisions.get(id)!;
+    if (item.conflicts.length) disputed.push(id);
+    if (item.input.relationsIncomplete) incomplete.push(id);
+    if (item.unknownBlockers.length) {
+      unknown.push(id);
+      unknownCount += item.unknownBlockers.length;
+    }
+    if (id !== iid && decision.cycle) upstreamCycles.push(id);
+    if (id !== iid && !item.openBlockerIids.length && !decision.uncertain) actionable.push(id);
+  }
+  const parents: number[] = [];
+  let parent = graph.issuesById.get(iid)!.parentIid;
+  while (parent !== null) {
+    if (!placed.has(parent)) parents.push(parent);
+    parent = graph.issuesById.get(parent)!.parentIid;
+  }
+  return {
+    iid, tiers: [...levels], parents: parents.reverse(), beforeCount: upstream.length - 1, impact, cycle,
+    actionable, unknown, unknownCount, disputed, incomplete, upstreamCycles,
+    historical: graph.issuesById.get(iid)!.input.status === "closed",
+    noOpenPrerequisite: graph.issuesById.get(iid)!.input.status === "open" && upstream.length === 1 && !decisions.get(iid)!.uncertain,
+  };
+}
+
 /** 项目级关系星图查询：与 Billboard 共用完全一致的命中集合，保留金色菱形 wayfinder:map。 */
 export function queryProjectStarMap(
   graph: DomainGraph,
@@ -1119,17 +1186,13 @@ export function queryProjectStarMap(
     for (const [goal, ids] of external) groups[goal].external = [...ids];
   }
   const scope = new Set(seeds);
-  // Walk each direction separately so a shared ancestor or blocker never pulls
-  // all its unrelated children into a focused query.
-  for (const direction of compact ? [] : ["openBlockerIids", "openBlockingIids"] as const) {
-    const queue = new Set(seeds);
-    for (const iid of queue) {
-      const node = graph.issuesById.get(iid)!;
-      if (node.input.status !== "open") continue;
-      for (const peer of node[direction]) {
-        queue.add(peer);
-        scope.add(peer);
-      }
+  const target = focusIid ?? (matchingSet.size === 1 ? matchingSet.values().next().value : undefined);
+  const path = target ? projectPath(graph, target, decisions) : undefined;
+  if (path) {
+    for (const [, ids] of path.tiers) for (const id of ids) scope.add(id);
+  } else if (!compact) {
+    for (const before of [true, false]) {
+      for (const id of walkDependencies(graph, seeds, before).seen) scope.add(id);
     }
   }
   if (!compact) for (const iid of seeds) {
@@ -1189,7 +1252,7 @@ export function queryProjectStarMap(
     (matchingSet.has(edge.from) && matchingSet.has(edge.to) ? edges : contextEdges).push(edge);
   }
   return {
-    filters, overview, focusIid, groups,
+    filters, overview, focusIid, groups, path,
     totalCount: graph.orderedIids.length,
     matchingCount: matchingSet.size,
     hasNativeWorkflow: graph.hasNativeWorkflow,
@@ -1211,20 +1274,14 @@ export function queryDependencies(graph: DomainGraph, target: number): IssueRead
   const traverse = (before: boolean) => {
     const seen = new Map<number, number>([[target, target]]);
     let last = target;
-    for (const iid of seen.keys()) {
-      const issue = graph.issuesById.get(iid)!;
-      if (iid !== target && issue.input.status !== "open") continue;
-      for (const edge of before ? issue.blockedByEdges : issue.blocksEdges) {
-        const peer = before ? edge.from : edge.to;
-        if (graph.issuesById.get(peer)?.input.status !== "open") continue;
-        edges.add(edge);
-        if (peer === target) cycle = true;
-        if (seen.has(peer)) continue;
-        members.add(peer);
-        seen.set(peer, iid);
-        last = peer;
-      }
-    }
+    const walk = walkDependencies(graph, [target], before, (iid, peer, edge, fresh) => {
+      edges.add(edge);
+      if (!fresh) return;
+      members.add(peer);
+      seen.set(peer, iid);
+      last = peer;
+    }, target);
+    cycle ||= walk.cycle;
     const chain = [last];
     while (last !== target) chain.push(last = seen.get(last)!);
     return { count: historical ? 0 : seen.size - 1, example: before ? chain : chain.reverse() };

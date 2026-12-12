@@ -612,6 +612,22 @@ export interface ProjectStarMapData extends Pick<BillboardQueryData,
     unknown: number;
   }>;
   focusIid: number | null;
+  path?: {
+    iid: number;
+    tiers: [number, number[]][];
+    parents: number[];
+    beforeCount: number;
+    impact: number;
+    cycle: boolean;
+    actionable: number[];
+    disputed: number[];
+    unknown: number[];
+    unknownCount: number;
+    incomplete: number[];
+    upstreamCycles: number[];
+    historical: boolean;
+    noOpenPrerequisite: boolean;
+  };
   matchingCount: number;
   contextNodes?: StarMapNodeDto[];
   contextEdges?: StarMapEdgeDto[];
