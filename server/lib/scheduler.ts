@@ -1,6 +1,6 @@
 // 后端同步调度器：调度权在后端，窗口只订阅（A3–A6）。
 // 退避阶梯 15s→30s→60s→120s→300s 封顶：无变化拉长、有变化或新消费者重置。
-// 消费者=活跃 SSE 订阅（前端窗口）；全部窗口关闭后进入 no-consumer idle 不轮询（A5）。
+// 无 SSE 订阅时停止前台轮询。Hub 托管连接每 5 分钟按同一预算检查已同步项目。
 // 稳态预算（P14）：自动轮按项目核算最近一小时经出口发出的请求，预计超出 60 次时顺延到窗口滑出，
 // 上游持续变化也打不穿预算；手动刷新是用户动作，不受顺延，但计入核算。
 import type { Backend } from "./api.ts";
@@ -50,11 +50,32 @@ export class SyncScheduler {
   /** 验收/受控环境的时间缩放（config.sync.intervalScale，默认 1=真实节奏）；预算窗口同比缩放。 */
   intervalScale: number;
   private stopped = false;
+  private maintenance?: NodeJS.Timeout;
 
   constructor(backend: Backend, events: SchedulerEvents, intervalScale = 1) {
     this.backend = backend;
     this.events = events;
     this.intervalScale = Math.max(0.001, intervalScale || 1);
+  }
+
+  watchJoinedProjects(): void {
+    const run = async () => {
+      try {
+        for (const project of this.backend.projects) {
+          if (this.stopped || this.backend.authError) break;
+          const id = String(project.id);
+          if (!project.membership || this.consumers(id)) continue;
+          const store = this.backend.store(id);
+          if (!store.lastSuccessAt || store.data.syncState === "forbidden") continue;
+          await this.runRound(id, "catchup");
+        }
+      } catch {
+        this.backend.logger?.warn("schedule", "后台检查失败，下轮重试");
+      } finally {
+        if (!this.stopped) this.maintenance = setTimeout(run, this.ladderMs(4)).unref();
+      }
+    };
+    this.maintenance = setTimeout(run, this.ladderMs(4)).unref();
   }
 
   private stateOf(projectId: string): ProjectSchedule {
@@ -204,6 +225,7 @@ export class SyncScheduler {
     try {
       const store = this.backend.store(projectId);
       const result = await this.backend.syncEngine.sync(projectId, store, { reason });
+      if (this.stopped || !this.backend.findProject(projectId)?.membership) return;
       state.lastRoundAt = Date.now();
       state.lastRoundCost = Math.max(1, result.requests.upstream ?? 1);
       const changed =
@@ -213,6 +235,7 @@ export class SyncScheduler {
         result.changes.linksAdded.length +
         result.changes.linksRemoved.length;
       if (changed > 0) {
+        if (reason === "catchup") this.backend.collectNotifications(projectId, result);
         state.backoffStep = 0;
         // P10：revision 只在真有变化时发；「还活着、刚检查过」由 heartbeat 负责。
         this.backend.broadcastRevision(projectId, result);
@@ -230,6 +253,7 @@ export class SyncScheduler {
       this.armTimer(projectId);
       this.events.schedule(projectId, this.phaseOf(projectId));
     } catch (error) {
+      if (this.stopped) return;
       state.lastRoundAt = Date.now();
       state.backoffStep = Math.min(state.backoffStep + 1, BACKOFF_LADDER_MS.length - 1);
       const unexpected = !(error instanceof ApiError);
@@ -250,6 +274,7 @@ export class SyncScheduler {
 
   stop(): void {
     this.stopped = true;
+    clearTimeout(this.maintenance);
     for (const state of this.schedules.values()) {
       if (state.timer) clearTimeout(state.timer);
       state.timer = null;

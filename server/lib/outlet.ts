@@ -9,6 +9,9 @@ import { INTERACTIVE_BATCH_LIMIT } from "./gateway.ts";
 import type { QuotaClass } from "./gateway.ts";
 import type { FileLogger } from "./logger.ts";
 import type { SnapshotData } from "./store.ts";
+import { httpOutcome, type hubAdmission } from "./hub-admission.ts";
+import { CliTransport } from "./cli-transport.ts";
+import type { AccessContextRef } from "../../shared/types.ts";
 
 /** 每轮变动的查询参数：值不进 ETag 键（增量窗口游标），出现与否进键。 */
 const VOLATILE_PARAMS = new Set(["updated_after", "since"]);
@@ -95,6 +98,9 @@ export function asValidatorStore(store: EtagStore): {
 }
 
 export interface UpstreamContext {
+  cliRead?: { apiBase: string; accessContext: AccessContextRef };
+  signal?: AbortSignal;
+  admission?: ReturnType<typeof hubAdmission>;
   gateway: UpstreamGateway;
   etags: EtagStore;
   logger?: FileLogger | null;
@@ -162,6 +168,31 @@ function logUpstream(level: "warn" | "info", message: string, extra?: unknown): 
   currentUpstreamContext()?.logger?.[level]("upstream", message, extra);
 }
 
+const reader = new CliTransport();
+
+async function readViaCli(
+  config: NonNullable<UpstreamContext["cliRead"]>, url: string, headers: Record<string, string>, signal: AbortSignal,
+): Promise<Response> {
+  const { accessContext, apiBase } = config;
+  const base = new URL(apiBase);
+  const github = accessContext.platform === "github";
+  const expectedHost = github && accessContext.host === "github.com" ? "api.github.com" : accessContext.host;
+  if (base.host !== expectedHost || base.pathname !== (github ? "/" : "/api/v4/") || !url.startsWith(apiBase))
+    throw new Error("CLI 读取不支持此平台地址");
+  const token = github ? headers.Authorization?.replace(/^Bearer /, "") : headers["PRIVATE-TOKEN"];
+  if (!token) throw new Error("缺少当前连接令牌");
+  const response = await reader.execute({
+    auth: { accessContext, token }, endpoint: url.slice(apiBase.length), timeoutMs: 20000, signal,
+    headers: Object.fromEntries(Object.entries(headers).filter(([key]) =>
+      /^(accept|if-none-match|x-github-api-version)$/i.test(key))),
+  });
+  if (response.status == null)
+    throw Object.assign(new Error("CLI 平台请求失败"), { outletTimeout: response.timedOut });
+  return new Response(response.notModified || response.status === 204 ? null : response.bodyText, {
+    status: response.status, headers: response.headers.raw,
+  });
+}
+
 /** 收口后的上游 fetch：令牌桶取令牌 + 有界并发 + 条件请求 + 限流下限（429 / GitHub 403 限流）。
  * *不*在这里做重试（重试属于调用层的轮次语义），只做单次请求的收口。
  * conditional=false 用于调用方拿不到缓存 body、无法消费 304 的请求：不发 If-None-Match 就不会收到 304。 */
@@ -204,7 +235,9 @@ export async function upstreamFetch(
   const headers: Record<string, string> = { ...init.headers };
   if (etag) headers["If-None-Match"] = etag;
 
-  const acq = await gateway.acquire(quotaClass);
+  const deadline = AbortSignal.timeout(20000);
+  const signal = AbortSignal.any([deadline, ...[init.signal, context.signal].filter((s): s is AbortSignal => !!s)]);
+  const acq = await gateway.acquire(quotaClass, 20000, signal);
   if (!acq.ok) {
     if (acq.reason === "retry-after") {
       const until = gateway.state().retryAfterUntil;
@@ -221,7 +254,16 @@ export async function upstreamFetch(
   }
   let response: Response;
   try {
-    response = await fetch(url, { ...init, headers });
+    const settle = await context.admission?.(url, signal);
+    try {
+      response = context.cliRead && (!init.method || init.method === "GET")
+        ? await readViaCli(context.cliRead, url, headers, signal)
+        : await fetch(url, { ...init, headers, signal });
+    } catch (error) {
+      await settle?.({ status: null, uncertain: true });
+      throw error;
+    }
+    await settle?.(httpOutcome(response));
   } finally {
     acq.release();
   }

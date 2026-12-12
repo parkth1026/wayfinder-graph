@@ -2,6 +2,7 @@ import type { AccessContextRef, CapabilityMatrix, OperationRecord, RemoteRef } f
 import { CliTransport } from "./cli-transport.ts";
 import { UncertainDeliveryError, type RemoteCommandResult, type ResolvedRemoteCommand, type UnknownOperationVerifier } from "./command-service.ts";
 import { ApiError } from "./errors.ts";
+import { currentUpstreamContext } from "./outlet.ts";
 
 type Creation = Extract<ResolvedRemoteCommand, { kind: "create-issue" | "create-comment" }>;
 type WireItem = {
@@ -70,8 +71,22 @@ export function createRemoteWriter(opts: {
       });
       return { status: res.status, json: (await res.json().catch(() => null)) as WireItem | null };
     }
-    const { status, json } = await cli.execute<WireItem>({
-      auth: { accessContext: ctx, token }, method, endpoint, jsonBody: payload, timeoutMs: 15000,
+    const signal = AbortSignal.timeout(15000);
+    const settle = await currentUpstreamContext()?.admission?.(new URL(endpoint, apiBase).href, signal);
+    let result;
+    try {
+      result = await cli.execute<WireItem>({
+        auth: { accessContext: ctx, token }, method, endpoint, jsonBody: payload, signal, timeoutMs: 15000,
+      });
+    } catch (error) {
+      await settle?.({ status: null, uncertain: true });
+      throw error;
+    }
+    const { status, json, timedOut, headers } = result;
+    const { retryAfter, pollIntervalSec, rateLimitLimit, rateLimitRemaining, rateLimitResetEpochSec } = headers;
+    await settle?.({
+      status, timedOut, isSecondaryRateLimit: result.error?.code === "RATE_LIMITED" && rateLimitRemaining !== 0,
+      headers: { retryAfter, pollIntervalSec, rateLimitLimit, rateLimitRemaining, rateLimitResetEpochSec },
     });
     return { status, json };
   };
@@ -159,7 +174,8 @@ export function createRemoteWriter(opts: {
         if (result) return result;
       }
     } catch (err) {
-      if (err instanceof ApiError && (err.code === "WRITE_REJECTED" || err.code === "WRITE_FORBIDDEN")) throw err;
+      if (!target && err instanceof ApiError &&
+          ["WRITE_REJECTED", "WRITE_FORBIDDEN", "RATE_LIMITED"].includes(err.code)) throw err;
     }
     const err = new UncertainDeliveryError("未能回读与本次写入一致的远端内容，请核对原平台，勿重复提交。");
     err.receipt = target ?? undefined;

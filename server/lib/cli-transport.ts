@@ -556,9 +556,13 @@ export class CliTransport {
     const token = input.auth.token;
 
     let releaseSlot: (() => void) | null = null;
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const requestSignal = input.signal ? AbortSignal.any([deadline, input.signal]) : deadline;
     try {
-      releaseSlot = await this.slotLimiter.acquire(input.signal);
+      releaseSlot = await this.slotLimiter.acquire(requestSignal);
+      requestSignal.throwIfAborted();
     } catch {
+      releaseSlot?.();
       return {
         ok: false,
         status: null,
@@ -642,16 +646,11 @@ export class CliTransport {
         }
       };
 
-      const timer = setTimeout(() => {
-        timedOut = true;
-        terminateChild();
-      }, timeoutMs);
-
       const onAbort = () => {
         timedOut = true;
         terminateChild();
       };
-      input.signal?.addEventListener("abort", onAbort, { once: true });
+      requestSignal.addEventListener("abort", onAbort, { once: true });
 
       child.stdout?.on("data", (chunk: Buffer) => {
         if (truncated) return;
@@ -691,8 +690,7 @@ export class CliTransport {
       child.on("close", (exitCode, signal) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
-        input.signal?.removeEventListener("abort", onAbort);
+        requestSignal.removeEventListener("abort", onAbort);
         releaseSlot?.();
 
         const nowMs = this.now();

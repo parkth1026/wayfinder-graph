@@ -24,6 +24,9 @@ import { serveStatic } from "./static.ts";
 import { blockingEdges } from "./relations.ts";
 import { PRODUCT_NAME, PRODUCT_VERSION } from "./product.ts";
 import { UpstreamGateway } from "./gateway.ts";
+import { hubAdmission } from "./hub-admission.ts";
+import { CallerWaitTimeoutError, SharedTaskCoordinator } from "./cli-transport.ts";
+import { NotificationCatchupDeduplicator } from "../../hub/lib/tray-supervisor.ts";
 import { SyncScheduler } from "./scheduler.ts";
 import { generateDiagnosticsPackage } from "./diagnose.ts";
 import type { FileLogger } from "./logger.ts";
@@ -161,6 +164,8 @@ export class Backend {
   private readonly writeEnabled: boolean;
   private commandServices = new Map<string, CommandService>();
   private generation = 1;
+  private identityChecks = new SharedTaskCoordinator({ defaultTaskDeadlineMs: 20000 });
+  private notifications = new NotificationCatchupDeduplicator();
   private partitionDir = "";
 
   get authGeneration(): number {
@@ -184,9 +189,12 @@ export class Backend {
     this.syncEngine.logger = this.logger;
     this.configureClient(dir);
     this.startBackground();
+    if (this.trustProxyToken)
+      withUpstreamContext(this.upstreamContext(), () => this.scheduler.watchJoinedProjects());
   }
 
   private retireAccess(): void {
+    this.notifications = new NotificationCatchupDeduplicator();
     for (const store of this.stores.values()) store.retire();
     this.stores.clear();
     this.commandServices.clear();
@@ -667,6 +675,7 @@ export class Backend {
             projectId,
           ),
         error: (e) => {
+          if (e.code === "AUTH_EXPIRED") this.invalidateAccess(errors.authExpired(this.apiBase));
           // P2：业务错误走 event: error，形状与普通接口逐字段一致；只发给订阅了该项目的窗口。
           this.broadcastSse(
             "error",
@@ -705,6 +714,25 @@ export class Backend {
           event.projectId,
         ),
     });
+  }
+
+  collectNotifications(projectId: string, result: SyncRoundResult): void {
+    const username = this.identity?.username?.toLowerCase();
+    if (!username || this.authError) return;
+    const { host } = this.currentAccessContext();
+    const store = this.store(projectId);
+    for (const iid of new Set([...result.changes.added, ...result.changes.updated])) {
+      const issue = store.issue(iid);
+      if (!issue) continue;
+      const mentions = issue.description.match(/(?<![\w.-])@[\w.-]+/g) ?? [];
+      this.notifications.ingest([{
+        platform: this.platform, host, projectKey: projectId, issueIid: iid,
+        issueTitle: issue.title, observedAt: issue.updatedAt, changeKind: "updated",
+        assignedToUser: issue.assignee.toLowerCase() === username,
+        mentionedUser: mentions.some(name => name.toLowerCase() === "@" + username),
+        watchedIssue: false,
+      }]);
+    }
   }
 
   /** revision 广播（P10：只在真有变化时发）。同一轮结果被手动刷新与调度轮同时拿到时只广播一次。 */
@@ -809,7 +837,11 @@ export class Backend {
   }
 
   private upstreamContext() {
-    return { gateway: this.gateway, etags: this.etags!, logger: this.logger };
+    const admission = this.trustProxyToken
+      ? hubAdmission(this.deriveDataRoot(), this.backendId, this.trustProxyToken, this.authGeneration) : undefined;
+    const cliRead = process.env.WAYFINDER_CLI_READS === "1"
+      ? { apiBase: this.apiBase, accessContext: this.currentAccessContext() } : undefined;
+    return { gateway: this.gateway, etags: this.etags!, logger: this.logger, admission, cliRead };
   }
 
   private changedAccess() {
@@ -939,7 +971,7 @@ export class Backend {
 
   async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const path = (request.url ?? "/").split("?")[0];
-    if (path.startsWith("/api/") && path !== "/api/health" && !this.authSettled)
+    if (path.startsWith("/api/") && path !== "/api/health" && path !== "/api/backend/shutdown" && !this.authSettled)
       await this.authReady;
     const context = this.upstreamContext();
     return withUpstreamContext(context, async () => {
@@ -962,7 +994,7 @@ export class Backend {
         console.log(
           `[backend] ${method} ${path} -> ${response.statusCode} ${Date.now() - started}ms`,
         );
-        if (response.statusCode >= 500)
+        if (response.statusCode >= 400)
           this.logger?.warn(
             "backend",
             `${method} ${path} -> ${response.statusCode} ${Date.now() - started}ms`,
@@ -1013,7 +1045,9 @@ export class Backend {
 
     {
       if (path === "/api/health") {
-        return this.sendJson(response, 200, { ok: true, pid: process.pid });
+        return this.sendJson(response, 200, {
+          ok: true, pid: process.pid, identityVerified: Boolean(this.credential && this.identity && !this.authError),
+        });
       }
       if (path === "/api/events" && method === "GET") {
         if (this.authError) throw this.authError;
@@ -1101,8 +1135,16 @@ export class Backend {
       }
       if (path === "/api/auth/check" && method === "POST") {
         // 身份核验属 interactive 配额类（C1 分类表）。
-        const result = await withUpstreamScope(null, () => this.checkAuth(), {
-          quotaClass: "interactive",
+        const context = this.upstreamContext();
+        const { value: result } = await this.identityChecks.runOrJoin({
+          taskKey: this.backendId + ":" + this.authGeneration,
+          callerTimeoutMs: 2000,
+          run: signal => withUpstreamContext({ ...context, signal }, () =>
+            withUpstreamScope(null, () => this.checkAuth(), { quotaClass: "interactive" })),
+        }).catch(error => {
+          if (error instanceof CallerWaitTimeoutError)
+            throw new ApiError(504, "CALLER_WAIT_TIMEOUT", "身份核验仍在进行，请稍后查看连接状态", null, true);
+          throw error;
         });
         return this.sendJson(response, 200, {
           ...this.identityEcho(),
@@ -1119,6 +1161,16 @@ export class Backend {
                   action: result.error.action,
                 }
               : null,
+        });
+      }
+      if (path === "/api/notifications" && method === "GET") {
+        this.requireToken();
+        const items = [...this.notifications.pendingByIssue.values()].map(entry => entry.item)
+          .filter(item => this.findProject(item.projectKey)?.membership &&
+            this.store(item.projectKey).data.syncState !== "forbidden" && this.store(item.projectKey).issue(item.issueIid))
+          .sort((a, b) => b.latestObservedAt.localeCompare(a.latestObservedAt));
+        return this.sendJson(response, 200, {
+          ...this.identityEcho(), totalRelevantIssues: items.length, items: items.slice(0, 50),
         });
       }
       if (path === "/api/diagnostics" && method === "GET") {

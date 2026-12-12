@@ -9,6 +9,7 @@ import { dirname, extname, join, normalize } from "node:path";
 import { readRuntime } from "../../server/lib/runtime.ts";
 import { hubError, HUB_BASE_PORT, HUB_PORT_SPAN, type HubError } from "./errors.ts";
 import type { ConnectionManager } from "./manager.ts";
+import type { ControlRequest } from "../../server/lib/hub-admission.ts";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -257,6 +258,15 @@ export class HubServer {
       });
       return;
     }
+    if (path === "/api/hub/admission" && method === "POST") {
+      const signature = request.headers["x-wayfinder-control"];
+      const result = typeof signature === "string"
+        ? (await this.manager()).admission(await readBody(request) as ControlRequest, signature)
+        : null;
+      if (!result) return sendHubError(response, hubError(403, "PERMISSION_DENIED", "准入请求校验失败"));
+      response.setHeader("x-wayfinder-control", result.signature);
+      return sendJson(response, 200, result.result);
+    }
     if (path === "/api/hub/connections" && method === "GET") {
       sendJson(response, 200, await (await this.manager()).connections());
       return;
@@ -278,7 +288,9 @@ export class HubServer {
     }
     const statusMatch = path.match(/^\/api\/hub\/connections\/([^/]+)\/status$/);
     if (statusMatch && method === "GET") {
-      const result = await (await this.manager()).statusOf(decodeURIComponent(statusMatch[1]));
+      const manager = await this.manager();
+      const id = decodeURIComponent(statusMatch[1]);
+      const result = await manager.statusOf(id);
       if (!result.ok) {
         sendHubError(response, result.error);
         return;
@@ -286,6 +298,7 @@ export class HubServer {
       const payload: Record<string, unknown> = {
         connectionId: result.connectionId,
         status: result.status,
+        supervision: manager.supervision(id),
       };
       if (result.identityVerified !== undefined) payload.identityVerified = result.identityVerified;
       if (result.error) payload.error = result.error;

@@ -59,6 +59,8 @@ function statusLine(card) {
   else if (card.running) parts.push("运行中");
   else parts.push("未运行");
   if (card.lastUsed) parts.push("上次使用");
+  if (card.credentialAccount && card.credentialAccount !== card.identityUsername)
+    parts.push("凭据槽 " + card.credentialAccount);
   if (card.credentialVerifiedAt && !card.running)
     parts.push("上次验证 " + fmtDate(card.credentialVerifiedAt));
   if (card.directOnly) parts.push("直连模式（非 hub 启动）");
@@ -80,6 +82,7 @@ function cardHtml(card) {
     <div class="grow">
       <strong>${esc(card.identityUsername || card.identityId)} @ ${esc(card.host)}</strong>
       <p>${esc(statusLine(card))}</p>
+      <div data-notifications></div>
     </div>
     ${current ? '<span class="badge green">使用中</span>' : ""}
     <div class="actions">${actions}</div>
@@ -94,6 +97,23 @@ function renderConnections(data) {
   els.emptyState.classList.toggle("hidden", cards.length > 0);
   els.listHint.classList.toggle("hidden", cards.length === 0);
   els.cards.innerHTML = cards.map(cardHtml).join("");
+  for (const node of els.cards.querySelectorAll("[data-card]")) {
+    const id = node.dataset.card;
+    const card = cards.find(item => item.connectionId === id);
+    if (!card?.running || card.directOnly || card.starting) continue;
+    const base = "/c/" + encodeURIComponent(id) + "/";
+    void call(base + "api/notifications").then(summary => {
+      if (!node.isConnected || !summary.totalRelevantIssues) return;
+      const list = node.querySelector("[data-notifications]");
+      list.textContent = "与你有关的变化 · " + summary.totalRelevantIssues + " 项";
+      for (const item of summary.items.slice(0, 3)) {
+        const link = document.createElement("a");
+        link.href = base + "?" + new URLSearchParams({ project: item.projectKey, issue: item.issueIid });
+        link.textContent = item.projectKey + " #" + item.issueIid + " " + item.issueTitle;
+        list.append(document.createElement("br"), link);
+      }
+    }).catch(() => {});
+  }
 }
 
 async function refresh() {

@@ -244,16 +244,12 @@ export class TraySupervisor {
     return this.getSnapshot();
   }
 
-  /**
-   * 上游异常汇报（OFFLINE / AUTH_EXPIRED / RATE_LIMITED）：
-   * 只要本地 `/api/health` 存活，仅更新托盘连接降级诊断，严禁重启健康运行的本地服务进程！
-   */
-  async reportUpstreamIssue(input: {
+  noteUpstreamIssue(input: {
     connectionId: string;
     kind: UpstreamDegradedKind;
     message: string;
     retryAtMs?: number | null;
-  }): Promise<TraySupervisorSnapshot> {
+  }): void {
     const nowMs = this.now();
     this.upstreamDiagnostics.set(input.connectionId, {
       connectionId: input.connectionId,
@@ -262,6 +258,10 @@ export class TraySupervisor {
       retryAtMs: input.retryAtMs ?? null,
       observedAtMs: nowMs,
     });
+  }
+
+  async reportUpstreamIssue(input: Parameters<TraySupervisor["noteUpstreamIssue"]>[0]): Promise<TraySupervisorSnapshot> {
+    this.noteUpstreamIssue(input);
 
     // 若本地服务运行中，验证本地健康状态；只要本地健康就保持原实例零重启
     if (this.state === "running" && this.activeInstance) {

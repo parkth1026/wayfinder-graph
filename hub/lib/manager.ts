@@ -11,12 +11,15 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { AdmissionAuthority, type AdmissionPermit } from "./admission-authority.ts";
+import { controlSignature, type ControlRequest, type ControlResponse } from "../../server/lib/hub-admission.ts";
 import net from "node:net";
 import { listCredentialSlots, parseCredentialTarget } from "../../server/lib/credentials.ts";
 import type { CredentialSlot } from "../../server/lib/credentials.ts";
 import { PRODUCT_VERSION } from "../../server/lib/product.ts";
-import { pidAlive } from "../../server/lib/runtime.ts";
+import { pidAlive, readRuntime } from "../../server/lib/runtime.ts";
+import { TraySupervisor, type SupervisedInstanceHandle } from "./tray-supervisor.ts";
 import {
   cachedOrigin,
   identityDirName,
@@ -116,6 +119,11 @@ interface ConstructorDeps {
 
 export class ConnectionManager {
   private spawns = new Map<string, SpawnState>();
+  private guards = new Map<string, TraySupervisor>();
+  private launching = new Map<string, ReturnType<ConnectionManager["launch"]>>();
+  private shuttingDown = false;
+  private authority: AdmissionAuthority;
+  private leases = new Map<string, { owner: string; permit: AdmissionPermit; timer: NodeJS.Timeout }>();
 
   private deps: {
     dataRoot: string;
@@ -126,6 +134,133 @@ export class ConnectionManager {
 
   constructor(deps: ConstructorDeps) {
     this.deps = deps;
+    this.authority = new AdmissionAuthority({ dataRoot: deps.dataRoot });
+    for (const entry of this.registry().backends) {
+      if (entry.productVersion === PRODUCT_VERSION && pidAlive(entry.pid) &&
+          dirname(entry.dataDir) === identitiesDirPath(deps.dataRoot) && this.isProxiable(entry.backendId))
+        this.supervise(entry.backendId, entry.dataDir, entry);
+    }
+  }
+
+  private supervise(id: string, dir: string, first: { pid: number; port: number }) {
+    if (this.guards.has(id) || this.shuttingDown) return;
+    let initial = true;
+    const handle = (pid: number, port: number): SupervisedInstanceHandle => ({
+      instanceId: id + ":" + pid, pid, port,
+    });
+    const guard = new TraySupervisor({
+      maxRestartsInWindow: 3,
+      spawnService: async () => {
+        if (initial) {
+          initial = false;
+          return handle(first.pid, first.port);
+        }
+        const started = await this.start(id, true);
+        const next = this.spawns.get(id);
+        if (!started.ok || !next?.pid || !next.port) throw new Error("后端未能启动");
+        return handle(next.pid, next.port);
+      },
+      verifyOldInstanceReleased: async previous => {
+        if (!previous) return true;
+        const runtime = readRuntime(dir);
+        return !this.shuttingDown && !pidAlive(previous.pid) && !pidAlive(runtime?.pid);
+      },
+      probeLocalHealth: async instance => ({ healthy: await this.backendHealthy(instance) }),
+    });
+    this.guards.set(id, guard);
+    let nextProbe = 0;
+    const monitor = async () => {
+      if (this.shuttingDown || this.guards.get(id) !== guard) return;
+      try {
+        const active = guard.activeInstance;
+        if (active && !pidAlive(active.pid)) {
+          const runtime = readRuntime(dir);
+          const state = this.spawns.get(id);
+          if (state?.status === "auth-failed" || (runtime?.pid === active.pid &&
+              ["shutdown api", "SIGTERM", "SIGINT"].includes(runtime.exitReason ?? ""))) {
+            await guard.userStop();
+            this.guards.delete(id);
+            return;
+          }
+          this.spawns.set(id, { ...active, status: "stopped", at: Date.now(), error: null });
+          for (const [key, lease] of this.leases) {
+            if (lease.owner !== id) continue;
+            clearTimeout(lease.timer);
+            this.leases.delete(key);
+            this.authority.completePermit(lease.permit, { status: null, uncertain: true });
+          }
+          const snapshot = guard.onProcessExit("后端进程异常退出");
+          this.deps.log("warn", "backend exit", { connectionId: id, state: snapshot.state,
+            attempts: snapshot.restartsInWindow, retryAt: snapshot.nextRestartAtMs });
+        } else if (!active || (Date.now() >= nextProbe && this.spawns.get(id)?.status !== "starting")) {
+          nextProbe = Date.now() + 5000;
+          await guard.tick();
+        }
+        if (guard.state === "failed-awaiting-user") {
+          this.spawns.set(id, { status: "start-failed", at: Date.now(), pid: null, port: null,
+            error: hubError(502, "RESTART_LIMIT", "后端反复退出，已暂停自动重启。请检查日志后手动重试。", { retryable: true }) });
+          return;
+        }
+      } catch {
+        this.deps.log("warn", "backend supervision failed", { connectionId: id });
+      }
+      setTimeout(monitor, 250).unref();
+    };
+    void guard.start().then(monitor);
+  }
+
+  supervision(id: string) {
+    return this.guards.get(id)?.getSnapshot();
+  }
+
+  admission(input: ControlRequest, signature: string | undefined) {
+    const { connectionId } = input;
+    const { config } = this.resolveConnection(connectionId);
+    const key = config?.trustProxy?.proxyToken;
+    if (!key || !Number.isFinite(input.issued) || Math.abs(Date.now() - input.issued) > 5000 ||
+        signature !== controlSignature(key, input)) return null;
+    const signed = (result: ControlResponse) => ({ result, signature: controlSignature(key, [input, result]) });
+    if (input.action === "complete") {
+      const lease = this.leases.get(input.permitId);
+      if (!lease || lease.owner !== connectionId) return signed({ accepted: false });
+      clearTimeout(lease.timer);
+      this.leases.delete(input.permitId);
+      const { accepted, cooldownAppliedMs } = this.authority.completePermit(lease.permit, input.outcome);
+      const { status } = input.outcome;
+      const guard = this.guards.get(connectionId);
+      if (guard && accepted) {
+        if (cooldownAppliedMs > 0 || status === 401 || status === null || status >= 500)
+          guard.noteUpstreamIssue({
+            connectionId, kind: cooldownAppliedMs > 0 ? "RATE_LIMITED" : status === 401 ? "AUTH_EXPIRED" : "OFFLINE",
+            message: status === null ? "平台未响应" : "HTTP " + status,
+            retryAtMs: cooldownAppliedMs > 0 ? Date.now() + cooldownAppliedMs : null,
+          });
+        else if (status < 400) guard.clearUpstreamIssue(connectionId);
+      }
+      return signed({ accepted });
+    }
+    const id = config.auth.expectedIdentity?.id;
+    const result = this.authority.tryAcquire({
+      accessContext: {
+        platform: config.source.platform, host: new URL(config.source.baseUrl).host,
+        bindingId: connectionId, principalId: id == null ? null : String(id), authGeneration: input.authGeneration,
+      },
+      bucket: input.bucket, endpointKey: input.endpoint,
+    });
+    if (!result.granted) {
+      if (result.reason !== "CONCURRENCY_LIMIT")
+        this.guards.get(connectionId)?.noteUpstreamIssue({
+          connectionId, kind: "RATE_LIMITED", message: result.reason, retryAtMs: Date.now() + result.retryAfterMs,
+        });
+      return signed({ reason: result.reason, retryAfterMs: result.retryAfterMs });
+    }
+    const { permit } = result;
+    const timer = setTimeout(() => {
+      this.leases.delete(permit.permitId);
+      this.authority.completePermit(permit, { status: null, timedOut: true });
+    }, 25000).unref();
+    this.leases.set(permit.permitId, { owner: connectionId, permit, timer });
+    return signed({ permitId: permit.permitId });
   }
 
   // ── registry / 身份目录 ──
@@ -216,12 +351,10 @@ export class ConnectionManager {
         host: entry.host,
         identityId: entry.identityId,
         identityUsername: entry.identityUsername,
+        credentialAccount: entry.account,
         running: spawn?.status === "starting" || pidAlive(entry.pid),
-        lastUsed: Boolean(
-          lastUsed &&
-          identityDirName(lastUsed.platform, lastUsed.host, lastUsed.identityId) ===
-            entry.dataDir.split(/[\\/]/).pop(),
-        ),
+        lastUsed: lastUsed?.platform === entry.platform && lastUsed.host === entry.host &&
+          lastUsed.identityId === entry.identityId && lastUsed.account === entry.account,
         autoEnter: false,
         credentialState: cred.credentialState,
         credentialVerifiedAt: cred.credentialVerifiedAt,
@@ -258,11 +391,10 @@ export class ConnectionManager {
           host,
           identityId,
           identityUsername: config.auth?.expectedIdentity?.username ?? identityId,
+          credentialAccount: account,
           running: false,
-          lastUsed: Boolean(
-            lastUsed &&
-            identityDirName(lastUsed.platform, lastUsed.host, lastUsed.identityId) === name,
-          ),
+          lastUsed: lastUsed?.platform === config.source.platform && lastUsed.host === host &&
+            lastUsed.identityId === identityId && lastUsed.account === account,
           autoEnter: false,
           credentialState: cred.credentialState,
           credentialVerifiedAt: cred.credentialVerifiedAt,
@@ -289,7 +421,17 @@ export class ConnectionManager {
 
   // ── 启动编排（api-mock §2） ──
 
-  async start(connectionId: string): Promise<
+  start(connectionId: string, recovering = false) {
+    const existing = this.launching.get(connectionId);
+    if (existing) return existing;
+    const guard = this.guards.get(connectionId);
+    if (!recovering && guard?.state === "failed-awaiting-user") this.guards.delete(connectionId);
+    const launch = this.launch(connectionId, recovering).finally(() => this.launching.delete(connectionId));
+    this.launching.set(connectionId, launch);
+    return launch;
+  }
+
+  private async launch(connectionId: string, recovering: boolean): Promise<
     | {
         ok: true;
         connectionId: string;
@@ -313,6 +455,8 @@ export class ConnectionManager {
         }),
       };
     const dir = dataDir!;
+    if (!recovering && this.guards.get(connectionId)?.state === "backing-off")
+      return { ok: true, connectionId, status: "starting", entry: `/c/${connectionId}/` };
     const spawnState = this.spawns.get(connectionId);
     if (spawnState?.status === "starting")
       return { ok: true, connectionId, status: "starting", entry: `/c/${connectionId}/` };
@@ -327,7 +471,8 @@ export class ConnectionManager {
           port: entry.port,
           error: null,
         });
-        await this.markLastUsed(connectionId, entry);
+        this.supervise(connectionId, dir, entry);
+        if (!recovering) await this.markLastUsed(connectionId, entry);
         return { ok: true, connectionId, status: "ready", entry: `/c/${connectionId}/` };
       }
       // 版本接管（A9 同款）：不同版本的健康后端 → 请求让位（等 ≤3s 不强杀，报 PID）。
@@ -374,6 +519,7 @@ export class ConnectionManager {
       (readJsonSafe<{ listen?: { port?: number } } | null>(join(dir, "backend.json"), null)?.listen
         ?.port as number | undefined) ?? entry?.port;
     const port = await this.pickPort(previousPort);
+    if (this.shuttingDown) return { ok: false, error: hubError(503, "STOPPING", "Hub 正在退出") };
     // per 启动新代理 token（api-mock §5：每次启动生成新值、覆盖旧值、旧值即刻失效；CSPRNG ≥128bit）。
     const proxyToken = randomBytes(32).toString("base64url");
     this.stampTrustProxy(dir, proxyToken);
@@ -400,7 +546,9 @@ export class ConnectionManager {
       error: null,
     });
     this.deps.log("info", `spawn backend connection=${connectionId} pid=${pid} port=${port}`);
-    void this.watchStartup(connectionId, dir, port, pid, entry);
+    child.on("error", () => this.deps.log("error", "backend spawn error", { connectionId }));
+    if (pid) this.supervise(connectionId, dir, { pid, port });
+    void this.watchStartup(connectionId, dir, port, pid, entry, recovering);
     return {
       ok: true,
       connectionId,
@@ -417,16 +565,18 @@ export class ConnectionManager {
     port: number,
     pid: number | null,
     entry: RegistryEntry | null,
+    recovering: boolean,
   ): Promise<void> {
     try {
       let healthyPid: number | null = null;
       for (let i = 0; i < 120; i += 1) {
+        if (this.spawns.get(connectionId)?.pid !== pid || !pidAlive(pid)) return;
         const health = await fetchJson<{ ok: boolean; pid: number }>(
           `http://127.0.0.1:${port}/api/health`,
           {},
           1500,
         );
-        if (health?.ok) {
+        if (health?.ok && health.pid === pid) {
           healthyPid = health.pid;
           break;
         }
@@ -448,10 +598,12 @@ export class ConnectionManager {
       // 等认证终态（auth.status 离开 unknown）。
       let info: BackendAuthInfo | null = null;
       for (let i = 0; i < 160; i += 1) {
+        if (this.spawns.get(connectionId)?.pid !== pid || !pidAlive(pid)) return;
         info = await fetchJson<BackendAuthInfo>(`http://127.0.0.1:${port}/api/backend`, {}, 2000);
         if (info?.auth?.status && info.auth.status !== "unknown") break;
         await new Promise((r) => setTimeout(r, 250));
       }
+      if (this.spawns.get(connectionId)?.pid !== pid || !pidAlive(pid)) return;
       const identityId = info?.identity?.id != null ? String(info.identity.id) : null;
       if (info?.auth?.status !== "ready" || identityId == null) {
         const authError = info?.auth?.error;
@@ -513,7 +665,7 @@ export class ConnectionManager {
         port,
         error: null,
       });
-      await this.markLastUsed(connectionId, newEntry);
+      if (!recovering) await this.markLastUsed(connectionId, newEntry);
       this.deps.log(
         "info",
         `connection ready connection=${connectionId} pid=${healthyPid} port=${port}`,
@@ -554,6 +706,8 @@ export class ConnectionManager {
 
   /** 请求一个在跑后端让位：POST /api/backend/shutdown，等 ≤3s；true=已让位。 */
   private async requestYield(entry: { pid: number; port: number }): Promise<boolean> {
+    if (!pidAlive(entry.pid)) return true;
+    if (!(await this.backendHealthy(entry))) return !pidAlive(entry.pid);
     await fetch(`http://127.0.0.1:${entry.port}/api/backend/shutdown`, {
       method: "POST",
       signal: AbortSignal.timeout(3000),
@@ -626,19 +780,14 @@ export class ConnectionManager {
       if (spawn.status === "starting") return { ok: true, connectionId, status: "starting" };
       return { ok: true, connectionId, status: spawn.status, error: spawn.error ?? undefined };
     }
-    if (spawn?.status === "ready") {
-      // ready 只说明启动观察器见过它就绪；后端之后死掉（外部停止/崩溃）没有事件通知 hub。
-      // 复核存活，死了就地降级——否则转场壳按 ready 进入反代、反代又交回转场壳，重定向死循环。
-      const pid = spawn.pid ?? entry?.pid ?? null;
-      if (pid == null || !pidAlive(pid)) {
-        this.spawns.set(connectionId, { ...spawn, status: "stopped", at: Date.now() });
-        return { ok: true, connectionId, status: "stopped" };
-      }
-      return { ok: true, connectionId, status: "ready", identityVerified: true };
+    const worker = spawn ?? entry;
+    if (worker && worker.port && pidAlive(worker.pid)) {
+      const health = await fetchJson<{ ok: boolean; pid: number; identityVerified: boolean }>(
+        `http://127.0.0.1:${worker.port}/api/health`, {}, 1500,
+      );
+      if (health?.ok && health.pid === worker.pid)
+        return { ok: true, connectionId, status: "ready", identityVerified: health.identityVerified === true };
     }
-    // 无内存状态（hub 重启后）：按 registry 现势判。
-    if (entry && (await this.backendHealthy(entry)))
-      return { ok: true, connectionId, status: "ready", identityVerified: true };
     return { ok: true, connectionId, status: "stopped" };
   }
 
@@ -776,7 +925,14 @@ export class ConnectionManager {
       identity = probed.identity;
       verifiedNow = true;
     }
-    const dirName = identityDirName(platform, host, identity.id);
+    const primary = identityDirName(platform, host, identity.id);
+    const bound = readJsonSafe<BackendConfig | null>(
+      join(identitiesDirPath(this.deps.dataRoot), primary, "backend.json"), null,
+    );
+    // 保留首个凭据的旧目录；同主体新增凭据槽必须获得独立的绑定、验证器和操作日志。
+    const dirName = bound && (bound.auth.account !== slot.account || bound.auth.adapter !== slot.sourceKind)
+      ? primary + "-slot-" + createHash("sha256").update(slotTarget).digest("hex").slice(0, 20)
+      : primary;
     const dataDir = join(identitiesDirPath(this.deps.dataRoot), dirName);
     mkdirSync(dataDir, { recursive: true });
     const file = join(dataDir, "backend.json");
@@ -794,9 +950,7 @@ export class ConnectionManager {
         adapter: slot.sourceKind,
         host,
         account: slot.account,
-        ...(existing?.auth?.expectedIdentity
-          ? { expectedIdentity: existing.auth.expectedIdentity }
-          : {}),
+        expectedIdentity: existing?.auth?.expectedIdentity ?? { id: identity.id, username: identity.username },
       },
       listen: { host: "127.0.0.1", port: existing?.listen?.port ?? 0 },
       trustProxy: { proxyToken: initialToken },
@@ -901,13 +1055,24 @@ export class ConnectionManager {
     stopping: string[];
     refused: { backendId: string; pid: number; port: number }[];
   }> {
+    this.shuttingDown = true;
     const registry = this.registry();
+    const targets = new Map(registry.backends.map(({ backendId, pid, port }) => [backendId, { backendId, pid, port }]));
+    for (const [backendId, state] of this.spawns) {
+      if (state.status === "starting" && state.pid && state.port)
+        targets.set(backendId, { backendId, pid: state.pid, port: state.port });
+    }
     const stopping: string[] = [];
     const refused: { backendId: string; pid: number; port: number }[] = [];
     await Promise.all(
-      registry.backends
+      [...targets.values()]
         .filter((entry) => pidAlive(entry.pid))
         .map(async (entry) => {
+          if (this.spawns.get(entry.backendId)?.status === "starting") {
+            const deadline = Date.now() + 2000;
+            while (Date.now() < deadline && pidAlive(entry.pid) && !(await this.backendHealthy(entry)))
+              await new Promise(resolve => setTimeout(resolve, 50));
+          }
           const yielded = await this.requestYield(entry);
           if (yielded) stopping.push(entry.backendId);
           else refused.push({ backendId: entry.backendId, pid: entry.pid, port: entry.port });
