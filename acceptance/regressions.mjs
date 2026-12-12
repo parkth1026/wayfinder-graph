@@ -38,21 +38,27 @@ try {
     const { page, context } = await openApp(browser, backend, { path: "/?project=104&view=list" });
     try {
       await page.locator("#query").fill("#600");
-      await page.waitForFunction(() => document.querySelectorAll(".record").length === 1);
+      await page.getByRole("button", { name: "查看全部状态" }).click();
+      const hits = page.locator('.record[data-hit="true"]');
+      await hits.locator('[data-row-open="600"]').waitFor();
+      assert.equal(await hits.count(), 1);
+      assert.equal(await hits.locator(".wf-status-pill").innerText(), "已关闭");
       await page.locator("#filtersButton").click();
-      const labels = await page.locator("#filterTags label").allTextContents();
+      const labels = await page.locator("#filterTags label:visible").allInnerTexts();
       const allTags = [
         ...new Set(run.fixtures.datasets.issues[104].flatMap((issue) => issue.labels)),
       ];
       for (const tag of allTags)
         assert.ok(
-          labels.some((label) => label.trim() === tag),
+          labels.some((label) => label.trim() === (tag === "wayfinder:map" ? `◆ ${tag}` : tag)),
           `missing facet ${tag}`,
         );
       await page.locator('[data-close="filtersDialog"]').first().click();
       await page.locator("#query").fill("#2");
-      await page.waitForFunction(() => document.querySelector(".record")?.dataset.iid === "2");
-      assert.equal(await page.locator(".record .badge").first().textContent(), "未关闭");
+      await hits.locator('[data-row-open="2"]').waitFor();
+      assert.equal(await hits.count(), 1);
+      assert.equal(await hits.locator(".wf-status-pill").innerText(), "未关闭");
+      await page.locator('.record[data-ancestor-context="true"] [data-row-open="1"]').waitFor();
     } finally {
       await context.close();
     }
@@ -92,20 +98,26 @@ try {
   await check("tree-pagination-beyond-500", async () => {
     const { page, context } = await openApp(browser, backend, { path: "/?project=104&view=tree" });
     try {
+      await page.getByRole("button", { name: "全部展开" }).click();
+      const rows = page.locator(".billboard-list .record");
+      const readRange = async (end, timeout) => {
+        const start = Math.max(1, end - 199);
+        await page.getByRole("button", { name: `加载更多 · 当前 ${start}–${end} /` }).waitFor({ timeout });
+        const ids = await rows.locator(".record-iid").allInnerTexts();
+        assert.equal(ids.length, end - start + 1);
+        return ids;
+      };
+      const seen = await readRange(100, 3000);
       for (let count = 200; count <= 600; count += 100) {
-        await page.locator(".loadmore").click({ timeout: 2500 });
-        await page.waitForFunction(
-          (n) => document.querySelector("#resultSummary").textContent.includes(`已显示 ${n} /`),
-          count,
-          { timeout: 3000 },
-        );
+        await page.getByRole("button", { name: /加载更多 · 当前/ }).click({ timeout: 2500 });
+        const batch = await readRange(count, 3000);
+        assert.deepEqual(batch.slice(0, 100), seen.slice(-100));
+        seen.push(...batch.slice(100));
       }
+      assert.equal(new Set(seen).size, 600);
       await page.reload();
-      await page.waitForFunction(
-        () => document.querySelector("#resultSummary").textContent.includes("已显示 600 /"),
-        null,
-        { timeout: 5000 },
-      );
+      assert.deepEqual(await readRange(600, 5000), seen.slice(-200));
+      await page.getByRole("button", { name: "全部折叠" }).waitFor();
     } finally {
       await context.close();
     }
@@ -126,19 +138,24 @@ try {
       path: "/?project=101&view=list&issue=11",
     });
     try {
-      await page.waitForSelector("#reader[open]");
-      await page.evaluate(() => {
-        document.querySelector("#readerScroll").scrollTop = 180;
-      });
-      await page.waitForTimeout(200);
-      const before = await page.locator("#readerScroll").evaluate((el) => el.scrollTop);
-      assert.ok(before > 0);
+      const article = page.locator("body.mode-fullpage #reader[open] .p-body-card .p-reader-copy");
+      const issue = page.locator("#readerTitle .reader-title-iid");
+      await article.waitFor();
+      assert.equal(await issue.innerText(), "#11");
+      await page.evaluate(() => window.scrollTo(0, 180));
+      await page.waitForFunction(() => window.scrollY === 180, null, { timeout: 3000 });
+      const before = await page.evaluate(() => window.scrollY);
       await page.reload();
-      await page.waitForSelector("#reader[open]");
-      await page.waitForTimeout(200);
-      assert.ok(
-        Math.abs((await page.locator("#readerScroll").evaluate((el) => el.scrollTop)) - before) < 3,
-      );
+      await article.waitFor();
+      await page.waitForSelector('body[data-app-ready="1"]');
+      assert.equal(await issue.innerText(), "#11");
+      const after = await page.evaluate(() => window.scrollY);
+      assert.ok(Math.abs(after - before) < 3, `reader scroll changed from ${before} to ${after}`);
+      await page.goto(`${backend.baseUrl}/?project=101&issue=13`);
+      await article.waitFor();
+      await page.waitForSelector('body[data-app-ready="1"]');
+      assert.equal(await issue.innerText(), "#13");
+      assert.equal(await page.evaluate(() => window.scrollY), 0);
     } finally {
       await context.close();
     }

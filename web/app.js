@@ -175,11 +175,11 @@ function applyRoute() {
     }
     const explicitView = route.get("view");
     const sort = route.get("sort");
+    const navigation = performance.getEntriesByType("navigation")[0];
     if (sort)
         updateFilter(state.filters, "sort", sort);
     if (explicitView) {
         state.view = normalizeView(explicitView);
-        const navigation = performance.getEntriesByType("navigation")[0];
         const restorePreview = navigation?.type === "reload" && state.reader?.mode === "preview";
         if (!restorePreview && !route.has("issue") && !route.has("show")) {
             state.reader = null;
@@ -189,6 +189,8 @@ function applyRoute() {
     const previewShowIid = Number(route.get("show"));
     if (Number.isInteger(fullIssueIid) && fullIssueIid > 0) {
         state.selected = fullIssueIid;
+        if (navigation?.type === "reload" && state.reader?.mode === "full" && state.reader.id === fullIssueIid)
+            return;
         state.pendingReaderOpen = fullIssueIid;
         state.pendingReaderMode = "full";
     }
@@ -386,7 +388,10 @@ async function refreshData(reason = "refresh") {
             await openReader(ctx, targetIid, { mode: targetMode });
         }
         else if (state.reader && reason === "restore") {
+            const reader = state.reader;
             await renderReader(ctx, { autoSelectInitialGroup: false });
+            if (state.reader === reader && reader.mode === "full")
+                window.scrollTo(0, reader.scrollTop);
         }
     }
     catch (error) {
@@ -2157,7 +2162,11 @@ function wireEvents() {
         void refreshData("restore");
         armSync();
     });
-    window.addEventListener("pagehide", rememberPosition);
+    window.addEventListener("pagehide", () => {
+        if (state.reader?.mode === "full")
+            state.reader.scrollTop = window.scrollY;
+        rememberPosition();
+    });
     byId("mainContent").addEventListener("scroll", () => {
         if (state.projectId != null) {
             state.scroll[`${state.projectId}:${state.view}`] =

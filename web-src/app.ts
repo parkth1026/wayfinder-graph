@@ -234,10 +234,10 @@ function applyRoute(): void {
 
   const explicitView = route.get("view");
   const sort = route.get("sort");
+  const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
   if (sort) updateFilter(state.filters, "sort", sort);
   if (explicitView) {
     state.view = normalizeView(explicitView);
-    const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
     const restorePreview = navigation?.type === "reload" && state.reader?.mode === "preview";
     if (!restorePreview && !route.has("issue") && !route.has("show")) {
       state.reader = null;
@@ -249,6 +249,7 @@ function applyRoute(): void {
 
   if (Number.isInteger(fullIssueIid) && fullIssueIid > 0) {
     state.selected = fullIssueIid;
+    if (navigation?.type === "reload" && state.reader?.mode === "full" && state.reader.id === fullIssueIid) return;
     state.pendingReaderOpen = fullIssueIid;
     state.pendingReaderMode = "full";
   } else if (Number.isInteger(previewShowIid) && previewShowIid > 0) {
@@ -440,7 +441,9 @@ async function refreshData(reason: "refresh" | "navigate" | "restore" = "refresh
       state.pendingReaderMode = null;
       await openReader(ctx, targetIid, { mode: targetMode });
     } else if (state.reader && reason === "restore") {
+      const reader = state.reader;
       await renderReader(ctx, { autoSelectInitialGroup: false });
+      if (state.reader === reader && reader.mode === "full") window.scrollTo(0, reader.scrollTop);
     }
   } catch (error) {
     if (myEpoch !== ctx.epoch) return;
@@ -2290,7 +2293,10 @@ function wireEvents(): void {
     armSync();
   });
 
-  window.addEventListener("pagehide", rememberPosition);
+  window.addEventListener("pagehide", () => {
+    if (state.reader?.mode === "full") state.reader.scrollTop = window.scrollY;
+    rememberPosition();
+  });
 
   byId<HTMLElement>("mainContent").addEventListener(
     "scroll",
