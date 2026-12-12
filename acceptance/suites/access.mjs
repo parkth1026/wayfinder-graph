@@ -4,6 +4,8 @@ import { waitForProject } from "../lib/browser.mjs";
 import { startBackend, PRODUCT_ROOT } from "../lib/product.mjs";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
+import assert from "node:assert/strict";
+import { accessContextDirName } from "../../server/lib/registry.ts";
 
 export async function run({ run, fixtures }) {
   const expect = fixtures.expectations;
@@ -65,9 +67,18 @@ export async function run({ run, fixtures }) {
           throw new Error("prompt identity leak A");
         if (!promptB.includes("team/beta") || promptB.includes("team/alpha"))
           throw new Error("prompt identity leak B");
-        // 快照文件按项目隔离
-        const snapshots = readdirSync(join(backend.dataDir, "snapshots")).sort();
-        if (snapshots.length < 2) throw new Error(`snapshots not isolated: ${snapshots}`);
+        const { accessContext } = (await backend.api("/api/backend")).json;
+        const projects = join(backend.dataDir, "partitions", accessContextDirName(accessContext), "projects");
+        const snapshots = ["101", "102"].map((id) => {
+          const manifest = JSON.parse(readFileSync(join(projects, id, "manifest.json"), "utf8"));
+          assert.deepEqual(manifest.accessContext, accessContext);
+          assert.equal(manifest.projectId, id);
+          const file = manifest.resources.snapshot.payloadFile;
+          const snapshot = JSON.parse(readFileSync(join(projects, id, file), "utf8"));
+          const title = fixtures.datasets.issues[id].find((issue) => issue.iid === 10).title;
+          assert.equal(snapshot.issues[10].title, title);
+          return { id, file };
+        });
         await run.screenshot(a.page, "same-iid-alpha.png");
         await run.screenshot(b.page, "same-iid-beta.png");
         await a.context.close();

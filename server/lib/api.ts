@@ -902,8 +902,9 @@ export class Backend {
     const retryDue = (checkedAt?: string) => !checkedAt || Date.now() - Date.parse(checkedAt) >= 15_000;
     const needsNotes = refresh === "notes" || ((entry.notes === null || entry.notesFetchedAtKey !== entry.updatedAt) &&
       (!entry.notesError || retryDue(entry.notesCheckedAt)));
-    const needsLinks = entry.linksFetchedAtKey !== entry.updatedAt &&
-      (!entry.linksError || retryDue(entry.linksCheckedAt) || refresh === "relations");
+    const needsLinks = refresh === "relations" || (entry.linksError
+      ? retryDue(entry.linksCheckedAt)
+      : entry.linksFetchedAtKey !== entry.updatedAt);
     return this.subresourceRefresher.enqueueIfNeeded({
       projectId, iid, needsNotes, needsLinks,
       runRefresh: () => withUpstreamScope(projectId, async () => {
@@ -922,7 +923,7 @@ export class Backend {
 
   private async refreshLinks(store: ProjectStore, iid: number): Promise<void> {
     const { projectId } = store;
-    const version = store.issue(iid)?.updatedAt;
+    const before = store.issue(iid);
     try {
       await this.syncEngine.ensureLinksForScope(projectId, store, [iid]);
     } catch (err) {
@@ -931,7 +932,7 @@ export class Backend {
       if (this.authError) return;
       const draft = store.fork();
       const current = draft.issue(iid);
-      if (!current || current.updatedAt !== version || current.linksFetchedAtKey === version) return;
+      if (!current || current.updatedAt !== before?.updatedAt || current.linksCheckedAt !== before.linksCheckedAt) return;
       current.linksCheckedAt = new Date().toISOString();
       current.linksError = (err instanceof ApiError ? err : errors.upstreamUnavailable("关系加载失败"))
         .payload(this.backendId).error;

@@ -4,7 +4,7 @@ import { Run } from "./lib/report.mjs";
 import { platformApi } from "../fixtures/index.mjs";
 const { ensureFixtures } = platformApi;
 import { setupSuite, addAndSync, openApp, control } from "./lib/harness.mjs";
-import { deriveLinks } from "../server/lib/model.ts";
+import { setTimeout as delay } from "node:timers/promises";
 
 const run = new Run(
   "regressions",
@@ -14,6 +14,24 @@ const run = new Run(
 run.fixtures = ensureFixtures();
 const { backend, mock, browser, cleanup } = await setupSuite(run);
 let failures = 0;
+async function readRelations(project, iid, refresh = false) {
+  const path = `/api/v2/projects/${project}/issues/${iid}`;
+  if (refresh) {
+    const response = await backend.api(path + "?refresh=relations");
+    assert.ok(response.json.refreshHandle?.resources.includes("relations"));
+  }
+  for (let n = 0; n < 100; n++) {
+    const { status, json } = await backend.api(path);
+    assert.equal(status, 200);
+    if (!json.refreshHandle) {
+      assert.equal(json.data.subResources.relations.coverage, "complete");
+      return json.data;
+    }
+    await delay(25);
+  }
+  assert.fail(`关系未完成刷新 ${path}`);
+}
+
 async function check(name, fn) {
   try {
     await fn();
@@ -28,10 +46,14 @@ try {
   await addAndSync(backend, mock, "scale/mega");
   await addAndSync(backend, mock, "team/gamma");
   await check("ordinary-graph-shows-one-hop-native-relation", async () => {
-    const graph = await backend.api("/api/projects/103/graph?focus=3");
-    assert.ok(graph.json.nodes.some((node) => node.iid === 5));
+    const reader = await readRelations(103, 3);
+    assert.ok(reader.navigation.relates.open.some((peer) => peer.iid === 5));
+    const graph = await backend.api("/api/v2/projects/103/star-map?focus=3&status=all");
+    assert.equal(graph.json.data.focusIid, 3);
+    assert.ok(graph.json.data.nodes.some((node) => node.iid === 5));
     assert.ok(
-      graph.json.edges.some((edge) => edge.kind === "relates" && edge.directional === false),
+      graph.json.data.edges.some((edge) => edge.kind === "relates" && edge.directional === false &&
+        edge.source === "native-links" && ((edge.from === 3 && edge.to === 5) || (edge.from === 5 && edge.to === 3))),
     );
   });
   await check("opened-state-and-full-project-filter-options", async () => {
@@ -64,6 +86,7 @@ try {
     }
   });
   await check("native-blocking-provenance-and-project-identity", async () => {
+    const before = await readRelations(101, 16);
     await control(mock, "addLink", {
       project: 101,
       a: 16,
@@ -71,29 +94,39 @@ try {
       linkType: "blocks",
       preserveTimestamp: true,
     });
-    await backend.api("/api/projects/101/sync", { method: "POST", body: "{}" });
-    const graph = await backend.api("/api/projects/101/graph?focus=10");
+    const after = await readRelations(101, 16, true);
+    assert.equal(after.issue.updatedAt, before.issue.updatedAt);
+    const graph = await backend.api("/api/v2/projects/101/star-map?focus=16&status=all");
     assert.ok(
-      graph.json.edges.some(
-        (edge) => edge.from === 16 && edge.to === 15 && edge.source.kind === "native-links",
+      graph.json.data.edges.some(
+        (edge) => edge.from === 16 && edge.to === 15 && edge.kind === "blocks" &&
+          edge.directional && edge.source === "native-links",
       ),
     );
-    const relation = deriveLinks(
-      [{ iid: 12, project_id: 102, link_type: "relates_to", title: "Other project" }],
-      12,
-      101,
-    );
-    assert.equal(relation.relates.length, 0);
-    assert.equal(relation.external[0].projectId, 102);
+    mock.links["101:12"].push({ iid: 12, project_id: 102, link_type: "relates_to" });
+    const { relates } = (await readRelations(101, 12)).navigation;
+    assert.ok(![...relates.open, ...relates.closed].some((peer) => peer.iid === 12));
+    assert.ok(relates.unknown.some((peer) => peer.displayNumber === 12 && peer.projectLocator === "102"));
   });
   await check("unchanged-timestamp-link-reconciliation", async () => {
-    await backend.api("/api/projects/101/issues/12");
+    const before = await readRelations(101, 12);
+    const full = () => backend.api("/api/projects/101/sync", {
+      method: "POST", body: JSON.stringify({ reason: "full" }),
+    });
+    const linked = (data) => data.navigation.relates.closed.some((peer) => peer.iid === 16);
+    assert.equal(linked(before), false);
     await control(mock, "addLink", { project: 101, a: 12, b: 16, preserveTimestamp: true });
-    const synced = await backend.api("/api/projects/101/sync", { method: "POST", body: "{}" });
+    const synced = await full();
     assert.ok(synced.json.changes.linksAdded.some(([a, b]) => a === 12 && b === 16));
+    const added = await readRelations(101, 12);
+    assert.equal(added.issue.updatedAt, before.issue.updatedAt);
+    assert.equal(linked(added), true);
     await control(mock, "removeLink", { project: 101, a: 12, b: 16, preserveTimestamp: true });
-    const removed = await backend.api("/api/projects/101/sync", { method: "POST", body: "{}" });
+    const removed = await full();
     assert.ok(removed.json.changes.linksRemoved.some(([a, b]) => a === 12 && b === 16));
+    const after = await readRelations(101, 12);
+    assert.equal(after.issue.updatedAt, before.issue.updatedAt);
+    assert.equal(linked(after), false);
   });
   await check("tree-pagination-beyond-500", async () => {
     const { page, context } = await openApp(browser, backend, { path: "/?project=104&view=tree" });

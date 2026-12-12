@@ -124,6 +124,7 @@ export class SyncEngine {
     const full = !since || reason === "full" || roundNumber % this.fullEvery === 0;
     const client = this.client!;
     const canCount = typeof client.countIssues === "function";
+    const auditedLinks = new Map<number, string | undefined>();
 
     try {
       let raws: (RawGitLabIssue | CommonIssue)[];
@@ -184,9 +185,18 @@ export class SyncEngine {
         for (const iid of store.retainAll(present)) changes.removed.push(iid);
       }
 
-      // links 即时对账：变化 issue ∪ 旧邻居 ∪ 原生父子差集（双向一致）。全量轮跳过
-      // （万级项目的 links 首次按图范围补齐，全量轮只负责 issue 删除对账）。
-      if (!full) {
+      if (full) {
+        // 关系可独立于 updated_at 变化。全量轮按上次检查时间轮转已读取的关系，冷启动仍按需加载。
+        const cached = store.issues()
+          .filter(issue => issue.linksFetchedAtKey)
+          .sort((a, b) => (a.linksCheckedAt ?? "").localeCompare(b.linksCheckedAt ?? ""))
+          .slice(0, this.auditBatchSize);
+        for (const { iid, linksCheckedAt } of cached) {
+          auditedLinks.set(iid, linksCheckedAt);
+          await this.reconcileLinks(projectId, store, iid, requests, changes);
+        }
+      } else {
+        // 增量轮即时对账：变化 issue ∪ 旧邻居 ∪ 原生父子差集。
         const neighborsBefore = new Map<number, number[]>();
         for (const iid of [...changes.added, ...changes.updated]) {
           neighborsBefore.set(iid, store.relatesNeighbors(iid));
@@ -311,6 +321,12 @@ export class SyncEngine {
       const state =
         error instanceof ApiError && [403, 404].includes(error.status) ? "forbidden" : "offline";
       const failure = published.fork();
+      for (const [iid, checkedAt] of auditedLinks) {
+        const entry = failure.issue(iid);
+        if (!entry || entry.linksCheckedAt !== checkedAt) continue;
+        entry.linksCheckedAt = new Date().toISOString();
+        entry.linksError = { code, message: (error as Error).message };
+      }
       delete failure.data.listValidators;
       failure.markFailure(code, (error as Error).message ?? String(error), state);
       published.commit(failure);
@@ -407,19 +423,15 @@ export class SyncEngine {
     return followUps.filter((n) => store.issue(n));
   }
 
-  /** 图范围打开前确保范围内节点 links 已按当前版本拉取（按需补齐，缓存键 = issue updatedAt）。
-   * 整批有界并发补齐后一次落盘（C1/C4：8 节点图冷打开从写 8 次 404KB 到写 1 次）。 */
+  /** 调用方按过期状态或用户显式刷新选择目标。关联可独立于 Issue 时间戳变化。 */
   async ensureLinksForScope(
     projectId: string,
     store: ProjectStore,
     iids: number[],
     requests: RoundRequests = { list: 0, links: 0, detail: 0, notes: 0 },
   ): Promise<void> {
-    const pending = iids.filter((iid) => {
-      const issue = store.issue(iid);
-      return issue && issue.linksFetchedAtKey !== issue.updatedAt;
-    });
-    if (!pending.length) return; // 空补齐不重置也不汇报写盘计数（图路由会连续调用两次）
+    const pending = iids.filter((iid) => store.issue(iid));
+    if (!pending.length) return;
     await withUpstreamScope(projectId, async (scope) => {
       store.roundWriteCount = 0;
       const draft = store.fork();

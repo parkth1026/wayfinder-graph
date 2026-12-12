@@ -65,6 +65,56 @@ function scenario(name, run) {
   });
 }
 
+scenario("failed relation checks retain the last edge and its uncertainty across restart", async ({
+  request, restart, intercept, store,
+}) => {
+  const [a, b] = store.issues();
+  const reader = project + "/issues/" + a.iid;
+  const pair = [a.iid, b.iid].sort((x, y) => x - y);
+  const rows = [a, b].map((issue, i) => ({
+    ...dataset.issues[101][i], iid: issue.iid, updated_at: issue.updatedAt,
+  }));
+  const linked = data => [...data.navigation.relates.open, ...data.navigation.relates.closed]
+    .some(peer => peer.iid === b.iid);
+  let fail = false;
+  intercept((url, _, reply) => {
+    if (url.pathname.endsWith(list)) return reply(200, rows, { "X-Total": "2" });
+    if (!url.pathname.endsWith("/links")) return false;
+    if (fail && url.pathname.endsWith("/" + a.iid + "/links")) return reply(503, {});
+    const other = url.pathname.endsWith("/" + a.iid + "/links") ? b : a;
+    return reply(200, [{ iid: other.iid, link_type: "relates_to" }], { "X-Total": "1" });
+  });
+  const full = () => request(sync, { reason: "full" });
+  const first = await full();
+  assert.equal(first.http, 200);
+  assert.ok(linked((await request(reader)).data), JSON.stringify({ pair, requests: first.requests }));
+  fail = true;
+  assert.ok((await request(reader + "?refresh=relations")).refreshHandle);
+  const retained = async () => {
+    for (let i = 0; i < 100; i++) {
+      const { data, refreshHandle } = await request(reader);
+      if (!refreshHandle) {
+        assert.ok(linked(data));
+        assert.equal(data.subResources.relations.coverage, "partial");
+        assert.equal(data.subResources.relations.refreshState, "error");
+        return;
+      }
+      await sleep(20);
+    }
+    assert.fail("relation refresh did not settle");
+  };
+  await retained();
+  await restart();
+  await retained();
+  fail = false;
+  assert.equal((await full()).http, 200);
+  assert.equal((await request(reader)).data.subResources.relations.coverage, "complete");
+  fail = true;
+  assert.ok((await full()).http >= 500);
+  await restart();
+  await retained();
+});
+
 scenario("a failed page cannot prime a 304 across restart", async ({ request, intercept, restart, store }) => {
   const before = store.lastSuccessAt;
   const rows = dataset.issues[104].slice(0, 101).map((raw, i) => ({

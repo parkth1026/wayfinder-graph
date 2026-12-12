@@ -264,9 +264,10 @@ export async function run({ run, fixtures }) {
         await waitForRecords(win.page, { min: 10 });
         const page = win.page;
         try {
+          await page.locator("#toggleFlat").click();
           await page.locator('[data-filter-status="all"]').click();
           await waitForRecords(page, { min: 17 });
-          const beforeRecords = await page.locator(".record").count();
+          const beforeRecords = await page.locator(".record").evaluateAll(rows => rows.map(row => row.dataset.iid));
           await page.evaluate(() => {
             document.querySelector("#mainContent").scrollTop = 130;
           });
@@ -286,10 +287,10 @@ export async function run({ run, fixtures }) {
             throw new Error(`offline bar: ${barText}`);
           await page.waitForTimeout(400);
           const state = await page.evaluate(() => ({
-            records: document.querySelectorAll(".record").length,
+            records: Array.from(document.querySelectorAll(".record"), row => row.dataset.iid),
             scrollTop: Math.round(document.querySelector("#mainContent").scrollTop),
           }));
-          if (beforeRecords < 17 || state.records !== beforeRecords)
+          if (new Set(beforeRecords).size !== 17 || state.records.join() !== beforeRecords.join())
             throw new Error(
               `snapshot lost on failure: ${state.records} != ${beforeRecords} records`,
             );
@@ -318,7 +319,7 @@ export async function run({ run, fixtures }) {
       await caseWrap(run, "reading-version-prompt", async () => {
         const win = await openClockWindow();
         const page = win.page;
-        const before = await page.locator("#syncButton").textContent();
+        const before = (await backend.api("/api/v2/projects/101/billboard")).json.resourceState.lastCheckedAt;
         await control(mock, "updateIssue", {
           project: 101,
           iid: 12,
@@ -334,16 +335,16 @@ export async function run({ run, fixtures }) {
         );
         await run.screenshot(page, "pending-changes.png");
         // prompt 的同步时间随批次加载更新为新水位
+        await page.locator("#toggleFlat").click();
         await page.locator('[data-filter-status="all"]').click();
-        await page.waitForSelector('.record[data-iid="12"]');
-        await page.locator(".record .title", { hasText: "#12" }).first().click();
+        await page.locator('[data-row-open="12"]').click();
         await page.waitForSelector("#reader[open]");
         await page.locator('[data-reader-tab="prompt"]').click();
         const promptText = await page.locator(".prompt-text").inputValue();
         const syncLine = promptText.split("\n").find((l) => l.startsWith("同步时间："));
         const afterTime = syncLine.replace("同步时间：", "");
         if (!afterTime || afterTime === "未同步") throw new Error("sync time missing in prompt");
-        if (before.includes(afterTime.slice(0, 5)))
+        if (!(Date.parse(afterTime) > Date.parse(before)))
           throw new Error(`sync time not advanced: ${before} -> ${syncLine}`);
         if (!promptText.includes("阅读版本的正文更新载荷。"))
           throw new Error(`updated body not in payload: ${promptText}`);
