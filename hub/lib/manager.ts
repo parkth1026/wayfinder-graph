@@ -173,15 +173,20 @@ export class ConnectionManager {
       if (this.shuttingDown || this.guards.get(id) !== guard) return;
       try {
         const active = guard.activeInstance;
-        if (active && !pidAlive(active.pid)) {
+        // 停机时监听端口可能先关闭。健康探测进入退避后，仍需核对同一 PID 的退出记录。
+        const observed = active ?? guard.previousExitedInstance;
+        const exited = observed && !pidAlive(observed.pid);
+        if (observed && (!active || exited)) {
           const runtime = readRuntime(dir);
           const state = this.spawns.get(id);
-          if (state?.status === "auth-failed" || (runtime?.pid === active.pid &&
+          if (state?.status === "auth-failed" || (runtime?.pid === observed.pid &&
               ["shutdown api", "SIGTERM", "SIGINT"].includes(runtime.exitReason ?? ""))) {
             await guard.userStop();
             this.guards.delete(id);
             return;
           }
+        }
+        if (active && exited) {
           this.spawns.set(id, { ...active, status: "stopped", at: Date.now(), error: null });
           for (const [key, lease] of this.leases) {
             if (lease.owner !== id) continue;
@@ -460,6 +465,8 @@ export class ConnectionManager {
     const spawnState = this.spawns.get(connectionId);
     if (spawnState?.status === "starting")
       return { ok: true, connectionId, status: "starting", entry: `/c/${connectionId}/` };
+    if (spawnState?.status === "start-failed" && spawnState.error?.code === "STALE_BACKEND" &&
+        pidAlive(spawnState.pid)) return { ok: false, error: spawnState.error };
 
     // 在跑且可代理：读盘上 trustProxy 段（同用户可读，界内成立），直接 ready。
     if (entry && (await this.backendHealthy(entry))) {
@@ -608,9 +615,17 @@ export class ConnectionManager {
       if (info?.auth?.status !== "ready" || identityId == null) {
         const authError = info?.auth?.error;
         // G4：不静默换身份——关掉刚起的后端（本机接口），registry 摘牌；身份目录与项目数据保留。
-        await fetch(`http://127.0.0.1:${port}/api/backend/shutdown`, { method: "POST" }).catch(
-          () => {},
-        );
+        const guard = this.guards.get(connectionId);
+        if (guard?.activeInstance?.pid === healthyPid) {
+          this.guards.delete(connectionId);
+          await guard.userStop();
+        }
+        if (!(await this.requestYield({ pid: healthyPid, port }))) {
+          const error = hubError(409, "STALE_BACKEND",
+            `认证失败的后端尚未退出（pid ${healthyPid}），请在进程退出后重试。`, { retryable: true });
+          this.spawns.set(connectionId, { status: "start-failed", at: Date.now(), pid, port, error });
+          return;
+        }
         await updateRegistry(this.deps.dataRoot, (registry) => ({
           ...registry,
           backends: registry.backends.filter((b) => b.port !== port),
@@ -712,7 +727,8 @@ export class ConnectionManager {
       method: "POST",
       signal: AbortSignal.timeout(3000),
     }).catch(() => {});
-    for (let i = 0; i < 100; i += 1) {
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline) {
       if (!pidAlive(entry.pid)) return true;
       await new Promise((r) => setTimeout(r, 30));
     }
@@ -1059,7 +1075,8 @@ export class ConnectionManager {
     const registry = this.registry();
     const targets = new Map(registry.backends.map(({ backendId, pid, port }) => [backendId, { backendId, pid, port }]));
     for (const [backendId, state] of this.spawns) {
-      if (state.status === "starting" && state.pid && state.port)
+      if ((state.status === "starting" || state.error?.code === "STALE_BACKEND" && state.status === "start-failed") &&
+          state.pid && state.port)
         targets.set(backendId, { backendId, pid: state.pid, port: state.port });
     }
     const stopping: string[] = [];

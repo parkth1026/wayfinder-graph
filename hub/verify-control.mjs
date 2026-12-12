@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync } from "node:fs";
-import { pidAlive } from "../server/lib/runtime.ts";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { platformApi } from "../fixtures/index.mjs";
+import { pidAlive } from "../server/lib/runtime.ts";
 
 const pkg = resolve(process.env.GRAPH_PACKAGE_DIR ?? ".");
 const runtime = process.env.GRAPH_PACKAGE_DIR ? join(pkg, "runtime", "node.exe") : process.execPath;
@@ -168,23 +168,29 @@ async function workspace(t, { github = false, writes = false, background = false
     }
     const result = await get("/api/hub/connections/start", { connectionId: id });
     assert.ok(["starting", "ready"].includes(result.status), result.error?.code);
-    await until(async () => (await status(id)).status === expected);
+    const reached = await until(async () => {
+      const current = await status(id);
+      return current.status === expected && current;
+    });
     if (expected === "ready") {
       const info = await api(id, "backend");
       assert.equal(info.identity.id, user.id);
       assert.equal(info.capabilities.write, writes);
     }
+    return reached;
   }
   t.after(async () => {
     try {
       if (hub && pidAlive(hub.pid) && (await get("/api/hub/health")).pid === hub.pid) {
-        await get("/api/hub/shutdown", {});
+        const shutdown = await get("/api/hub/shutdown", {});
         await until(() => !pidAlive(hub.pid));
+        assert.deepEqual(shutdown.refused, []);
+        assert.equal(shutdown.ok, true);
       }
     } finally {
       source.closeAllConnections();
       source.close();
-      rmSync(root, { force: true, recursive: true, maxRetries: 5 });
+      await rm(root, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 });
     }
   });
   await launch();
@@ -247,12 +253,17 @@ test("Hub 在首轮身份核验时停止，不遗留尚未登记的后端", asyn
 test("首次认证被拒后停止，凭据恢复时可再次启动", async t => {
   const w = await workspace(t);
   w.platform.status = 401;
-  await w.start("a", owner, "auth-failed");
+  const refused = await w.start("a", owner, "auth-failed");
+  assert.equal(refused.error?.code, "AUTH_EXPIRED");
+  assert.equal(refused.supervision, undefined);
   await wait(1600);
-  assert.equal((await w.status("a")).error?.code, "AUTH_EXPIRED");
+  const later = await w.status("a");
+  assert.equal(later.status, "auth-failed");
+  assert.equal(later.error?.code, "AUTH_EXPIRED");
   assert.equal(w.platform.count, 1);
   w.platform.status = 200;
   await w.start("a");
+  assert.equal((await w.status("a")).supervision.activeInstance.pid, (await w.api("a", "health")).pid);
   assert.equal(w.platform.count, 2);
 });
 
@@ -311,7 +322,9 @@ test("强制终止后端后自动恢复，主动停止和失权均不触发重�
   await w.api("a", "backend/shutdown", {});
   await until(() => !pidAlive(second));
   await wait(2600);
-  assert.equal((await w.status("a")).status, "stopped");
+  const stopped = await w.status("a");
+  assert.equal(stopped.status, "stopped");
+  assert.equal(stopped.supervision, undefined);
   assert.equal(w.platform.count, 3);
 });
 
