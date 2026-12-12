@@ -60,6 +60,15 @@ test("GitHub 跨仓父项与本仓同号，保留定位符，三个视图均不�
   const graph = (await request(base + "star-map?status=all")).data;
   assert.ok(!graph.edges.some(edge => edge.kind === "parent" && edge.to === child.iid));
   assert.ok(graph.unknownEndpoints.some(loc => loc.projectLocator === repository_url));
+  const legacy = ghBase + "/api/projects/1001/issues";
+  const row = (await request(legacy + "?state=all&q=%23" + child.iid)).items[0];
+  assert.equal(row.iid, child.iid);
+  assert.equal(row.mapIid, null);
+  assert.equal(row.mapTitle, null);
+  const { issue } = await request(legacy + "/" + child.iid);
+  assert.equal(issue.mapIid, null);
+  assert.ok(issue.relations.some(r => r.kind === "native-parent" && r.crossProject && r.iid === outside.number));
+  assert.ok(issue.relations.some(r => r.evidence.includes("Part of #" + outside.number)));
 });
 
 test("授权代次在后端、列表、星图、阅读器和操作日志一致", async t => {
@@ -141,6 +150,44 @@ test("v1 与 v2 的未阻塞、未知及阻塞集合相同", async t => {
     assert.deepEqual(v1.items.map(row => row.iid).sort(), v2.data.matchingIids);
     assert.equal(v1.total, v2.data.matchingIids.length);
   }
+});
+
+test("v1 列表与筛选、星图按原生父项归属，缺少原生父项时采纳正文", async t => {
+  const { ghBase } = await workspace(t);
+  for (const [project, iid, goal] of [[1002, 161, 171], [1001, 110, 101]]) {
+    const list = ghBase + "/api/projects/" + project + "/issues?state=all";
+    const rows = (await request(list + "&limit=500")).items;
+    const item = rows.find(row => row.iid === iid);
+    const filtered = await request(list + "&map=" + goal);
+    const graph = await request(ghBase + "/api/v2/projects/" + project + "/star-map?status=all");
+    assert.ok(filtered.matchingIids.includes(iid));
+    assert.equal(graph.data.nodes.find(node => node.iid === iid).map, goal);
+    assert.equal(item.mapIid, goal);
+    assert.equal(item.mapTitle, rows.find(row => row.iid === goal).title);
+    const { issue } = await request(ghBase + "/api/projects/" + project + "/issues/" + iid);
+    assert.equal(issue.mapIid, goal);
+    if (project === 1002) {
+      assert.ok(issue.relations.some(r => r.kind === "native-parent" && r.iid === 171));
+      assert.ok(issue.relations.some(r => r.kind === "map" && r.evidence.includes("Part of #160")));
+    }
+  }
+});
+
+test("GitHub 改用原生父项后，旧正文目标不再列出该子项", async t => {
+  const { ghBase, ghMock, ghBackend } = await workspace(t);
+  const legacy = ghBase + "/api/projects/1001/issues/";
+  const hasChild = async () => (await request(legacy + 101)).issue.relations
+    .some(r => r.kind === "child" && r.iid === 110);
+  assert.ok(await hasChild());
+  const repository_url = new URL("/repositories/1001", ghBackend.apiBase).href;
+  const parent = (await request(legacy + 15)).issue;
+  intercept(ghMock, (url, reply, pass) => url.pathname.endsWith("/110/parent")
+    ? reply({ number: parent.iid, title: parent.title, repository_url }) : pass());
+  const { issue } = await request(legacy + "110?refresh=relations");
+  assert.equal(issue.mapIid, 15);
+  assert.ok(issue.relations.some(r => r.evidence.includes("Part of #101")));
+  assert.equal(await hasChild(), false);
+  assert.ok((await request(legacy + 15)).issue.relations.some(r => r.kind === "native-child" && r.iid === 110));
 });
 
 test("双平台评论刷新保留平台编号与修改时间，旧版详情也能读取", async t => {

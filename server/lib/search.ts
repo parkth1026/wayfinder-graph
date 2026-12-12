@@ -3,22 +3,8 @@
 import type { IssueEntry } from "./model.ts";
 import { queryBillboard } from "../domain/kernel.ts";
 import { projectQueries, toBoundaryApiError } from "./query-service.ts";
-import type { IssueRow, ProjectRecord } from "../../shared/types.ts";
+import type { BillboardNodeDto, IssueRow, ProjectRecord } from "../../shared/types.ts";
 import type { ProjectStore } from "./store.ts";
-
-function blockerIndex(store: ProjectStore): Map<number, number[]> {
-  // F2：索引缓存在 store 上（同一快照 revision 内重建 0 次），任何变更后失效。
-  return store.blockerIndex();
-}
-function openBlockersOf(
-  store: ProjectStore,
-  entry: IssueEntry,
-  index: Map<number, number[]>,
-): IssueEntry[] {
-  return (index.get(entry.iid) ?? [])
-    .map((iid) => store.issue(iid))
-    .filter((b): b is IssueEntry => Boolean(b && b.state === "opened"));
-}
 
 export interface SearchParams {
   q?: string;
@@ -62,36 +48,24 @@ export function filterIssues(
   return matchingRows(store, identityUsername, params, project).map(row => store.issue(row.iid)!);
 }
 
-function kindOf(entry: IssueEntry): string {
-  for (const label of entry.labels) {
-    if (label.startsWith("wayfinder:")) {
-      const kind = label.slice("wayfinder:".length);
-      if (["map", "research", "prototype", "grilling", "task"].includes(kind)) return kind;
-    }
-  }
-  return "issue";
-}
-
 /** 列表行（含 tree 需要的归属信息与开放 blocker 计数）。 */
-export function toRow(
-  store: ProjectStore,
-  entry: IssueEntry,
-  blockers: Map<number, number[]> = blockerIndex(store),
-): IssueRow {
-  const map = entry.mapIid != null ? store.issue(entry.mapIid) : null;
+export function toRow(store: ProjectStore, node: BillboardNodeDto): IssueRow {
+  const entry = store.issue(node.iid)!;
+  const mapIid = node.decision?.map ?? null;
   return {
     iid: entry.iid,
     title: entry.title,
     state: entry.state,
     labels: entry.labels,
-    type: kindOf(entry),
-    isMap: kindOf(entry) === "map",
+    type: node.wayfinderKind,
+    isMap: node.wayfinderKind === "map",
     assignee: entry.assignee,
-    mapIid: entry.mapIid,
-    mapTitle: map ? map.title : null,
+    mapIid,
+    mapTitle: mapIid == null ? null : store.issue(mapIid)?.title ?? null,
     updatedAt: entry.updatedAt,
     notesCount: entry.notesCount,
-    openBlockers: openBlockersOf(store, entry, blockers).length,
+    openBlockers: node.openBlockerIids.length,
+    uncertain: node.decision?.uncertain,
   };
 }
 
@@ -116,7 +90,6 @@ export function searchResponse(
   const offset = Math.max(0, Number(params.offset ?? 0) || 0);
   const limit = Math.min(500, Math.max(1, Number(params.limit ?? 100) || 100));
   const page = rows.slice(offset, offset + limit);
-  const blockers = new Map(page.map(node => [node.iid, node.openBlockerIids]));
   return {
     total: rows.length,
     knownTotal: store.issueCount,
@@ -135,9 +108,6 @@ export function searchResponse(
       ].sort(),
       tags: [...new Set(store.issues().flatMap((entry) => entry.labels))].sort(),
     },
-    items: page.map(node => ({
-      ...toRow(store, store.issue(node.iid)!, blockers),
-      uncertain: node.decision?.uncertain,
-    })),
+    items: page.map(node => toRow(store, node)),
   };
 }

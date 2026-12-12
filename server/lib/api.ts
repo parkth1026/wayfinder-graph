@@ -19,7 +19,7 @@ import { ProjectStore } from "./store.ts";
 import { SyncEngine, SyncLog } from "./sync.ts";
 import { searchResponse, toRow, filterIssues } from "./search.ts";
 import type { SearchParams } from "./search.ts";
-import { kindOfLabels, deriveIssue } from "./model.ts";
+import { deriveIssue } from "./model.ts";
 import { serveStatic } from "./static.ts";
 import { blockingEdges } from "./relations.ts";
 import { PRODUCT_NAME, PRODUCT_VERSION } from "./product.ts";
@@ -39,6 +39,7 @@ import {
   buildAccessContextRef,
   executeBillboardQuery,
   projectIssueUrl,
+  projectQueries,
   executeIssueReaderQuery,
   executeProjectStarMapQuery,
   IssueSubresourceRefresher,
@@ -1826,21 +1827,30 @@ export class Backend {
     project: ProjectRecord | null,
     entry: NonNullable<ReturnType<ProjectStore["issue"]>>,
   ) {
-    const map = entry.mapIid != null ? store.issue(entry.mapIid) : null;
+    const { graph, select } = projectQueries(store, project, this.platform);
+    const { decisions } = select({ q: "#" + entry.iid });
+    const resolved = graph.issuesById.get(entry.iid)!;
+    const mapIid = decisions.get(entry.iid)!.map;
+    const bodyParent = entry.mapIid != null ? store.issue(entry.mapIid) : null;
+    const nativeParent = resolved.input.unknownParent ? null : resolved.input.nativeParentIid;
+    const nativeChildren = [
+      ...resolved.childIids.filter(iid => graph.issuesById.get(iid)!.parentSource === "native-sub-issues"),
+      ...(entry.nativeChildren ?? []).filter(iid => !graph.issuesById.has(iid)),
+    ];
     const relations: Record<string, unknown>[] = [];
     // GitHub 原生父子（sub-issues）：与正文 Wayfinder 归属是两个来源，分别展示不互相覆盖。
-    if (entry.nativeParent != null) {
-      const parent = store.issue(entry.nativeParent);
+    if (nativeParent != null) {
+      const parent = store.issue(nativeParent);
       relations.push({
         kind: "native-parent",
-        iid: entry.nativeParent,
+        iid: nativeParent,
         title: parent?.title ?? null,
         state: parent?.state ?? null,
         missing: !parent,
         evidence: "GitHub 原生父 Issue（sub-issues）；与正文 Map 归属相互独立",
       });
     }
-    for (const childNumber of entry.nativeChildren ?? []) {
+    for (const childNumber of nativeChildren) {
       const child = store.issue(childNumber);
       relations.push({
         kind: "native-child",
@@ -1851,17 +1861,20 @@ export class Backend {
         evidence: "GitHub 原生子 Issue（sub-issues）",
       });
     }
-    if (map) {
+    if (bodyParent) {
+      const accepted = resolved.parentIid === bodyParent.iid;
       relations.push({
         kind: "map",
-        iid: map.iid,
-        title: map.title,
-        state: map.state,
-        evidence: `#${entry.iid} 正文 Part of #${map.iid}`,
+        iid: bodyParent.iid,
+        title: bodyParent.title,
+        state: bodyParent.state,
+        evidence: `#${entry.iid} 正文 Part of #${bodyParent.iid}` + (accepted ? "" : "（未采纳为父项）"),
       });
     }
-    if (kindOfLabels(entry.labels) === "map") {
-      for (const child of store.issues().filter((x) => x.mapIid === entry.iid)) {
+    if (resolved.wayfinderKind === "map") {
+      for (const iid of resolved.childIids) {
+        const child = store.issue(iid)!;
+        if (child.mapIid !== entry.iid) continue;
         relations.push({
           kind: "child",
           iid: child.iid,
@@ -1881,7 +1894,7 @@ export class Backend {
         title: blocker?.title ?? null,
         state: blocker?.state ?? null,
         missing: !blocker,
-        external: blocker ? blocker.mapIid !== entry.mapIid : null,
+        external: blocker ? decisions.get(blockerIid)!.map !== mapIid : null,
         evidence: edge.source.text,
       });
     }
@@ -1952,16 +1965,16 @@ export class Backend {
       title: entry.title,
       state: entry.state,
       labels: entry.labels,
-      type: kindOfLabels(entry.labels),
+      type: resolved.wayfinderKind,
       assignee: entry.assignee,
       updatedAt: entry.updatedAt,
       createdAt: entry.createdAt,
       description: entry.description,
       notes: entry.notes ?? [],
       notesCount: entry.notesCount,
-      mapIid: entry.mapIid,
-      nativeParent: entry.nativeParent ?? null,
-      nativeChildren: entry.nativeChildren ?? [],
+      mapIid,
+      nativeParent,
+      nativeChildren,
       blockers: entry.blockers,
       relations,
       sourceUrl: projectIssueUrl(project, entry.iid),
