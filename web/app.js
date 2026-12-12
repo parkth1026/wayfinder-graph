@@ -1567,6 +1567,8 @@ function navigate(view, id) {
     render();
     if (state.projectId)
         showPendingQuery();
+    if (view === "graph" && state.projectId)
+        ctx.dom.mainContent?.focus({ preventScroll: true });
     void refreshData("navigate");
 }
 function resetForProject(projectId) {

@@ -102,6 +102,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
   const shell = document.createElement("div");
   shell.className = "star-map-shell";
   shell.dataset.testid = "project-star-map";
+  const priorFocus = root.querySelector<HTMLElement>(".atlas-issue:focus")?.dataset.iid;
   root.replaceChildren(shell);
   if (!first) {
     shell.innerHTML =
@@ -122,6 +123,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     data.filters,
   ]);
   const change = (next: Mode, id = selected.iid) => {
+    root.focus({ preventScroll: true });
     state.starMode = next;
     state.starFocusIid = next === "path" ? id : null;
     state.activeStarIid = id;
@@ -348,15 +350,19 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     if (allEdges) highlight(n.iid);
     else refreshEdges();
     flag(n, true);
+    showDetails(n);
+  }
+  function showDetails(n: Issue, inspecting = false) {
+    hud.classList.toggle("star-popover", inspecting);
     const head = document.createElement("div");
     head.className = "star-hud-head";
-    const open = button("当前查看 " + label(n), () => preview(n), "star-hud-open");
+    const open = button((inspecting ? "指向 " : "当前查看 ") + label(n), () => preview(n), "star-hud-open");
     open.dataset.hudOpen = String(n.iid);
     open.title = n.title;
     head.append(open);
-    if (!path || n.iid !== focus)
-      head.append(button("聚焦路径", () => change("path", n.iid), "star-pin"));
-    if (!data.groups) head.append(button("关系依据", () => showProof(n)));
+    if (!path || selected.iid !== focus)
+      head.append(button("聚焦路径", () => change("path", selected.iid), "star-pin"));
+    if (!data.groups) head.append(button("关系依据", () => showProof(selected)));
     const meta = document.createElement("div");
     meta.className = "star-hud-meta";
     const info = (str: string, cls = "") => {
@@ -414,10 +420,11 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
     place(card, box);
     stage.append(card);
   }
-  const tip = document.createElement("div");
-  tip.className = "star-popover";
-  tip.hidden = true;
-  sky.append(tip);
+  function endInspection() {
+    if (!hud.classList.contains("star-popover")) return;
+    highlight(selected.iid);
+    showDetails(selected);
+  }
   const prefixes = new Map<string, number>();
   const prefixOf = (title: string) => title.match(/^[^:：]{2,28}(?:：|:\s+)\s*(?=.{5})/u)?.[0];
   for (const id of positions.keys()) {
@@ -475,38 +482,23 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
       b.append(count);
     }
     place(b, box);
-    b.onpointerenter = () => {
-      if (sky.classList.contains("is-dragging") || !ctx.pointerMovedSinceStarLock) return;
+    const inspect = () => {
+      if (sky.classList.contains("is-dragging") || hud.contains(document.activeElement)) return;
       if (!path) select(n);
       else highlight(id);
-      const text = [label(n)];
-      if (n.openBlockerIids.length) text.push("blocked by " + pretty(n.openBlockerIids));
-      if (n.openBlockingIids.length) text.push("blocks " + pretty(n.openBlockingIids));
-      if (n.unknownBlockerCount) text.push("存在未收录前置 · 状态未知");
-      if (n.parentIid) text.push("父单 #" + n.parentIid);
-      if (outside) text.push("筛选外");
-      tip.textContent = text.join("\n");
-      tip.hidden = false;
-      const r = b.getBoundingClientRect(),
-        frame = sky.getBoundingClientRect();
-      tip.style.left =
-        Math.max(
-          6,
-          Math.min(
-            frame.width - tip.offsetWidth - 6,
-            r.left - frame.left + (r.width - tip.offsetWidth) / 2,
-          ),
-        ) + "px";
-      tip.style.top =
-        (r.top - frame.top > tip.offsetHeight + 12
-          ? r.top - frame.top - tip.offsetHeight - 8
-          : r.bottom - frame.top + 8) + "px";
+      showDetails(n, true);
     };
-    b.onpointerleave = () => {
-      tip.hidden = true;
-      if (path) highlight(selected.iid);
+    b.onpointerenter = () => {
+      if (ctx.pointerMovedSinceStarLock) inspect();
     };
-    b.addEventListener("focus", () => select(n));
+    b.onpointermove = ev => {
+      if (!ctx.pointerMovedSinceStarLock && (ev.movementX || ev.movementY)) inspect();
+    };
+    b.onpointerleave = endInspection;
+    b.addEventListener("focus", () => {
+      endInspection();
+      select(n);
+    });
     b.addEventListener("pointerdown", () => select(n));
     b.addEventListener("keydown", (event) => {
       if (event.key === " ") {
@@ -564,7 +556,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
   }
   updateNodes();
   function apply(save = false) {
-    tip.hidden = true;
+    endInspection();
     if (virtual) updateNodes();
     stage.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.z})`;
     el("#starZoomLabel").textContent = Math.round(camera.z * 100) + "%";
@@ -626,7 +618,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
   let drag: { id: number; x: number; y: number; originX: number; originY: number } | null = null;
   sky.onpointerdown = (ev) => {
     if (ev.button !== 0) return;
-    tip.hidden = true;
+    endInspection();
     drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, originX: camera.x, originY: camera.y };
   };
   sky.onpointermove = (ev) => {
@@ -650,8 +642,7 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
   sky.addEventListener("focusin", (ev) => {
     if (
       !sky.matches(":focus-within") ||
-      !(ev.target as HTMLElement).matches(":focus-visible") ||
-      !ctx.pointerMovedSinceStarLock ||
+      (!(ev.target as HTMLElement).matches(":focus-visible") && ctx.pointerMovedSinceStarLock) ||
       ev.target === sky
     )
       return;
@@ -671,7 +662,21 @@ export function renderProjectStarMap(ctx: AppContext, data: ProjectStarMapData):
       apply(true);
     }
   });
+  function focusNode(id: number) {
+    ctx.pointerMovedSinceStarLock = false;
+    const box = positions.get(id);
+    if (box && !buttons.has(id)) {
+      camera.x = sky.clientWidth / 2 - box.x * camera.z;
+      camera.y = sky.clientHeight / 2 - box.y * camera.z;
+      apply(true);
+    }
+    const target = buttons.get(id) ?? shell.querySelector<HTMLElement>(
+      `[data-goal="${project.owner.get(id) ?? id}"]`) ?? shell.querySelector<HTMLElement>(".star-card");
+    (target ?? sky).focus({ preventScroll: true });
+  }
   apply();
+  if (document.activeElement === root) focusNode(focus);
+  else if (priorFocus && positions.has(Number(priorFocus))) focusNode(Number(priorFocus));
   const observer = new ResizeObserver(() => {
     if (!shell.isConnected) {
       observer.disconnect();

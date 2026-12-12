@@ -1674,6 +1674,7 @@ function navigate(view: CanonicalView, id?: number): void {
   historyPush(leaving);
   render();
   if (state.projectId) showPendingQuery();
+  if (view === "graph" && state.projectId) ctx.dom.mainContent?.focus({ preventScroll: true });
   void refreshData("navigate");
 }
 
