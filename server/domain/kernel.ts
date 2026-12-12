@@ -74,6 +74,7 @@ export interface DomainIssueInput {
   createdAt: string | null;
   webUrl: string;
   nativeParentIid: number | null;
+  unknownParent?: UnresolvedLocator;
   nativeParentEvidence?: string | null;
   bodyPartOfIid: number | null;
   nativeBlockedBy: DomainBlockingClaim[];
@@ -350,6 +351,16 @@ export function buildDomainGraph(project: DomainProjectInput): DomainGraph {
     const item = rawById.get(iid)!;
     const nativeP = item.nativeParentIid !== iid ? item.nativeParentIid : null;
     const bodyP = item.bodyPartOfIid !== iid ? item.bodyPartOfIid : null;
+    if (item.unknownParent) {
+      recordConflict({
+        issueIid: iid,
+        kind: bodyP === null ? "dangling-parent" : "parent-mismatch",
+        nativeTargets: [],
+        bodyTargets: bodyP === null ? [] : [bodyP],
+        message: item.unknownParent.evidence + (bodyP === null ? "" : `，与正文 Part of #${bodyP} 不一致`),
+      });
+      continue;
+    }
 
     if (nativeP !== null && bodyP !== null && nativeP !== bodyP) {
       recordConflict({
@@ -1035,7 +1046,8 @@ export function queryProjectStarMap(
     });
 
     if (!matchingSet.has(iid)) continue;
-    for (const loc of [...item.unknownBlockers, ...item.unknownBlocks, ...item.unknownRelates]) {
+    for (const loc of [item.input.unknownParent, ...item.unknownBlockers, ...item.unknownBlocks, ...item.unknownRelates]) {
+      if (!loc) continue;
       if (
         !unknownEndpoints.some(
           (x) => x.displayNumber === loc.displayNumber && x.projectLocator === loc.projectLocator,
@@ -1189,6 +1201,7 @@ export function queryIssueNavigation(
   return {
     issueIid,
     parent: parentPeer,
+    unknownParent: focus.input.unknownParent,
     parentConflict,
     children: buildNavGroup(descendants, [], tagFilter),
     blockedBy: buildNavGroup(blockedByPeers, focus.unknownBlockers, tagFilter),

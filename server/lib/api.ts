@@ -1,8 +1,9 @@
 // Backend：一后端 = 一个平台实例（GitLab / GitHub）+ 一套本机认证 + 一个数据目录。
 // 只监听 127.0.0.1；业务响应携带 backendId/projectId/identityId/platform；错误走闭集 envelope。
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync } from "node:fs";
 import { basename, join, dirname } from "node:path";
 import type { SyncRoundResult } from "./sync.ts";
 import { pidAlive } from "./runtime.ts";
@@ -11,7 +12,7 @@ import { ApiError, errors } from "./errors.ts";
 import { resolveCredential, verifyIdentity } from "./adapters.ts";
 import { resolveWindowsCredential } from "./credentials.ts";
 import type { AuthConfig } from "./credentials.ts";
-import { createPlatformClient } from "./client.ts";
+import { createPlatformClient, normalizeNotes } from "./client.ts";
 import type { GitLabProject, GitHubRepo } from "./client.ts";
 import type { PlatformClient } from "./client.ts";
 import { ProjectStore } from "./store.ts";
@@ -27,10 +28,10 @@ import { SyncScheduler } from "./scheduler.ts";
 import { generateDiagnosticsPackage } from "./diagnose.ts";
 import type { FileLogger } from "./logger.ts";
 import { registerRuntimeRedaction } from "./logger.ts";
-import { EtagStore, setUpstreamContext, upstreamStats, withUpstreamScope } from "./outlet.ts";
+import { EtagStore, withUpstreamContext, currentUpstreamContext, upstreamStats, withUpstreamScope } from "./outlet.ts";
 import { LinksReconciler, staleIidsOf } from "./reconcile.ts";
 import { statSync } from "node:fs";
-import type { Identity, Platform, ProjectRecord, SyncChanges } from "../../shared/types.ts";
+import type { Identity, Platform, ProjectRecord, SyncChanges, ApiErrorPayload } from "../../shared/types.ts";
 import {
   buildAccessContextRef,
   executeBillboardQuery,
@@ -159,7 +160,97 @@ export class Backend {
   private readonly isolatedWriteTest: boolean;
   private readonly writeEnabled: boolean;
   private commandServices = new Map<string, CommandService>();
-  authGeneration = 1;
+  private generation = 1;
+  private partitionDir = "";
+
+  get authGeneration(): number {
+    return this.generation;
+  }
+
+  set authGeneration(value: number) {
+    if (!Number.isSafeInteger(value) || value < 1) throw errors.badRequest("授权代次无效");
+    this.generation = value;
+    const dir = join(this.dataDir, "partitions", accessContextDirName(this.currentAccessContext()));
+    if (this.partitionDir === dir) return;
+    this.retireAccess();
+    ProjectStore.prune(this.dataDir, this.currentAccessContext(), this.projects);
+    this.partitionDir = dir;
+    this.syncLog = new SyncLog(dir);
+    this.syncEngine = new SyncEngine({
+      client: null, syncLog: this.syncLog,
+      auditBatchSize: this.config.sync?.auditBatchSize,
+      fullEvery: this.config.sync?.fullEvery,
+    });
+    this.syncEngine.logger = this.logger;
+    this.configureClient(dir);
+    this.startBackground();
+  }
+
+  private retireAccess(): void {
+    for (const store of this.stores.values()) store.retire();
+    this.stores.clear();
+    this.commandServices.clear();
+    this.lastBroadcastRevision.clear();
+    this.subresourceRefresher = new IssueSubresourceRefresher();
+    this.scheduler?.stop();
+    this.linksReconciler?.stop();
+    for (const client of this.sseClients.values()) {
+      clearInterval(client.keepAlive);
+      client.response.end();
+    }
+    this.sseClients.clear();
+  }
+
+  private invalidateAccess(error: ApiError): void {
+    if (error.code !== "AUTH_EXPIRED" && error.code !== "IDENTITY_CHANGED") return;
+    this.credential = null;
+    this.authError = error;
+    this.retireAccess();
+    this.partitionDir = "";
+    this.configureClient(join(this.dataDir, "unverified"));
+    const file = join(this.dataDir, "access-binding.json");
+    if (existsSync(file)) {
+      const binding = JSON.parse(readFileSync(file, "utf8"));
+      if (!binding.revoked) writeJsonAtomic(file, { ...binding, revoked: true });
+    }
+  }
+
+  private bindCredential(token: string): void {
+    const file = join(this.dataDir, "access-binding.json");
+    const { account, adapter, sourceKind, host } = this.config.auth;
+    const fingerprint = createHash("sha256").update(JSON.stringify([
+      this.backendId, this.platform, this.apiBase, this.identity?.id,
+      adapter, sourceKind, host, account, token,
+    ])).digest("hex");
+    const previous = existsSync(file)
+      ? JSON.parse(readFileSync(file, "utf8")) as { fingerprint: string; generation: number; revoked?: boolean }
+      : null;
+    let generation = previous?.generation ?? 0;
+    if (!previous || previous.revoked || previous.fingerprint !== fingerprint) {
+      const partitions = join(this.dataDir, "partitions");
+      if (existsSync(partitions)) {
+        for (const name of readdirSync(partitions)) {
+          const prior = Number(/-g(\d+)$/.exec(name)?.[1] ?? 0);
+          generation = Math.max(generation, prior);
+        }
+      }
+      generation++;
+    }
+    if (!Number.isSafeInteger(generation) || generation < 1) throw errors.authRequired(this.platform);
+    if (previous?.generation !== generation) writeJsonAtomic(file, { fingerprint, generation });
+    const owner = createHash("sha256").update(JSON.stringify([
+      this.backendId, this.platform, this.apiBase, String(this.identity?.id),
+    ])).digest("hex");
+    const ownerFile = join(this.dataDir, "project-owner.json");
+    if (!existsSync(ownerFile)) writeJsonAtomic(ownerFile, { owner });
+    const originalOwner = readJsonSafe<{ owner?: string }>(ownerFile, {}).owner;
+    this.projectsFile = originalOwner === owner
+      ? join(this.dataDir, "projects.json")
+      : join(this.dataDir, "project-lists", owner + ".json");
+    if (previous?.generation !== generation || !this.partitionDir)
+      this.projects = readJsonSafe<ProjectRecord[]>(this.projectsFile, []);
+    this.authGeneration = generation;
+  }
 
   logger: FileLogger | null;
 
@@ -194,8 +285,8 @@ export class Backend {
     this.startedAt = Date.now();
     this.stores = new Map();
     this.projectsFile = join(dataDir, "projects.json");
-    this.projects = readJsonSafe<ProjectRecord[]>(this.projectsFile, []);
-    this.syncLog = new SyncLog(dataDir);
+    this.projects = [];
+    this.syncLog = new SyncLog(join(dataDir, "unverified"));
     this.syncEngine = new SyncEngine({
       client: null,
       syncLog: this.syncLog,
@@ -237,7 +328,7 @@ export class Backend {
   store(projectId: string): ProjectStore {
     const key = String(projectId);
     if (!this.stores.has(key)) {
-      this.stores.set(key, new ProjectStore(this.dataDir, key));
+      this.stores.set(key, new ProjectStore(this.dataDir, key, this.currentAccessContext()));
     }
     return this.stores.get(key)!;
   }
@@ -316,26 +407,28 @@ export class Backend {
         executor: this.remoteWriter(key).execute,
         restrictCapabilities: (matrix, draft) => restrictedWriteCapabilities(matrix, draft || this.writeEnabled),
         onProject: (op, cmd, result) => {
-          const nowIso = new Date().toISOString();
-          const author = this.identity?.username ?? "local-user";
+          if (this.stores.get(key) !== store || this.authError) throw errors.authExpired(ctx.host);
+          const item = result?.item;
+          const nowIso = item?.updatedAt ?? item?.createdAt ?? new Date().toISOString();
+          const author = item?.author ?? this.identity?.username ?? "local-user";
           if (cmd.kind === "create-issue") {
             const newIid = result?.target?.displayNumber;
             if (!newIid) throw new Error("缺少远端单号");
             store.data.issues[newIid] = {
               iid: newIid,
-              title: cmd.title,
-              state: "opened",
+              title: item?.title ?? cmd.title,
+              state: item?.state ?? "opened",
               labels: [...cmd.labels],
               assignee: cmd.assignees[0] ?? "",
               updatedAt: nowIso,
-              createdAt: nowIso,
-              description: cmd.body,
+              createdAt: item?.createdAt ?? nowIso,
+              description: item?.body ?? cmd.body,
               webUrl: result?.target?.webUrl ?? "",
-              mapIid: cmd.nativeParentIid ?? parseBodyPartOf(cmd.body),
+              mapIid: cmd.nativeParentIid ?? parseBodyPartOf(item?.body ?? cmd.body),
               blockers:
                 cmd.nativeBlockedByIids.length > 0
                   ? [...cmd.nativeBlockedByIids]
-                  : parseBodyBlockedBy(cmd.body),
+                  : parseBodyBlockedBy(item?.body ?? cmd.body),
               nativeParent: cmd.nativeParentIid,
               nativeChildren: [],
               nativeLinks: cmd.nativeBlockedByIids.map((b) => ({
@@ -381,25 +474,22 @@ export class Backend {
             store.data.relates = store.data.relates.filter(([a, b]) => a !== cmd.iid && b !== cmd.iid);
           } else if (cmd.kind === "create-comment") {
             const cur = store.issue(cmd.iid);
-            if (cur) {
-              cur.notes ??= [];
-              const rawStable = result?.target?.stableId ?? "";
-              const commentId = rawStable.includes(":")
-                ? rawStable.split(":").slice(1).join(":")
-                : rawStable;
-              if (!commentId) throw new Error("缺少远端评论编号");
-              if (!cur.notes.some(note => note.id === commentId)) cur.notes.push({
-                id: commentId,
-                legacyUnmapped: false,
-                author,
-                createdAt: nowIso,
-                updatedAt: nowIso,
-                body: cmd.body,
-              });
-              cur.notesCount = cur.notes.length;
-              cur.updatedAt = nowIso;
-              cur.notesFetchedAtKey = nowIso;
-            }
+            if (!cur) throw errors.notFound("评论对应的事项不在当前快照");
+            cur.notes ??= [];
+            const rawStable = result?.target?.stableId ?? "";
+            const commentId = rawStable.includes(":")
+              ? rawStable.split(":").slice(1).join(":")
+              : rawStable;
+            if (!commentId) throw new Error("缺少远端评论编号");
+            if (!cur.notes.some(note => note.id === commentId)) cur.notes.push({
+              id: commentId,
+              legacyUnmapped: false,
+              author,
+              createdAt: item?.createdAt ?? nowIso,
+              updatedAt: nowIso,
+              body: item?.body ?? cmd.body,
+            });
+            cur.notesCount = Math.max(cur.notesCount, cur.notes.length);
           } else if (cmd.kind === "edit-comment") {
             const cur = store.issue(cmd.iid);
             if (cur?.notes) {
@@ -491,6 +581,23 @@ export class Backend {
     return this.projects.find((p) => String(p.id) === String(projectId)) ?? null;
   }
 
+  private configureClient(dir: string): void {
+    this.etags = new EtagStore(join(dir, "upstream-validators.json"));
+    const validators = this.etags;
+    this.client = createPlatformClient({
+      platform: this.platform,
+      apiBase: this.apiBase,
+      getToken: async () => {
+        if (validators !== this.etags) throw this.changedAccess();
+        return this.requireToken();
+      },
+      cacheFile: join(dir, "discovery-cache.json"),
+      // 身份闸门（D2）：发现缓存命中前提 = 当前已验证身份与缓存身份一致。
+      getIdentity: () => this.identity,
+    });
+    this.syncEngine.client = this.client;
+  }
+
   async start(): Promise<Backend> {
     mkdirSync(this.dataDir, { recursive: true });
     writeBackendConfigPreservingTrustProxy(this.dataDir, this.config);
@@ -501,17 +608,7 @@ export class Backend {
         "upstream",
         "令牌桶读回发生 sanity clamp（休眠、改系统时间或状态损坏），补给已封顶",
       );
-    this.etags = new EtagStore(join(this.dataDir, "upstream-validators.json"));
-    setUpstreamContext({ gateway: this.gateway, etags: this.etags, logger: this.logger });
-    this.client = createPlatformClient({
-      platform: this.platform,
-      apiBase: this.apiBase,
-      getToken: async () => this.requireToken(),
-      cacheFile: join(this.dataDir, "discovery-cache.json"),
-      // 身份闸门（D2）：发现缓存命中前提 = 当前已验证身份与缓存身份一致。
-      getIdentity: () => this.identity,
-    });
-    this.syncEngine.client = this.client;
+    this.configureClient(join(this.dataDir, "unverified"));
 
     // G1：先绑定端口（health 与静态壳立刻可用，浏览器尽早拿到界面），
     // 认证与身份验证在后台进行；业务路由统一等 authReady，语义与先前一致。
@@ -531,6 +628,19 @@ export class Backend {
     });
     this.port = (this.server!.address() as { port: number }).port;
 
+    this.startBackground();
+
+    // 启动即做一次认证与身份验证（interactive 配额类：用户阻塞等待的读）；失败不致命——
+    // 前端据此给外部处置说明。
+    this.authReady = withUpstreamContext(this.upstreamContext(), () =>
+      withUpstreamScope(null, () => this.checkAuth(), { quotaClass: "interactive" }),
+    ).finally(() => {
+      this.authSettled = true;
+    });
+    return this;
+  }
+
+  private startBackground(): void {
     this.scheduler = new SyncScheduler(
       this,
       {
@@ -595,15 +705,6 @@ export class Backend {
           event.projectId,
         ),
     });
-
-    // 启动即做一次认证与身份验证（interactive 配额类：用户阻塞等待的读）；失败不致命——
-    // 前端据此给外部处置说明。
-    this.authReady = withUpstreamScope(null, () => this.checkAuth(), {
-      quotaClass: "interactive",
-    }).finally(() => {
-      this.authSettled = true;
-    });
-    return this;
   }
 
   /** revision 广播（P10：只在真有变化时发）。同一轮结果被手动刷新与调度轮同时拿到时只广播一次。 */
@@ -678,11 +779,13 @@ export class Backend {
       if ("error" in verification && verification.error) {
         this.credential = null;
         this.authError = verification.error;
+        this.invalidateAccess(verification.error);
         return { status: "error", error: verification.error };
       }
       this.credential = credential;
       this.authError = null;
       this.identity = (verification as { identity: Identity }).identity;
+      this.bindCredential(credential.token);
       if (!this.config.auth.expectedIdentity) {
         this.config.auth.expectedIdentity = {
           id: this.identity.id,
@@ -694,6 +797,7 @@ export class Backend {
     } catch (error) {
       this.credential = null;
       this.authError = error instanceof ApiError ? error : errors.upstreamUnavailable("内部错误");
+      this.invalidateAccess(this.authError);
       return { status: "error", error: this.authError };
     }
   }
@@ -704,7 +808,27 @@ export class Backend {
     return this.credential.token;
   }
 
+  private upstreamContext() {
+    return { gateway: this.gateway, etags: this.etags!, logger: this.logger };
+  }
+
+  private changedAccess() {
+    return new ApiError(409, "AUTH_GENERATION_CHANGED", "连接授权已变化，请重新载入项目");
+  }
+
+  private checkExpectedAccess(expected?: unknown): void {
+    const access = this.currentAccessContext();
+    if (currentUpstreamContext()?.etags !== this.etags ||
+        (expected !== undefined && (!expected || typeof expected !== "object" ||
+          Object.entries(access).some(([key, value]) => (expected as Record<string, unknown>)[key] !== value))))
+      throw this.changedAccess();
+    if (this.authError) throw this.authError;
+  }
+
   sendJson(response: ServerResponse, status: number, payload: unknown): void {
+    if (status < 400 && response.req?.url?.startsWith("/api/") &&
+        !response.req.url.startsWith("/api/auth/check") && currentUpstreamContext()?.etags !== this.etags)
+      throw this.changedAccess();
     const body = JSON.stringify(payload);
     response.writeHead(status, {
       "content-type": "application/json; charset=utf-8",
@@ -716,8 +840,7 @@ export class Backend {
   sendError(response: ServerResponse, error: unknown): void {
     if (error instanceof ApiError) {
       // 认证失效粘住后续请求，直到 /api/auth/check 重新检测；UI 据此给外部处置。
-      if (error.code === "AUTH_EXPIRED" || error.code === "IDENTITY_CHANGED")
-        this.authError = error;
+      if (!this.authError) this.invalidateAccess(error);
       this.sendJson(response, error.status, error.payload(this.backendId));
       return;
     }
@@ -739,11 +862,113 @@ export class Backend {
     };
   }
 
+  private queueReaderRefresh(store: ProjectStore, iid: number, refresh: string | null) {
+    const { projectId } = store;
+    const entry = store.issue(iid);
+    if (!entry || this.shuttingDown || ["offline", "forbidden"].includes(store.data.syncState))
+      return this.subresourceRefresher.isInflight(projectId, iid);
+    const retryDue = (checkedAt?: string) => !checkedAt || Date.now() - Date.parse(checkedAt) >= 15_000;
+    const needsNotes = refresh === "notes" || ((entry.notes === null || entry.notesFetchedAtKey !== entry.updatedAt) &&
+      (!entry.notesError || retryDue(entry.notesCheckedAt)));
+    const needsLinks = entry.linksFetchedAtKey !== entry.updatedAt &&
+      (!entry.linksError || retryDue(entry.linksCheckedAt) || refresh === "relations");
+    return this.subresourceRefresher.enqueueIfNeeded({
+      projectId, iid, needsNotes, needsLinks,
+      runRefresh: () => withUpstreamScope(projectId, async () => {
+        const revision = store.revision;
+        if (needsNotes) await this.refreshNotes(store, iid);
+        if (this.stores.get(projectId) !== store || this.authError) return;
+        if (needsLinks) await this.refreshLinks(store, iid);
+        if (store.revision !== revision && this.stores.get(projectId) === store) {
+          this.broadcastSse("revision", {
+            projectId, revision: store.revision, issueIid: iid, at: new Date().toISOString(),
+          }, projectId);
+        }
+      }, { quotaClass: "interactive" }),
+    });
+  }
+
+  private async refreshLinks(store: ProjectStore, iid: number): Promise<void> {
+    const { projectId } = store;
+    const version = store.issue(iid)?.updatedAt;
+    try {
+      await this.syncEngine.ensureLinksForScope(projectId, store, [iid]);
+    } catch (err) {
+      if (this.stores.get(projectId) !== store || this.authError || this.shuttingDown) return;
+      if (err instanceof ApiError) this.invalidateAccess(err);
+      if (this.authError) return;
+      const draft = store.fork();
+      const current = draft.issue(iid);
+      if (!current || current.updatedAt !== version || current.linksFetchedAtKey === version) return;
+      current.linksCheckedAt = new Date().toISOString();
+      current.linksError = (err instanceof ApiError ? err : errors.upstreamUnavailable("关系加载失败"))
+        .payload(this.backendId).error;
+      draft.data.revision++;
+      store.commit(draft);
+    }
+  }
+
+  private async refreshNotes(store: ProjectStore, iid: number): Promise<void> {
+    const { projectId } = store;
+    const before = store.issue(iid);
+    if (!before) return;
+    const { updatedAt, notes } = before;
+    const previousNotes = JSON.stringify(notes);
+    let next = null;
+    let error: ApiErrorPayload | null = null;
+    try {
+      next = normalizeNotes(await this.client.getNotes(projectId, iid));
+    } catch (err) {
+      if (err instanceof ApiError && this.stores.get(projectId) === store) this.invalidateAccess(err);
+      error = (err instanceof ApiError ? err : errors.upstreamUnavailable("评论加载失败")).payload(this.backendId).error;
+    }
+    if (this.stores.get(projectId) !== store || this.authError || this.shuttingDown) return;
+    const draft = store.fork();
+    const current = draft.issue(iid);
+    if (!current || current.updatedAt !== updatedAt || JSON.stringify(current.notes) !== previousNotes) return;
+    current.notesCheckedAt = new Date().toISOString();
+    current.notesError = error;
+    if (next) {
+      current.notes = next;
+      current.notesCount = next.length;
+      current.notesFetchedAtKey = current.updatedAt;
+    }
+    draft.data.revision++;
+    store.commit(draft);
+  }
+
   async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const path = (request.url ?? "/").split("?")[0];
+    if (path.startsWith("/api/") && path !== "/api/health" && !this.authSettled)
+      await this.authReady;
+    const context = this.upstreamContext();
+    return withUpstreamContext(context, async () => {
+      try {
+        await this.dispatch(request, response);
+      } catch (error) {
+        if (context.etags !== this.etags) throw this.changedAccess();
+        throw error;
+      }
+    });
+  }
+
+  private async dispatch(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const started = Date.now();
     const url = new URL(request.url ?? "/", `http://127.0.0.1:${this.port}`);
     const path = url.pathname;
     const method = request.method ?? "GET";
+    response.once("finish", () => {
+      if (!path.startsWith("/api/health")) {
+        console.log(
+          `[backend] ${method} ${path} -> ${response.statusCode} ${Date.now() - started}ms`,
+        );
+        if (response.statusCode >= 500)
+          this.logger?.warn(
+            "backend",
+            `${method} ${path} -> ${response.statusCode} ${Date.now() - started}ms`,
+          );
+      }
+    });
     let match: RegExpMatchArray | null;
 
     // 来源校验（AC-004/K7 不变量）：Host 精确匹配防 DNS rebinding；Origin 头只要出现（含空串）
@@ -766,9 +991,6 @@ export class Backend {
     ) {
       throw new ApiError(403, "PERMISSION_DENIED", "只允许本机同源请求");
     }
-    // 端口先于认证绑定（G1）：health 与静态壳立刻可用；业务路由等首次认证完成，语义与后置启动一致。
-    const ungated = path === "/api/health" || !path.startsWith("/api/");
-    if (!ungated && this.authReady && !this.authSettled) await this.authReady.catch(() => {});
     const projectRoute = path.match(/^\/api\/(?:v2\/)?projects\/([^/]+)/);
     if (projectRoute) {
       if (this.authError) throw this.authError;
@@ -789,11 +1011,12 @@ export class Backend {
       }
     }
 
-    try {
+    {
       if (path === "/api/health") {
         return this.sendJson(response, 200, { ok: true, pid: process.pid });
       }
       if (path === "/api/events" && method === "GET") {
+        if (this.authError) throw this.authError;
         // SSE（api-mock §1）：Accept 必须 text/event-stream，否则 406（§1c）。
         // 本端点位于 Host/Origin 来源校验之后，不新开绕过它的路由分支（AC-004 不变量）。
         if (!(request.headers.accept ?? "").includes("text/event-stream")) {
@@ -819,18 +1042,20 @@ export class Backend {
             response.write(": ping\n\n");
           } catch {}
         }, 15000);
+        const scheduler = this.scheduler;
         this.sseClients.set(clientId, { response, projects, keepAlive });
         request.on("close", () => {
           clearInterval(keepAlive);
           this.sseClients.delete(clientId);
           for (const [projectId, subscriberId] of projects)
-            this.scheduler.unsubscribe(projectId, subscriberId);
+            scheduler.unsubscribe(projectId, subscriberId);
         });
         return;
       }
       if (path === "/api/backend" && method === "GET") {
         return this.sendJson(response, 200, {
           ...this.identityEcho(),
+          accessContext: this.currentAccessContext(),
           source: {
             platform: this.platform,
             baseUrl: this.config.source.baseUrl,
@@ -1009,6 +1234,7 @@ export class Backend {
       if (path === "/api/project-selection" && method === "POST") {
         if (this.authError) throw this.authError;
         const body = await readBody(request);
+        this.checkExpectedAccess();
         const projectId = String(body.projectId ?? "");
         const project = this.findProject(projectId);
         if (!project) throw errors.notFound("项目不在常用仓库列表");
@@ -1021,6 +1247,7 @@ export class Backend {
           },
           { quotaClass: "interactive" },
         );
+        this.checkExpectedAccess();
         if (selected.status === "denied") throw errors.issueAccessDenied();
         if (selected.status === "disabled") throw errors.issuesDisabled();
         project.issueAccess = selected.status;
@@ -1082,6 +1309,7 @@ export class Backend {
             )
               throw errors.issuesDisabled();
             const access = await this.client.checkIssueAccess(String(projectDetail.id));
+            this.checkExpectedAccess();
             if (access.status === "denied") throw errors.issueAccessDenied();
             const record: ProjectRecord = {
               id: projectDetail.id,
@@ -1163,6 +1391,7 @@ export class Backend {
         } else if (this.findProject(projectId)!.membership === false) {
           throw errors.projectNotMember();
         }
+        this.checkExpectedAccess();
         const store = this.store(projectId);
         let result;
         try {
@@ -1226,7 +1455,7 @@ export class Backend {
         if (this.authError) throw this.authError;
         const store = this.store(projectId);
         const params = Object.fromEntries(url.searchParams) as unknown as SearchParams;
-        const result = searchResponse(store, this.identity?.username ?? "", params);
+        const result = searchResponse(store, this.identity?.username ?? "", params, this.findProject(projectId));
         return this.sendJson(response, 200, {
           ...this.identityEcho(projectId),
           ...result,
@@ -1243,35 +1472,12 @@ export class Backend {
         const project = this.findProject(projectId);
         const entry = store.issue(iid);
         if (!entry) throw errors.notFound(`#${iid} 不在当前快照；可能尚未同步或已删除`);
-        // 讨论按需拉取；issue 更新后重新拉。notes 与单点 links 补齐保留读端点内联
-        //（B8：单请求、有界、走 interactive 配额类——明确记录而非遗漏）。
-        const detail = await withUpstreamScope(
-          projectId,
-          async () => {
-            const refresh = url.searchParams.get("refresh") === "notes";
-            if (!entry.notes || entry.notesFetchedAtKey !== entry.updatedAt || refresh) {
-              const rawNotes = (await this.client.getNotes(projectId, iid)) as {
-                system?: boolean;
-                body: string | null;
-                created_at: string;
-                author?: { username?: string } | null;
-              }[];
-              entry.notes = rawNotes
-                .filter((n) => n.system !== true && n.body !== null)
-                .map((n) => ({
-                  author: n.author?.username ?? "",
-                  createdAt: n.created_at,
-                  body: n.body ?? "",
-                }));
-              entry.notesCount = entry.notes.length;
-              entry.notesFetchedAtKey = entry.updatedAt;
-              store.persist();
-            }
-            await this.syncEngine.ensureLinksForScope(projectId, store, [iid]);
-            return this.buildIssueDetail(store, project, entry);
-          },
-          { quotaClass: "interactive" },
-        );
+        const refresh = this.queueReaderRefresh(store, iid, url.searchParams.get("refresh"));
+        if (refresh) await this.subresourceRefresher.waitForRefresh(projectId, iid);
+        this.checkExpectedAccess();
+        const latest = store.issue(iid);
+        if (!latest) throw errors.notFound("事项已从快照移除");
+        const detail = this.buildIssueDetail(store, project, latest);
         return this.sendJson(response, 200, {
           ...this.identityEcho(projectId),
           issue: detail,
@@ -1299,12 +1505,7 @@ export class Backend {
             store,
             project,
             platform: this.platform,
-            accessContext: buildAccessContextRef({
-              backendId: this.backendId,
-              platform: this.platform,
-              baseUrl: this.config.source.baseUrl,
-              principalId: this.identity?.id ?? null,
-            }),
+            accessContext: this.currentAccessContext(),
             serviceEpoch: this.startedAt,
             rawQuery: Object.fromEntries(url.searchParams),
           });
@@ -1323,12 +1524,7 @@ export class Backend {
             store,
             project,
             platform: this.platform,
-            accessContext: buildAccessContextRef({
-              backendId: this.backendId,
-              platform: this.platform,
-              baseUrl: this.config.source.baseUrl,
-              principalId: this.identity?.id ?? null,
-            }),
+            accessContext: this.currentAccessContext(),
             serviceEpoch: this.startedAt,
             rawQuery: Object.fromEntries(url.searchParams),
           });
@@ -1346,93 +1542,19 @@ export class Backend {
         const entry = store.issue(iid);
         if (!entry) throw errors.notFound(`#${iid} 不在当前快照；可能尚未同步或已删除`);
 
-        const forceNotes = url.searchParams.get("refresh") === "notes";
-        const needsNotes =
-          forceNotes || entry.notes === null || entry.notesFetchedAtKey !== entry.updatedAt;
-        const needsLinks = entry.linksFetchedAtKey !== entry.updatedAt;
-        const canRefreshOnline =
-          !this.shuttingDown &&
-          Boolean(this.client) &&
-          store.data.syncState !== "offline" &&
-          store.data.syncState !== "forbidden";
-
-        const refreshHandle = canRefreshOnline
-          ? this.subresourceRefresher.enqueueIfNeeded({
-              projectId,
-              iid,
-              needsNotes,
-              needsLinks,
-              runRefresh: async () => {
-                await withUpstreamScope(
-                  projectId,
-                  async () => {
-                    const current = store.issue(iid);
-                    if (!current) return;
-                    let mutated = false;
-                    if (
-                      forceNotes ||
-                      current.notes === null ||
-                      current.notesFetchedAtKey !== current.updatedAt
-                    ) {
-                      const rawNotes = (await this.client.getNotes(projectId, iid)) as {
-                        system?: boolean;
-                        body: string | null;
-                        created_at: string;
-                        author?: { username?: string } | null;
-                      }[];
-                      current.notes = rawNotes
-                        .filter((n) => n.system !== true && n.body !== null)
-                        .map((n) => ({
-                          author: n.author?.username ?? "",
-                          createdAt: n.created_at,
-                          body: n.body ?? "",
-                        }));
-                      current.notesCount = current.notes.length;
-                      current.notesFetchedAtKey = current.updatedAt;
-                      mutated = true;
-                    }
-                    if (current.linksFetchedAtKey !== current.updatedAt) {
-                      await this.syncEngine.ensureLinksForScope(projectId, store, [iid]);
-                      mutated = true;
-                    }
-                    if (mutated) {
-                      store.data.revision += 1;
-                      store.persist();
-                      this.broadcastSse(
-                        "revision",
-                        {
-                          projectId,
-                          revision: store.revision,
-                          issueIid: iid,
-                          at: new Date().toISOString(),
-                        },
-                        projectId,
-                      );
-                    }
-                  },
-                  { quotaClass: "interactive" },
-                );
-              },
-            })
-          : this.subresourceRefresher.isInflight(projectId, iid);
-
+        const refreshHandle = this.queueReaderRefresh(store, iid, url.searchParams.get("refresh"));
         const envelope = executeIssueReaderQuery({
           store,
           project,
           platform: this.platform,
-          accessContext: buildAccessContextRef({
-            backendId: this.backendId,
-            platform: this.platform,
-            baseUrl: this.config.source.baseUrl,
-            principalId: this.identity?.id ?? null,
-          }),
+          accessContext: this.currentAccessContext(),
           serviceEpoch: this.startedAt,
           iid,
           navTag: url.searchParams.get("navTag"),
           refreshHandle,
         });
         if (!envelope) throw errors.notFound(`#${iid} 不在当前快照`);
-        envelope.data.capabilities = restrictedWriteCapabilities(envelope.data.capabilities, this.writeEnabled);
+        envelope.data.capabilities = this.commandService(projectId).evaluateCapabilities();
         return this.sendJson(response, 200, { ...this.identityEcho(projectId), ...envelope });
       }
       if ((match = path.match(/^\/api\/v2\/projects\/([^/]+)\/operations$/)) && method === "GET") {
@@ -1448,6 +1570,7 @@ export class Backend {
         const projectId = decodeURIComponent(match[1]);
         if (this.authError) throw this.authError;
         const body = await readBody(request);
+        this.checkExpectedAccess(body.expectedAccess);
         const svc = this.commandService(projectId);
         const input: CommandSubmissionInput = {
           clientRequestId: String(body.clientRequestId ?? ""),
@@ -1472,6 +1595,7 @@ export class Backend {
         const opId = decodeURIComponent(match[2]);
         if (this.authError) throw this.authError;
         const body = await readBody(request);
+        this.checkExpectedAccess(body.expectedAccess);
         const svc = this.commandService(projectId);
         const overrides = {
           payload:
@@ -1498,7 +1622,8 @@ export class Backend {
         const projectId = decodeURIComponent(match[1]);
         const opId = decodeURIComponent(match[2]);
         if (this.authError) throw this.authError;
-        await readBody(request);
+        const body = await readBody(request);
+        this.checkExpectedAccess(body.expectedAccess);
         const svc = this.commandService(projectId);
         const result = await svc.verifyUnknownOperation(opId, this.remoteWriter(projectId).verify);
         return this.sendJson(response, 200, {
@@ -1510,17 +1635,6 @@ export class Backend {
         return serveStatic(this.webRoot, request, response, path);
       }
       throw errors.notFound(`未知接口 ${method} ${path}`);
-    } finally {
-      if (!path.startsWith("/api/health")) {
-        console.log(
-          `[backend] ${method} ${path} -> ${response.statusCode} ${Date.now() - started}ms`,
-        );
-        if (response.statusCode >= 500)
-          this.logger?.warn(
-            "backend",
-            `${method} ${path} -> ${response.statusCode} ${Date.now() - started}ms`,
-          );
-      }
     }
   }
 
@@ -1602,6 +1716,7 @@ export class Backend {
           ? this.isMemberProject(detail)
           : null;
     }
+    if (record !== this.findProject(projectId)) throw this.changedAccess();
     if (member === false) {
       this.markNonMember(projectId);
       return false;
@@ -1754,7 +1869,7 @@ export class Backend {
               ? "blocks"
               : link.kind === "blocked-by"
                 ? "blocked-by"
-                : "native-child",
+                : link.kind === "native-parent" ? "native-parent" : "native-child",
           iid: link.number,
           title: link.title,
           state: link.state,
@@ -1931,15 +2046,7 @@ export class Backend {
 
   stop(): void {
     this.shuttingDown = true;
-    this.scheduler?.stop();
-    this.linksReconciler?.stop();
-    for (const [, client] of this.sseClients) {
-      clearInterval(client.keepAlive);
-      try {
-        client.response.end();
-      } catch {}
-    }
-    this.sseClients.clear();
+    this.retireAccess();
     this.server?.close();
     this.flush();
   }

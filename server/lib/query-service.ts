@@ -84,16 +84,18 @@ function classifyExternalLinks(
   platform: Platform,
   links: readonly ExternalLink[],
 ): {
+  unknownParent?: UnresolvedLocator;
   unknownBlockers: UnresolvedLocator[];
   unknownBlocks: UnresolvedLocator[];
   unknownRelates: UnresolvedLocator[];
 } {
+  let unknownParent: UnresolvedLocator | undefined;
   const unknownBlockers: UnresolvedLocator[] = [];
   const unknownBlocks: UnresolvedLocator[] = [];
   const unknownRelates: UnresolvedLocator[] = [];
 
   for (const link of links) {
-    if (link.state === "closed") continue;
+    if (link.state === "closed" && link.kind !== "native-parent") continue;
     const displayNumber = Number(link.number ?? link.iid ?? 0);
     if (!Number.isSafeInteger(displayNumber) || displayNumber <= 0) continue;
     const projectLocator =
@@ -101,7 +103,13 @@ function classifyExternalLinks(
     const webUrl = link.htmlUrl ?? link.sourceUrl ?? null;
 
     if (platform === "github") {
-      if (link.kind === "blocked-by") {
+      if (link.kind === "native-parent") {
+        unknownParent = {
+          platform, projectLocator: projectLocator || "unknown", displayNumber, webUrl,
+          reason: link.repoUrl ? "cross-project" : "unknown",
+          evidence: `GitHub 原生父事项 ${projectLocator || "未知仓库"}#${displayNumber} 未收录`,
+        };
+      } else if (link.kind === "blocked-by") {
         unknownBlockers.push({
           platform,
           projectLocator,
@@ -153,7 +161,7 @@ function classifyExternalLinks(
     }
   }
 
-  return { unknownBlockers, unknownBlocks, unknownRelates };
+  return { unknownParent, unknownBlockers, unknownBlocks, unknownRelates };
 }
 
 /** 将 ProjectStore 已提交快照无损映射为纯领域输入。 */
@@ -259,6 +267,7 @@ export function fromProjectStore(
       createdAt: entry.createdAt ?? null,
       webUrl,
       nativeParentIid: nativeParent,
+      unknownParent: ext.unknownParent,
       nativeParentEvidence:
         nativeParent !== null ? `GitHub 原生 sub-issues 父事项 #${nativeParent}` : null,
       bodyPartOfIid: entry.mapIid,
@@ -329,7 +338,7 @@ export function deriveSnapshotResourceState(
 
   return {
     available: hasSnapshot,
-    coverage: hasSnapshot ? "complete" : "none",
+    coverage: hasSnapshot ? (lastErr ? "partial" : "complete") : "none",
     lastCheckedAt: store.lastSuccessAt,
     lastChangedAt: store.lastSuccessAt,
     lastTraversalCompleteAt: store.syncCount > 0 ? store.lastSuccessAt : null,
@@ -344,15 +353,20 @@ export function deriveSnapshotResourceState(
 export class IssueSubresourceRefresher {
   private inflight = new Map<
     string,
-    { handleId: string; enqueuedAt: string; promise: Promise<void> }
+    { handleId: string; enqueuedAt: string; promise: Promise<void>; resources: RefreshHandle["resources"] }
   >();
   private seq = 1;
+
+  async waitForRefresh(projectId: string, iid: number): Promise<void> {
+    await this.inflight.get(`${projectId}:${iid}`)?.promise;
+  }
 
   isInflight(projectId: string, iid: number): RefreshHandle | null {
     const cur = this.inflight.get(`${projectId}:${iid}`);
     if (!cur) return null;
     return {
       handleId: cur.handleId,
+      resources: cur.resources,
       status: "shared-inflight",
       enqueuedAt: cur.enqueuedAt,
     };
@@ -365,31 +379,33 @@ export class IssueSubresourceRefresher {
     needsLinks: boolean;
     runRefresh: () => Promise<void>;
   }): RefreshHandle | null {
-    if (!params.needsNotes && !params.needsLinks) return null;
     const key = `${params.projectId}:${params.iid}`;
-    const existing = this.inflight.get(key);
-    if (existing) {
-      return {
-        handleId: existing.handleId,
-        status: "shared-inflight",
-        enqueuedAt: existing.enqueuedAt,
-      };
-    }
+    const existing = this.isInflight(params.projectId, params.iid);
+    if (existing) return existing;
+    if (!params.needsNotes && !params.needsLinks) return null;
+    const resources: NonNullable<RefreshHandle["resources"]> = [];
+    if (params.needsNotes) resources.push("comments");
+    if (params.needsLinks) resources.push("relations");
     const handleId = `refresh:${key}:${this.seq++}`;
     const enqueuedAt = new Date().toISOString();
     const promise = Promise.resolve()
       .then(() => params.runRefresh())
-      .catch(() => {})
+      .catch(error => console.warn("[backend] 子资源刷新未提交", error instanceof Error ? error.name : "error"))
       .finally(() => {
         this.inflight.delete(key);
       });
-    this.inflight.set(key, { handleId, enqueuedAt, promise });
+    this.inflight.set(key, { handleId, enqueuedAt, promise, resources });
     return {
       handleId,
       status: "queued",
+      resources,
       enqueuedAt,
     };
   }
+}
+
+export function projectGraph(store: ProjectStore, project: ProjectRecord | null, platform: Platform) {
+  return buildDomainGraph(fromProjectStore(store, project, platform));
 }
 
 export function executeBillboardQuery(params: {
@@ -400,8 +416,7 @@ export function executeBillboardQuery(params: {
   serviceEpoch: number;
   rawQuery: Record<string, string>;
 }): QueryEnvelope<BillboardQueryData> {
-  const domainInput = fromProjectStore(params.store, params.project, params.platform);
-  const graph = buildDomainGraph(domainInput);
+  const graph = projectGraph(params.store, params.project, params.platform);
   const data = queryBillboard(graph, params.rawQuery);
   const resourceState = deriveSnapshotResourceState(params.store);
   const resourceKey = `project:${params.store.projectId}:billboard:${JSON.stringify(data.filters)}`;
@@ -426,8 +441,7 @@ export function executeProjectStarMapQuery(params: {
   serviceEpoch: number;
   rawQuery: Record<string, string>;
 }): QueryEnvelope<ProjectStarMapData> {
-  const domainInput = fromProjectStore(params.store, params.project, params.platform);
-  const graph = buildDomainGraph(domainInput);
+  const graph = projectGraph(params.store, params.project, params.platform);
   const data = queryProjectStarMap(graph, params.rawQuery);
   const resourceState = deriveSnapshotResourceState(params.store);
   const resourceKey = `project:${params.store.projectId}:star-map:${JSON.stringify(data.filters)}`;
@@ -457,8 +471,7 @@ export function executeIssueReaderQuery(params: {
   const entry = params.store.issue(params.iid);
   if (!entry) return null;
 
-  const domainInput = fromProjectStore(params.store, params.project, params.platform);
-  const graph = buildDomainGraph(domainInput);
+  const graph = projectGraph(params.store, params.project, params.platform);
   const resolved = graph.issuesById.get(params.iid)!;
   const navigation = queryIssueNavigation(graph, params.iid, { tag: params.navTag ?? null })!;
   const baseState = deriveSnapshotResourceState(params.store);
@@ -474,38 +487,34 @@ export function executeIssueReaderQuery(params: {
     lastChangedAt: entry.updatedAt ?? baseState.lastChangedAt,
   };
 
+  const commentsError = entry.notesError ?? null;
   const commentsState: ResourceState = {
     available: notesAvailable,
-    coverage: notesFresh ? "complete" : notesAvailable ? "partial" : "none",
-    lastCheckedAt: notesAvailable ? params.store.lastSuccessAt : null,
-    lastChangedAt: entry.updatedAt ?? null,
-    lastTraversalCompleteAt: notesFresh ? params.store.lastSuccessAt : null,
-    refreshState:
-      params.refreshHandle && !notesFresh
-        ? params.refreshHandle.status === "shared-inflight"
-          ? "refreshing"
-          : "queued"
-        : baseState.refreshState,
-    permissionState: baseState.permissionState,
+    coverage: notesFresh && !commentsError ? "complete" : notesAvailable ? "partial" : "none",
+    lastCheckedAt: entry.notesCheckedAt ?? null,
+    lastChangedAt: entry.notes?.at(-1)?.updatedAt ?? entry.notes?.at(-1)?.createdAt ?? null,
+    lastTraversalCompleteAt: notesFresh && !commentsError ? entry.notesCheckedAt ?? null : null,
+    refreshState: params.refreshHandle?.resources?.includes("comments")
+      ? params.refreshHandle.status === "shared-inflight" ? "refreshing" : "queued"
+      : commentsError ? "error" : baseState.refreshState,
+    permissionState: commentsError?.code === "PERMISSION_DENIED" ? "forbidden" : baseState.permissionState,
     deferredReason: baseState.deferredReason,
-    error: baseState.error,
+    error: commentsError,
   };
 
+  const linksError = entry.linksError ?? null;
   const relationsState: ResourceState = {
     available: true,
-    coverage: linksFresh ? "complete" : "partial",
-    lastCheckedAt: params.store.lastSuccessAt,
-    lastChangedAt: entry.updatedAt ?? null,
-    lastTraversalCompleteAt: linksFresh ? params.store.lastSuccessAt : null,
-    refreshState:
-      params.refreshHandle && !linksFresh
-        ? params.refreshHandle.status === "shared-inflight"
-          ? "refreshing"
-          : "queued"
-        : baseState.refreshState,
-    permissionState: baseState.permissionState,
+    coverage: linksFresh && !linksError ? "complete" : "partial",
+    lastCheckedAt: entry.linksCheckedAt ?? null,
+    lastChangedAt: null,
+    lastTraversalCompleteAt: linksFresh && !linksError ? entry.linksCheckedAt ?? null : null,
+    refreshState: params.refreshHandle?.resources?.includes("relations")
+      ? params.refreshHandle.status === "shared-inflight" ? "refreshing" : "queued"
+      : linksError ? "error" : baseState.refreshState,
+    permissionState: linksError?.code === "PERMISSION_DENIED" ? "forbidden" : baseState.permissionState,
     deferredReason: baseState.deferredReason,
-    error: baseState.error,
+    error: linksError,
   };
 
   const comments: CommentItemDto[] = normalizeLegacyNotes(params.iid, entry.notes ?? []);

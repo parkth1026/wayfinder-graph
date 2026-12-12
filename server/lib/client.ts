@@ -14,6 +14,7 @@ import {
 } from "./gitlab.ts";
 import type {
   GitLabProject,
+  GitLabNote,
   GitLabUser,
   RawGitLabIssue,
   GitLabProjectListEntry as GitLabProjectListEntryLike,
@@ -89,6 +90,16 @@ export interface EnumerateOutcome {
   xTotal?: number | null;
 }
 
+export function normalizeNotes(raw: GitLabNote[]) {
+  return raw.filter(note => !note.system && note.body != null).map(note => ({
+    id: note.id == null ? undefined : String(note.id),
+    author: note.author?.username ?? "",
+    createdAt: note.created_at,
+    updatedAt: note.updated_at ?? null,
+    body: note.body ?? "",
+  }));
+}
+
 export interface PlatformClient {
   readonly platform: Platform;
   readonly apiBase: string;
@@ -106,7 +117,7 @@ export interface PlatformClient {
     projectId: string,
     iid: number,
   ): Promise<RawGitLabIssue | CommonIssue | { notModified: true }>;
-  getNotes(projectId: string, iid: number): Promise<unknown[]>;
+  getNotes(projectId: string, iid: number): Promise<GitLabNote[]>;
   getProject(
     idOrPath: string | number,
     opts?: { fresh?: boolean },
@@ -318,7 +329,7 @@ class GitLabClient implements PlatformClient {
     return glabGetIssue(this.apiBase, await this.getToken(), projectId, iid);
   }
 
-  async getNotes(projectId: string, iid: number): Promise<unknown[]> {
+  async getNotes(projectId: string, iid: number): Promise<GitLabNote[]> {
     return glabGetNotes(this.apiBase, await this.getToken(), projectId, iid);
   }
 
@@ -518,7 +529,7 @@ class GitHubClient implements PlatformClient {
     return ghGetIssue(this.apiBase, await this.getToken(), projectId, iid);
   }
 
-  async getNotes(projectId: string, iid: number): Promise<unknown[]> {
+  async getNotes(projectId: string, iid: number): Promise<GitLabNote[]> {
     return ghGetComments(this.apiBase, await this.getToken(), projectId, iid);
   }
 

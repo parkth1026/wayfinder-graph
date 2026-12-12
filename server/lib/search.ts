@@ -1,7 +1,9 @@
 // 全量结果集筛选：过滤/排序/计数作用于整个快照，分页仅控制返回窗口。
 // 筛选删掉的不从图解释中消失（图保留上下文，由 graph.ts 单独处理）。
 import type { IssueEntry } from "./model.ts";
-import type { IssueRow } from "../../shared/types.ts";
+import { queryBillboard } from "../domain/kernel.ts";
+import { projectGraph, toBoundaryApiError } from "./query-service.ts";
+import type { IssueRow, ProjectRecord } from "../../shared/types.ts";
 import type { ProjectStore } from "./store.ts";
 
 function blockerIndex(store: ProjectStore): Map<number, number[]> {
@@ -32,68 +34,32 @@ export interface SearchParams {
   limit?: string;
 }
 
+function matchingRows(
+  store: ProjectStore,
+  identityUsername: string,
+  params: SearchParams,
+  project: ProjectRecord | null,
+) {
+  const graph = projectGraph(store, project, project?.platform ?? "gitlab");
+  try {
+    return queryBillboard(graph, {
+      ...params,
+      status: params.state || "all",
+      tagMatch: params.tagMatch || "all",
+      owner: params.owner === "@me" ? identityUsername : params.owner,
+    }).nodes.filter(node => node.isHit);
+  } catch (error) {
+    throw toBoundaryApiError(error);
+  }
+}
+
 export function filterIssues(
   store: ProjectStore,
   identityUsername: string,
   params: SearchParams,
+  project: ProjectRecord | null = null,
 ): IssueEntry[] {
-  const blockers = blockerIndex(store);
-  const q = (params.q ?? "").trim().toLowerCase();
-  const state = params.state === "open" ? "opened" : params.state === "closed" ? "closed" : "all";
-  const owner = params.owner ?? "all";
-  const type = params.type ?? "all";
-  const mapFilter = params.map ?? "all";
-  const blocked = params.blocked ?? "all";
-  const tags = (params.tags ?? "")
-    .split(",")
-    .map((t) => t.trim())
-    .filter(Boolean);
-  const tagMatch = params.tagMatch === "any" ? "any" : "all";
-
-  let rows = store.issues().filter((entry) => {
-    if (q) {
-      const exact = q.match(/^#?(\d+)$/);
-      if (exact) {
-        if (entry.iid !== Number(exact[1])) return false;
-      } else if (
-        !`${entry.title} ${entry.labels.join(" ")} ${entry.assignee}`.toLowerCase().includes(q)
-      ) {
-        return false;
-      }
-    }
-    if (state !== "all" && entry.state !== state) return false;
-    if (owner !== "all") {
-      if (owner === "none") {
-        if (entry.assignee) return false;
-      } else if (owner === "@me") {
-        if (entry.assignee !== identityUsername) return false;
-      } else if (entry.assignee !== owner) return false;
-    }
-    if (type !== "all" && kindOf(entry) !== type) return false;
-    if (mapFilter !== "all") {
-      if (mapFilter === "none") {
-        if (entry.mapIid !== null || kindOf(entry) === "map") return false;
-      } else if (String(entry.mapIid ?? "") !== String(mapFilter)) return false;
-    }
-    if (blocked !== "all") {
-      const hasOpen = openBlockersOf(store, entry, blockers).length > 0;
-      if (blocked === "yes" && !hasOpen) return false;
-      if (blocked === "no" && hasOpen) return false;
-    }
-    if (tags.length) {
-      const has = (t: string) => entry.labels.includes(t);
-      if (tagMatch === "all" ? !tags.every(has) : !tags.some(has)) return false;
-    }
-    return true;
-  });
-
-  const sort = params.sort ?? "updated";
-  rows.sort((a, b) => {
-    if (sort === "id") return a.iid - b.iid;
-    if (sort === "title") return a.title.localeCompare(b.title, "zh-Hans-CN") || a.iid - b.iid;
-    return (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.iid - b.iid;
-  });
-  return rows;
+  return matchingRows(store, identityUsername, params, project).map(row => store.issue(row.iid)!);
 }
 
 function kindOf(entry: IssueEntry): string {
@@ -144,18 +110,19 @@ export function searchResponse(
   store: ProjectStore,
   identityUsername: string,
   params: SearchParams,
+  project: ProjectRecord | null = null,
 ): SearchResponseShape {
-  const rows = filterIssues(store, identityUsername, params);
+  const rows = matchingRows(store, identityUsername, params, project);
   const offset = Math.max(0, Number(params.offset ?? 0) || 0);
   const limit = Math.min(500, Math.max(1, Number(params.limit ?? 100) || 100));
   const page = rows.slice(offset, offset + limit);
-  const blockers = blockerIndex(store);
+  const blockers = new Map(page.map(node => [node.iid, node.openBlockerIids]));
   return {
     total: rows.length,
     knownTotal: store.issueCount,
     offset,
     limit,
-    complete: true,
+    complete: !store.data.lastError,
     matchingIids: rows.map((entry) => entry.iid),
     facets: {
       owners: [
@@ -168,6 +135,9 @@ export function searchResponse(
       ].sort(),
       tags: [...new Set(store.issues().flatMap((entry) => entry.labels))].sort(),
     },
-    items: page.map((entry) => toRow(store, entry, blockers)),
+    items: page.map(node => ({
+      ...toRow(store, store.issue(node.iid)!, blockers),
+      uncertain: node.decision?.uncertain,
+    })),
   };
 }

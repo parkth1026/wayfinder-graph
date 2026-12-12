@@ -171,6 +171,8 @@ async function paginate<T>(
   let url = firstPath.includes("?")
     ? `${firstPath}&per_page=${perPage}`
     : `${firstPath}?per_page=${perPage}`;
+  const resource = new URL(url, apiBase);
+  const seen = new Set([resource.href]);
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const result = await githubJson<T[]>(
       apiBase,
@@ -185,8 +187,13 @@ async function paginate<T>(
     if (!Array.isArray(list)) throw errors.upstreamUnavailable("GitHub 返回了非数组分页负载");
     await onPage(list, page);
     const next = parseNextLink(result.headers?.get("link") ?? null);
-    if (!next || list.length === 0) return { notModified: false, pages: page };
-    url = next;
+    if (!next) return { notModified: false, pages: page };
+    const target = new URL(next, resource);
+    if (!list.length || target.origin !== resource.origin || target.pathname !== resource.pathname ||
+        target.username || target.password || seen.has(target.href))
+      throw errors.upstreamUnavailable("GitHub 分页目标变化或未推进");
+    seen.add(target.href);
+    url = target.href;
   }
   throw errors.upstreamUnavailable(`GitHub 分页超过 ${MAX_PAGES} 页，未作为成功返回`);
 }
@@ -302,6 +309,8 @@ export async function getIssue(
 }
 
 export interface NormalizedNote {
+  id?: string | number;
+  updated_at?: string;
   body: string;
   system: boolean;
   created_at: string;
@@ -315,13 +324,15 @@ export async function getComments(
   number_: number,
 ): Promise<NormalizedNote[]> {
   const out: NormalizedNote[] = [];
-  await paginate<{ body?: string | null; created_at: string; user?: { login?: string } | null }>(
+  await paginate<{ id?: string | number; updated_at?: string; body?: string | null; created_at: string; user?: { login?: string } | null }>(
     apiBase,
     token,
     `repositories/${repoId}/issues/${number_}/comments`,
     (list) => {
       for (const raw of list) {
         out.push({
+          id: raw.id,
+          updated_at: raw.updated_at,
           body: raw.body ?? "",
           system: false,
           created_at: raw.created_at,
@@ -387,9 +398,8 @@ export async function getRelations(
   { selfRepoUrl }: { selfRepoUrl?: string } = {},
 ): Promise<GitHubRelations> {
   const inThisRepo = (item: { repoUrl: string }) =>
-    !item.repoUrl ||
-    item.repoUrl === selfRepoUrl ||
-    item.repoUrl.endsWith(`/repositories/${repoId}`);
+    Boolean(item.repoUrl && (item.repoUrl === selfRepoUrl ||
+      item.repoUrl === `${apiBase}repositories/${repoId}`));
   let parent: {
     number: number;
     title: string | null;
@@ -405,12 +415,17 @@ export async function getRelations(
       undefined,
       { operation: "issue-parent" },
     );
-    if (result.json && !result.json.pull_request) parent = relationItem(result.json);
+    if (result.json && Number.isSafeInteger(result.json.number) && !result.json.pull_request)
+      parent = relationItem(result.json);
   } catch (error) {
     if ((error as ApiError)?.code !== "NOT_FOUND") throw error; // 无父Issue 返回 404，是正常信号
   }
   const children: number[] = [];
   const externalChildren: (ReturnType<typeof relationItem> & { kind: string })[] = [];
+  if (parent && !inThisRepo(parent)) {
+    externalChildren.push({ ...parent, kind: "native-parent" });
+    parent = null;
+  }
   await paginate<RawRelationItem>(
     apiBase,
     token,

@@ -26,6 +26,7 @@ export interface Identity {
 }
 
 export interface BackendInfo {
+  accessContext: AccessContextRef;
   backendId: string;
   platform: Platform;
   identityId: string | null;
@@ -181,6 +182,8 @@ export interface DiscoveryResponse {
 }
 
 export interface Note {
+  id?: string;
+  updatedAt?: string | null;
   author: string;
   createdAt: string;
   body: string;
@@ -248,6 +251,7 @@ export interface IssueRow {
   updatedAt: string | null;
   notesCount?: number | null;
   openBlockers: number;
+  uncertain?: boolean;
 }
 
 export interface IssuesResponse {
@@ -435,6 +439,7 @@ export interface ResourceState {
 }
 
 export interface RefreshHandle {
+  resources?: ("comments" | "relations")[];
   handleId: string;
   status: "queued" | "shared-inflight" | "idle" | "deferred";
   enqueuedAt: string | null;
@@ -612,6 +617,7 @@ export interface IssueNavGroupDto {
 }
 
 export interface IssueNavigationDto {
+  unknownParent?: UnresolvedLocator;
   issueIid: number;
   parent: IssueNavPeerDto | null;
   parentConflict: RelationConflictDiagnostic | null;
@@ -752,6 +758,7 @@ export interface CommandPayloadMap {
 }
 
 export interface CommandSubmissionInput<K extends OperationActionKind = OperationActionKind> {
+  expectedAccess?: AccessContextRef;
   clientRequestId: string;
   action: K;
   payload: CommandPayloadMap[K];

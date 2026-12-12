@@ -284,12 +284,11 @@ export async function startReviewWorkspace({ isolatedWriteTest = true } = {}) {
     const glBase = `http://127.0.0.1:${glPort}`;
 
     function reset(round = 1) {
+      ghBackend.authGeneration = round;
+      glBackend.authGeneration = round;
       seedStoreFromDomainInput(ghBackend.store("1001"), ghDomainInput);
       seedStoreFromDomainInput(ghBackend.store("1002"), workflowConflictInput);
       seedStoreFromDomainInput(glBackend.store("2390"), glDomainInput);
-      ghBackend.authGeneration = round;
-      glBackend.authGeneration = round;
-
     }
     reset();
     return { ghBackend, glBackend, ghBase, glBase, ghMock, glMock, reset, close };
