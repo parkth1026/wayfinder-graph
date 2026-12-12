@@ -1167,6 +1167,7 @@ export function queryProjectStarMap(
       openBlockerIids: [...item.openBlockerIids],
       openBlockingIids: [...item.openBlockingIids],
       unknownBlockerCount: item.unknownBlockers.length,
+      unknownBlockers: item.unknownBlockers.length ? [...item.unknownBlockers] : undefined,
     });
 
     for (const loc of [item.input.unknownParent, ...item.unknownBlockers, ...item.unknownBlocks, ...item.unknownRelates]) {

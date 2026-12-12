@@ -590,6 +590,7 @@ export interface StarMapNodeDto {
   openBlockerIids: number[];
   openBlockingIids: number[];
   unknownBlockerCount: number;
+  unknownBlockers?: UnresolvedLocator[];
 }
 
 export interface StarMapEdgeDto {

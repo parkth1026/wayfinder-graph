@@ -171,10 +171,10 @@ export function renderProjectStarMap(ctx, data) {
     const outside = [...positions.keys()].filter((id) => !hits.has(id));
     const outsideCount = outside.length ? " · 筛选外 " + outside.length : "";
     const guide = el(".star-guide");
+    const upstream = path ? [...path.before.keys()] : [];
+    const chain = path ? [focus, ...upstream] : [];
+    const unknown = chain.filter((id) => byId.get(id).unknownBlockerCount);
     if (path) {
-        const upstream = [...path.before.keys()];
-        const chain = [focus, ...upstream];
-        const unknown = chain.filter((id) => byId.get(id).unknownBlockerCount);
         const unknownCount = unknown.reduce((sum, id) => sum + byId.get(id).unknownBlockerCount, 0);
         const conflicts = new Set(data.diagnostics.map((d) => d.issueIid));
         const disputed = chain.filter((id) => conflicts.has(id));
@@ -187,25 +187,32 @@ export function renderProjectStarMap(ctx, data) {
         const actionable = initial.filter((id) => !byId.get(id).unknownBlockerCount &&
             !byId.get(id).relationsIncomplete && !conflicts.has(id));
         const notes = [];
+        const brief = (ids) => pretty(ids.slice(0, 4)) + (ids.length > 4 ? " 等 " + ids.length + " 项" : "");
         if (first.status === "closed")
             notes.push("已关闭，历史依赖见关系依据");
         if (disputed.length)
-            notes.push(pretty(disputed) + " 来源冲突，请先核实关系依据");
+            notes.push(brief(disputed) + " 来源冲突，请先核实关系依据");
         if (incomplete.length)
-            notes.push(pretty(incomplete) + " 关系待核实");
+            notes.push(brief(incomplete) + " 关系待核实");
         if (path.cycle)
             notes.push("存在循环阻塞，请先检查关系依据");
         if (unknown.length)
-            notes.push("前置未收录 · " + pretty(unknown));
-        if (actionable.length)
-            notes.push("优先核查 " +
-                pretty(actionable.slice(0, 4)) +
-                (actionable.length > 4 ? " 等 " + actionable.length + " 项" : ""));
-        if (!notes.length)
+            notes.push(brief(unknown) + " 有未收录前置，见关系依据");
+        if (!notes.length && !actionable.length)
             notes.push("未发现未关闭的直接前置");
         if (outside.length)
             notes.push("虚线边框为筛选外事项");
-        guide.textContent = `路径起点 #${focus} · ` + notes.join("　·　");
+        guide.append(`路径起点 #${focus} · `);
+        if (actionable.length) {
+            guide.append("优先核查 ");
+            for (const id of actionable.slice(0, 4))
+                guide.append(button("定位 #" + id, () => focusNode(id)));
+            if (actionable.length > 4)
+                guide.append(" 等 " + actionable.length + " 项");
+            if (notes.length)
+                guide.append("　·　");
+        }
+        guide.append(notes.join("　·　"));
     }
     else {
         stats.textContent = `${data.matchingCount} 项命中 · ${groups.length} 个目标${outsideCount}`;
@@ -279,8 +286,25 @@ export function renderProjectStarMap(ctx, data) {
         const header = document.createElement("header");
         header.append(`关系依据 · #${n.iid}`, button("关闭", () => proof.close()));
         proof.append(header);
-        if (n.unknownBlockerCount)
-            proof.append(`未收录/状态未知 ×${n.unknownBlockerCount}，请到原文核实。`);
+        for (const id of new Set([n.iid, ...unknown])) {
+            const dependent = byId.get(id);
+            if (!dependent.unknownBlockerCount)
+                continue;
+            const row = document.createElement("div");
+            row.className = "star-unknown";
+            row.append(`#${id} 的前置未收录/状态未知 ×${dependent.unknownBlockerCount}　`, button("核实 #" + id + " 原文", () => {
+                proof.close();
+                preview(dependent);
+            }));
+            for (const blocker of dependent.unknownBlockers ?? []) {
+                const line = document.createElement("details");
+                const summary = document.createElement("summary");
+                summary.textContent = `blocked by ${blocker.projectLocator}#${blocker.displayNumber}`;
+                line.append(summary, blocker.evidence);
+                row.append(line);
+            }
+            proof.append(row);
+        }
         const diagnostics = data.diagnostics.filter((d) => d.issueIid === n.iid);
         for (const d of diagnostics)
             proof.append("来源冲突 · " + d.message);

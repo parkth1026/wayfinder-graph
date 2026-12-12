@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
 import { chromium } from "playwright";
+import { loadIssueFixture } from "../fixtures/index.mjs";
 import { startReviewWorkspace, hasPrivateGitLab } from "./lib/review-workspace.mjs";
 
-async function graph(t, project, { width = 760, priority = false } = {}) {
-  const review = await startReviewWorkspace({ isolatedWriteTest: false });
+async function graph(t, project, { width = 760, priority = false, githubFixture } = {}) {
+  const review = await startReviewWorkspace({ isolatedWriteTest: false, githubFixture });
   t.after(() => review.close());
   const browser = await chromium.launch({ channel: "chrome" });
   t.after(() => browser.close());
@@ -20,6 +21,77 @@ async function graph(t, project, { width = 760, priority = false } = {}) {
   };
   return { page, shot };
 }
+
+for (const [count, start] of [[7, 5], [12, 10]]) {
+  test(`At half screen #${start} exposes its priority #1 without dragging or changing path`, async t => {
+    const input = loadIssueFixture("github-dense-dag");
+    input.issues = input.issues.slice(0, count);
+    input.edges = input.edges.filter(({ from, to }) =>
+      to <= count && (to === from + 1 || (from === 1 && to === 3) || (from === 2 && to === 4)));
+    const { page, shot } = await graph(t, 1001, { githubFixture: input });
+    await page.locator(`.atlas-issue[data-iid="${start}"]`).click({ modifiers: ["Shift"] });
+    await page.getByRole("button", { name: "适配视图" }).click();
+    await shot("fit-" + count);
+    assert.match(await page.innerText(".star-guide"), /优先核查.*#1/);
+    const zoom = await page.innerText("#starZoomLabel");
+    const visibleIds = () => page.locator(".atlas-issue").evaluateAll(nodes => {
+      const frame = document.querySelector("#starSky").getBoundingClientRect();
+      return nodes.filter(node => {
+        const r = node.getBoundingClientRect();
+        return r.left >= frame.left && r.right <= frame.right && r.top >= frame.top && r.bottom <= frame.bottom;
+      }).map(node => Number(node.dataset.iid)).sort((a,b) => a - b);
+    });
+    if (count === 7) {
+      assert.deepEqual(await visibleIds(), [1, 2, 3, 4, 5, 6, 7]);
+      const shape = await geometry(page);
+      assert.deepEqual(shape.crossed, []);
+      assert.deepEqual(shape.reversed, []);
+    } else {
+      const jump = page.getByRole("button", {name: /定位.*#1$/});
+      assert.ok(await jump.isVisible(), "the suggested #1 is offscreen without a locator");
+      await jump.click();
+      await shot("located-" + count);
+      assert.match(await page.innerText("#starHud"), /当前查看 #1\b/);
+      assert.ok((await visibleIds()).includes(1));
+    }
+    assert.equal(await page.innerText("#starZoomLabel"), zoom);
+    assert.ok((await page.innerText(".star-guide")).includes("路径起点 #" + start));
+  });
+}
+
+test("Relationship evidence names unresolved blockers and opens only the issue to verify", async t => {
+  const { page, shot } = await graph(t, 1002);
+  await page.locator('.atlas-issue[data-iid="171"]').click({ modifiers: ["Shift"] });
+  await page.getByRole("button", { name: "关系依据" }).click();
+  await shot("proof-unknown");
+  const proof = page.getByRole("dialog", { name: "关系依据" });
+  const text = await proof.innerText();
+  assert.match(text, /未收录.*状态未知/);
+  for (const locator of ["parkth1026/workflow-lab#99", "parkth1026/external-core#9999"])
+    assert.ok(text.includes("blocked by " + locator), text);
+  assert.equal(await proof.locator("a,button").filter({hasText: /#99/}).count(), 0);
+  await proof.getByText("blocked by parkth1026/external-core#9999", {exact: true}).click();
+  assert.match(await proof.innerText(), /GitHub 跨仓库阻塞 parkth1026\/external-core#9999/);
+  await proof.getByRole("button", {name: /核实.*#171/}).click();
+  await page.waitForSelector("#reader[open]");
+  await shot("proof-source");
+  assert.match(await page.innerText("#reader"), /#171[\s\S]*external-core#9999/);
+});
+
+test("An indirect unknown belongs to its immediate dependent, not the path start", async t => {
+  const input = loadIssueFixture("github-two-hop");
+  input.issues = input.issues.filter(issue => issue.id !== 12);
+  const { page, shot } = await graph(t, 1001, { githubFixture: input });
+  await page.locator('.atlas-issue[data-iid="2"]').click({ modifiers: ["Shift"] });
+  assert.match(await page.innerText(".star-stats"), /未知前置 1/);
+  await page.getByRole("button", { name: "关系依据" }).click();
+  await shot("proof-indirect");
+  const proof = page.getByRole("dialog", { name: "关系依据" });
+  assert.match(await proof.innerText(), /#11 的前置未收录[\s\S]*blocked by parkth1026\/parking-agents#12/);
+  await proof.getByRole("button", {name: /核实.*#11/}).click();
+  await page.waitForSelector("#reader[open]");
+  assert.match(await page.innerText("#reader"), /#11[\s\S]*parking-agents#12/);
+});
 
 async function geometry(page) {
   return page.evaluate(() => {

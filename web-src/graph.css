@@ -399,6 +399,15 @@
   color: var(--sky-dim);
   overflow-wrap: anywhere;
 }
+.star-proof details {
+  margin-top: 6px;
+  color: var(--sky-dim);
+  overflow-wrap: anywhere;
+}
+.star-proof summary {
+  color: #deedff;
+  cursor: pointer;
+}
 .star-proof button {
   border: 1px solid #35567d;
   color: #a6d3ff;

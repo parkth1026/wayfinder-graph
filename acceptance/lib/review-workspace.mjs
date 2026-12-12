@@ -187,7 +187,7 @@ export const workflowConflictInput = {
   })),
 };
 
-export async function startReviewWorkspace({ isolatedWriteTest = true, upstream = {} } = {}) {
+export async function startReviewWorkspace({ isolatedWriteTest = true, upstream = {}, githubFixture = ghFixture } = {}) {
   const tmp = join(process.cwd(), "data", "tmp");
   mkdirSync(tmp, {recursive:true});
   const tmpGhDir = mkdtempSync(join(tmp, "wf-u2-gh-"));
@@ -221,7 +221,7 @@ export async function startReviewWorkspace({ isolatedWriteTest = true, upstream 
     const ghToken = "gh-u2-test-token";
     const glToken = "gl-u2-test-token";
     ghMock = await startMockPlatformServer("github", ghProjects, ghToken, {
-      1001: upstream[1001] ?? ghFixture,
+      1001: upstream[1001] ?? githubFixture,
       1002: {
         issues: workflowConflictInput.issues.map(issue => ({
           ...issue, id: issue.iid, parent: issue.nativeParentIid, url: issue.webUrl,
@@ -281,7 +281,7 @@ export async function startReviewWorkspace({ isolatedWriteTest = true, upstream 
     function reset(round = 1) {
       ghBackend.authGeneration = round;
       glBackend.authGeneration = round;
-      seedStoreFromDomainInput(ghBackend.store("1001"), ghDomainInput);
+      seedStoreFromDomainInput(ghBackend.store("1001"), fromFixtureDataset(githubFixture));
       seedStoreFromDomainInput(ghBackend.store("1002"), workflowConflictInput);
       seedStoreFromDomainInput(glBackend.store("2390"), glDomainInput);
     }

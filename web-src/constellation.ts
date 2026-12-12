@@ -235,7 +235,7 @@ export function arrangeStars(project: Project, width: number, mode: Mode, focus:
     y -= 20;
   } else if (path) {
     const ordered = [...path.tiers.keys()].sort((a, b) => a - b);
-    const step = Math.max(145, Math.min(285, extent / Math.min(4, ordered.length)));
+    const step = Math.max(145, Math.min(285, extent / ordered.length));
     const stride = (count: number) => (count > 5 ? 58 : 100);
     const height = Math.max(
       ...[...path.tiers.values()].map((items) => items.length * stride(items.length)),
