@@ -245,11 +245,15 @@ function extractPackage(t, archive = process.env.GRAPH_RELEASE_ZIP) {
   return { cwd, pkg, cmd, exec, tar, manifest };
 }
 
-test("Windows ZIP replaces the running RC03 Hub and backend, then reuses its own pair", {
-  skip: !process.env.GRAPH_RC03_ZIP && "Set GRAPH_RC03_ZIP to the original 1.3.0 RC03 archive",
+test("Windows ZIP replaces the running Hub and backend, then reuses its own pair", {
+  skip: !process.env.GRAPH_RC03_ZIP && "Set GRAPH_RC03_ZIP to the original 1.3.0 RC03 or 1.4.0-rc.1 archive",
 }, async t => {
   const archive = process.env.GRAPH_RC03_ZIP;
-  assert.equal(hash(archive), "b96df7ad373d5fcb6b9523fb7fee4269ff6e6d7c67968d6850737bbfe120c584");
+  const baselines = [
+    "b96df7ad373d5fcb6b9523fb7fee4269ff6e6d7c67968d6850737bbfe120c584", // 1.3.0 RC03
+    "6716215d1d76ee0ad86d85ea3c1144504c7f3e71c4f71b97cf04bcacd2790436", // 1.4.0-rc.1
+  ];
+  assert.ok(baselines.includes(hash(archive)), "unrecognized previous Windows ZIP");
   const previous = extractPackage(t, archive);
   const current = extractPackage(t);
   assert.equal(current.manifest.productVersion, json(join(root, "package.json")).version);
@@ -315,8 +319,8 @@ test("Windows ZIP replaces the running RC03 Hub and backend, then reuses its own
   try {
     const old = await launch(previous);
     const next = await launch(current);
-    assert.notEqual(next.hub, old.hub, "launcher reused the RC03 Hub");
-    assert.notEqual(next.backend, old.backend, "Hub reused the RC03 backend");
+    assert.notEqual(next.hub, old.hub, "launcher reused the previous Hub");
+    assert.notEqual(next.backend, old.backend, "Hub reused the previous backend");
     assert.notEqual(next.version, old.version);
     assert.deepEqual(await launch(current), next);
   } finally {
