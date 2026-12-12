@@ -53,6 +53,7 @@ export function wireQuickActions(): void {
     input.focus();
   }
   document.querySelector("#actionsButton")!.addEventListener("click", open);
+  document.querySelector("#shortcutHint")!.addEventListener("click", open);
   input.oninput = renderActions;
   dialog.onkeydown = (event) => {
     if (event.isComposing) return;
