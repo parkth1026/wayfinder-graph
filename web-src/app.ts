@@ -2060,7 +2060,10 @@ function wireEvents(): void {
     const epoch = ctx.projectEpoch;
     const previous = document.activeElement;
     void refreshData("restore").then(() => {
-      if (epoch !== ctx.projectEpoch || state.reader || document.activeElement !== previous) return;
+      const active = document.activeElement;
+      const focusMovedByUser =
+        active != null && active !== previous && active !== document.body && Boolean(previous?.isConnected);
+      if (epoch !== ctx.projectEpoch || state.reader || focusMovedByUser) return;
       ctx.view.restoreFocus(byId("mainContent"), { kind: "history", iid: state.selected, trigger });
     });
     armSync();
