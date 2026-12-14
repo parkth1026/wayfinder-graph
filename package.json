@@ -30,6 +30,7 @@
   "type": "module",
   "scripts": {
     "start": "node server/index.ts",
+    "test": "npm run typecheck && npm run test:fixtures && node --test acceptance/v5-graph-simulation.test.mjs acceptance/v5-workspace.test.mjs acceptance/wayfinder-99.test.mjs",
     "acceptance": "node acceptance/run.mjs",
     "test:fixtures": "node fixtures/check.mjs",
     "test:fixtures:full": "node fixtures/check.mjs --full",
