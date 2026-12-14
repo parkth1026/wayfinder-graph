@@ -47,7 +47,7 @@
     "clsx": "^2.1.1",
     "esbuild": "^0.28.2",
     "lucide-react": "^0.564.0",
-    "marked": "^18.4.0",
+    "marked": "^18.4.1",
     "playwright": "1.56.1",
     "radix-ui": "^1.8.1",
     "react": "^19.3.1",
