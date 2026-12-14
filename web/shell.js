@@ -27,8 +27,8 @@ export function wireQuickActions() {
             ? [[`查找当前项目的 #${number[1]}`, "#query"]]
             : commands.filter(([label]) => label.toLowerCase().includes(term.toLowerCase()));
         for (const [label, selector] of choices) {
-            const target = document.querySelector(selector);
-            if (!target || target.matches(":disabled") || !target.getClientRects().length)
+            const target = [...document.querySelectorAll(selector)].find(el => !el.matches(":disabled") && el.getClientRects().length && getComputedStyle(el).visibility === "visible");
+            if (!target)
                 continue;
             const action = document.createElement("button");
             action.textContent = label;

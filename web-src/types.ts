@@ -40,7 +40,7 @@ export type * from "../shared/types.js";
 export type View = "billboard" | "graph" | "list" | "tree";
 export type CanonicalView = "billboard" | "graph";
 export type ReaderMode = "preview" | "full";
-export type ReaderTab = "body" | "relations" | "comments" | "prompt" | "actions";
+export type ReaderTab = "body" | "relations" | "comments" | "prompt" | "actions" | "source";
 export type IssueNavGroupKey = "children" | "blockedBy" | "blocks" | "relates";
 export type IssueNavStatusFilter = "all" | "open" | "closed" | "unknown";
 
@@ -87,7 +87,7 @@ export interface Api {
   ): Promise<QueryEnvelope<BillboardQueryData>>;
   starMap(
     projectId: ProjectRef,
-    params?: SharedIssueFilterInput,
+    params?: SharedIssueFilterInput & { analysis?:boolean },
     signal?: AbortSignal,
   ): Promise<QueryEnvelope<ProjectStarMapData>>;
   issueReader(
@@ -140,6 +140,7 @@ export interface Filters extends Omit<NormalizedSharedFilter, "q" | "status"> {
 export type FilterSelectKey = "state" | "owner" | "type" | "map" | "blocked" | "sort";
 
 export interface IssueNavViewState {
+  graphExpanded?: boolean;
   group: IssueNavGroupKey;
   tag: string | null;
   status: IssueNavStatusFilter;
@@ -150,6 +151,7 @@ export interface IssueNavViewState {
 }
 
 export interface ReaderTrailEntry {
+  anchor?: { block: number; offset: number; ratio: number; text?: string };
   tabScroll?: Partial<Record<ReaderTab, number>>;
   id: number;
   tab: ReaderTab;
@@ -162,6 +164,9 @@ export interface ReaderTrailEntry {
 }
 
 export interface ReaderState {
+  focusOrigin?: ReaderMode;
+  focused?: boolean;
+  anchor?: ReaderTrailEntry["anchor"];
   includeEvidence?: boolean;
   id: number;
   mode: ReaderMode;
@@ -180,6 +185,13 @@ export interface ReaderState {
 }
 
 export interface AppState {
+  section?: "home" | "recent" | "project";
+  allProjects?: boolean;
+  returnToSearch?: boolean;
+  returnDepth?: number;
+  risk?: boolean;
+  starSelection?: number[];
+  starAnalysis?: boolean;
   accessKey?: string | null;
   expanded?: number[];
   flat?: boolean;
@@ -216,6 +228,9 @@ export interface LoadedData {
 }
 
 export interface ReaderOpenOptions {
+  resume?: Pick<ReaderState, "anchor"|"scrollTop">;
+  focused?: boolean;
+  tab?: ReaderTab;
   mode?: ReaderMode;
   originTrigger?: string;
   returnFocusSelector?: string | null;
@@ -253,6 +268,11 @@ export interface AppContext {
   persistHistory(): void;
   rememberPosition(): void;
   navigate(view: CanonicalView, id?: number, trigger?: string): void;
+  goHome(): void;
+  selectedProject?(key:string, projectId:string): boolean;
+  scopeOrder?(): number[];
+  readSequence?(): {index:number;total:number;move(delta:number):void} | undefined;
+  goList(): void;
   openReader(iid: number, options?: ReaderOpenOptions): void;
   refreshWorkspace(): Promise<void>;
   restoreOriginFocus(iid: number, trigger?: string): void;
@@ -276,7 +296,8 @@ export interface ProjectView<Data, Host> extends ViewInteraction {
   render(host: Host, data: Data): void;
 }
 
-export type GraphHost = Pick<AppContext, "state" | "dom" | "openReader" | "save" | "persistHistory" | "refreshWorkspace">;
+export type GraphHost = Pick<AppContext, "state" | "dom" | "openReader" | "save" | "persistHistory" | "refreshWorkspace" |
+  "api" | "projectEpoch" | "projects" | "backendInfo" | "data">;
 
 export interface GraphView extends ProjectView<ProjectStarMapData, GraphHost> {
   locate(state: AppState, iid: number): void;

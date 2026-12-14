@@ -4,7 +4,7 @@
 // 业务 API 路径是 /c/{id}/api/…、hub 端点是 scope 外的 /api/hub/…，两者都不得进缓存）。
 // 策略：网络优先（后端在跑时永远拿最新前端），网络失败回落缓存。
 const CACHE = "wayfinder-graph-shell-v2";
-const SHELL = ["./","./index.html","./styles.css","./api.js","./app.js","./billboard.js","./constellation.js","./create.js","./dom.js","./events.js","./graph.js","./reader.js","./shell.js","./workspace.js","./write-intent.js"];
+const SHELL = ["./","./index.html","./styles.css","./api.js","./app.js","./billboard.js","./constellation.js","./create.js","./dom.js","./events.js","./graph-analysis.js","./graph-simulation.js","./graph.js","./portfolio.js","./reader-graph.js","./reader-local.js","./reader-markdown.js","./reader-position.js","./reader.js","./shell.js","./workroom.js","./workspace.js","./write-intent.js","./studio.js"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

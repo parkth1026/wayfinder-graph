@@ -11,6 +11,10 @@ let browser;
 before(async () => { browser = await chromium.launch({ channel: "chrome" }); });
 after(async () => { await browser?.close(); });
 
+async function showDiscussion(page) {
+  await page.getByRole("tab", { name: /^讨论/ }).click();
+}
+
 function each(name, scenario, issueIds, { isolatedWriteTest = true } = {}) {
   for (const side of ["gh", "gl"]) test(side + " " + name, async t => {
     const workspace = await startReviewWorkspace({ isolatedWriteTest });
@@ -33,7 +37,7 @@ function each(name, scenario, issueIds, { isolatedWriteTest = true } = {}) {
       ? issues.find(issue => issue.id === issueIds[side]) : issues[0];
     const page = await browser.newPage({ viewport: { width: 760, height: 850 }, serviceWorkers: "block" });
     page.setDefaultTimeout(3500);
-    const url = base + "/?project=" + project;
+    const url = base + "/?project=" + project + "&view=billboard";
     const open = () => page.goto(url + "&show=" + item.id, { waitUntil: "domcontentloaded" });
     const posts = () => mock.calls.filter(c => c.method === "POST").length;
     const ledger = async () => (await fetch(base + "/api/v2/projects/" + project + "/operations")).json();
@@ -61,6 +65,7 @@ each("lost verified receipt followed by the offered retry never posts twice", as
     await route.abort();
   });
   await open();
+  await showDiscussion(page);
   const submit = page.locator("[data-submit-comment]:enabled");
   const text = page.locator("#newCommentBody");
   const start = performance.now();
@@ -106,11 +111,19 @@ each("body is readable while operations are stalled, then only the form unlocks"
     await entered.promise;
     await page.locator(".p-body-card").waitFor({ timeout: 1400 });
     assert.equal(await page.locator("[data-save-comment-draft]:enabled").count(), 0);
-    const source = page.locator(".p-body-source summary");
+    const source = page.getByRole("tab", { name: "Markdown" });
     await source.click();
+    assert.ok(await source.evaluate(e => e.getAttribute("aria-selected") === "true" && e === document.activeElement));
+    await page.locator(".md-raw").waitFor();
+    // The Markdown tab cancels the pending request. Discussion starts a fresh one.
+    const operations = page.waitForRequest("**/operations");
+    await showDiscussion(page);
+    await operations;
+    assert.equal(await page.locator("[data-submit-comment]:enabled").count(), 0);
     hold.resolve();
     await page.locator("[data-submit-comment]:enabled").waitFor();
-    assert.ok(await source.evaluate(e => e.parentElement.open && e === document.activeElement));
+    assert.ok(await page.getByRole("tab", { name: /^讨论/ })
+      .evaluate(e => e.getAttribute("aria-selected") === "true" && e === document.activeElement));
   } finally {
     hold.resolve();
   }
@@ -127,6 +140,7 @@ for (const draft of [true, false]) {
       await route.abort();
     }, { times: 1 });
     await open();
+    await showDiscussion(page);
     await text.fill(item.title);
     const recovered = page.waitForResponse(r => r.url().endsWith("/operations"));
     await page.click(submit);
@@ -157,6 +171,7 @@ each("an interrupted intent survives closing and reopening the issue, then permi
   await page.goto(url);
   const row = page.locator("[data-row-open]").first();
   await row.click();
+  await showDiscussion(page);
   const input = page.locator("#newCommentBody");
   const save = page.locator("[data-save-comment-draft]");
   await input.fill(item.title);
@@ -165,6 +180,7 @@ each("an interrupted intent survives closing and reopening the issue, then permi
   await recovered;
   await page.keyboard.press("Escape");
   await row.click();
+  await showDiscussion(page);
   assert.equal(await input.inputValue(), item.title);
   await save.click();
   await page.locator("[data-draft-operation-id]").waitFor();
@@ -206,6 +222,7 @@ each("browser binds command, draft submission and verification to the checked id
     if (/\/(commands|submit|verify)$/.test(request.url())) submitted.push(request.postDataJSON().expectedAccess);
   });
   await open();
+  await showDiscussion(page);
   await page.fill("#newCommentBody", item.title);
   await page.click("[data-save-comment-draft]");
   mock.failReadback = true;
@@ -221,6 +238,7 @@ each("browser binds command, draft submission and verification to the checked id
 
 each("a denied comment stays recoverable without advertising posting permission", async ({ page, open, ledger, mock, item, posts }) => {
   await open();
+  await showDiscussion(page);
   mock.rejectWrite = true;
   await page.fill("#newCommentBody", item.title);
   await page.click("[data-submit-comment]");
@@ -236,6 +254,7 @@ each("failed operations unlock only after explicit retry", async ({ page, open, 
   let failing = true;
   await page.route("**/operations", route => failing ? route.abort() : route.continue());
   await open();
+  await showDiscussion(page);
   const retry = page.getByRole("button", { name: "重试核对操作记录" });
   await retry.waitFor();
   assert.equal(await page.locator(".p-body-card").count(), 1);
@@ -266,6 +285,7 @@ each("undelivered comment recovers after backend restart with original key", asy
   const fault = interrupt(page, false);
   await fault.setup();
   await open();
+  await showDiscussion(page);
   const text = page.locator("#newCommentBody");
   const body = item.title + "\n" + item.title;
   await text.fill(body);
@@ -274,6 +294,7 @@ each("undelivered comment recovers after backend restart with original key", asy
   await page.getByRole("button", { name: "重试核对操作记录" }).waitFor();
   await restart();
   await open();
+  await showDiscussion(page);
   assert.ok(await text.inputValue() === body, "submitted input must survive restart");
   assert.match(await page.innerText("#readerStatus"), /恢复/);
   assert.equal(posts(), 0);
@@ -292,11 +313,13 @@ each("explicitly discard undelivered input without publishing", async ({ page, o
   const fault = interrupt(page, false);
   await fault.setup();
   await open();
+  await showDiscussion(page);
   await page.fill("#newCommentBody", item.title);
   await page.click("[data-save-comment-draft]");
   await fault.interrupted;
   await page.getByRole("button", { name: "重试核对操作记录" }).waitFor();
   await page.reload();
+  await showDiscussion(page);
   await page.getByRole("button", { name: "丢弃暂存" }).click();
   await page.getByText("已清除本机暂存。").waitFor();
   assert.equal(await page.inputValue("#newCommentBody"), "");
@@ -338,6 +361,7 @@ for (const mode of ["rotation", "revocation"]) {
     const fault = interrupt(page, false);
     await fault.setup();
     await open();
+    await showDiscussion(page);
     const text = page.locator("#newCommentBody");
     await text.fill(item.title);
     await page.click("[data-save-comment-draft]");
@@ -372,12 +396,14 @@ for (const mode of ["draft", "published", "unknown"]) {
     const fault = interrupt(page, true);
     await fault.setup();
     await open();
+    await showDiscussion(page);
     mock.failReadback = mode === "unknown";
     await page.fill("#newCommentBody", item.title);
     await page.click(mode === "draft" ? "[data-save-comment-draft]" : "[data-submit-comment]");
     await fault.interrupted;
     await page.getByRole("button", { name: "重试核对操作记录" }).waitFor();
     await page.reload();
+    await showDiscussion(page);
     await page.locator("#newCommentBody").waitFor();
     if (mode === "unknown") {
       await page.locator("[data-verify-unknown]").waitFor();
@@ -405,6 +431,7 @@ async function writePrompts({ page, open, url }, disabled) {
   const drafts = await page.innerText("#createDraftList");
   assert.ok(await page.locator("#createIssueDialog .dialog-body").evaluate(e => e.scrollWidth <= e.clientWidth));
   await open();
+  await showDiscussion(page);
   await page.locator("[data-submit-comment]").waitFor();
   assert.equal(await page.isDisabled("[data-submit-comment]"), disabled);
   assert.ok(await page.locator(".reader-writeback").evaluate(e => e.scrollWidth <= e.clientWidth));

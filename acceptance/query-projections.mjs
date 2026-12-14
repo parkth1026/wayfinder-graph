@@ -30,9 +30,10 @@ test("Nested goals count all descendants on Billboard and Graph", async t => {
   const stars = await api("star-map");
   const { progress } = board.nodes.find(n => n.iid === 100).decision;
   assert.deepEqual([progress.closed, progress.total, progress.blocked], [11, 37, 7]);
-  await page.goto(ghBase + "/?project=1001");
+  await page.goto(ghBase + "/?project=1001&view=billboard");
   assert.match(await page.locator('.record[data-iid="100"] .board-progress').innerText(), /11\s*\/\s*37/);
-  await page.click('button[data-view="graph"]');
+  await page.getByRole("button", { name: "星图", exact: true }).first().click();
+  await page.getByRole("button", { name: "项目全景" }).click();
   await page.click('button[data-star-mode="goals"]');
   const label = await page.locator('.star-card[data-goal="100"]').innerText();
   assert.match(label, /11\s*\/\s*37.*7 受阻/);
@@ -41,7 +42,7 @@ test("Nested goals count all descendants on Billboard and Graph", async t => {
 
 test("Closed issues retain their labels without asking for a decision", async t => {
   const { ghBase, page } = await workspace(t);
-  await page.goto(ghBase + "/?project=1001");
+  await page.goto(ghBase + "/?project=1001&view=billboard");
   await page.click('[data-filter-status="closed"]');
   const row = await page.locator('.record[data-iid="131"]').innerText();
   assert.match(row, /已关闭/);
@@ -59,7 +60,7 @@ test("Handoff includes third-hop impact and platform evidence for every step", {
   assert.ok(text.includes("#115 → #118 → #122 → #124"), "missing three-hop route");
   assert.ok(text.includes("影响 7 项"), "scope should agree with Graph");
   for (const [from, to] of [[115, 118], [118, 122], [122, 124]]) {
-    const line = text.split("\n").find(s => s.startsWith(`#${from} → #${to} · `));
+    const line = text.split("\n").find(s => s.startsWith(`#${from} blocks #${to} · `));
     assert.ok(line && /正文 Blocked by|GitLab 原生/.test(line), `missing ${from} → ${to} source`);
   }
 });
@@ -93,6 +94,7 @@ test("10k focus only transfers the filtered path, ancestors and direct evidence"
   const requests = [];
   page.on("request", r => requests.push(new URL(r.url()).pathname));
   await page.goto(base + "/?project=104&view=graph");
+  await page.getByRole("button", { name: "项目全景" }).click();
   await page.waitForSelector('.star-card[data-goal="1"]');
   const graph = page.waitForResponse(r => r.url().includes("/star-map?") && new URL(r.url()).searchParams.get("q") === "#100");
   const start = performance.now();
@@ -149,7 +151,7 @@ test("Reused filters reflect a new commit even if revision and timestamp are unc
 
 test("Loading and returning to a range keeps at most two batches of live rows", async t => {
   const { page, base } = await capacity(t);
-  await page.goto(base + "/?project=104");
+  await page.goto(base + "/?project=104&view=billboard");
   await page.click("#loadMoreRows");
   const ids = () => page.locator(".record").evaluateAll(rows => rows.map(r => r.dataset.iid));
   const firstTwo = await ids();
@@ -158,7 +160,8 @@ test("Loading and returning to a range keeps at most two batches of live rows", 
   const nextTwo = await ids();
   assert.equal(nextTwo.length, 200);
   assert.deepEqual(nextTwo.slice(0, 100), firstTwo.slice(100));
-  await page.click('[data-view="graph"]');
+  await page.getByRole("button", { name: "星图", exact: true }).first().click();
+  await page.getByRole("button", { name: "项目全景" }).click();
   await page.waitForSelector(".star-card");
   await page.goBack();
   await page.waitForSelector(".record");
@@ -169,7 +172,7 @@ test("Loading and returning to a range keeps at most two batches of live rows", 
 
 test("Expanding one goal preserves the other visible rows and keyboard focus", async t => {
   const { ghBase, page } = await workspace(t);
-  await page.goto(ghBase + "/?project=1001");
+  await page.goto(ghBase + "/?project=1001&view=billboard");
   await page.waitForSelector('.record[data-iid="100"]');
   const stable = await page.locator('.record:not([data-iid="100"])').last().elementHandle();
   const expand = page.locator('[data-toggle-expand="100"]');
@@ -185,13 +188,14 @@ test("Expanding one goal preserves the other visible rows and keyboard focus", a
 test("Offline reading and handoff label cached data while the reader remains open", async t => {
   const { ghBase, page } = await workspace(t);
   await page.goto(ghBase + "/?project=1001&show=141");
+  await page.getByRole("tab", { name: "备注与操作" }).click();
   await page.waitForSelector(".resource-state-strip");
   await page.click('[data-reader-tab="prompt"]');
   await page.waitForSelector(".prompt-text");
   await page.context().setOffline(true);
   await page.waitForSelector('#updateBar[data-state="browser-offline"]', { state: "attached" });
   assert.ok((await page.locator(".prompt-text").inputValue()).includes("离线快照"));
-  await page.click('[data-reader-tab="body"]');
+  await page.getByRole("tab", { name: "备注与操作" }).click();
   const strip = await page.locator(".resource-state-strip").innerText();
   assert.match(strip, /离线快照/);
   assert.doesNotMatch(strip, /已就绪/);
@@ -200,6 +204,7 @@ test("Offline reading and handoff label cached data while the reader remains ope
 test("Project Graph mounts local rows and reveals more on pan", async t => {
   const { base, page } = await capacity(t);
   await page.goto(base + "/?project=104&view=graph");
+  await page.getByRole("button", { name: "项目全景" }).click();
   await page.waitForSelector('.star-card[data-goal="1"]');
   await page.click('[data-star-mode="issues"]');
   await page.waitForSelector(".star-node");
@@ -219,6 +224,8 @@ test("Project Graph mounts local rows and reveals more on pan", async t => {
 test("Closed source has zero active impact without losing historical evidence", async t => {
   const { ghBase, page } = await workspace(t);
   await page.goto(ghBase + "/?project=1001&view=graph");
+  await page.getByRole("button", { name: "项目全景" }).click();
+  await page.getByRole("button", { name: "展开共享筛选" }).click();
   await page.click('[data-filter-status="closed"]');
   await page.fill("#query", "#131");
   await page.waitForSelector('.star-node[data-iid="131"]');
@@ -233,7 +240,7 @@ test("Closed source has zero active impact without losing historical evidence", 
 test("Billboard transfers bounded row details while keeping global counts and restoring distant ranges", async t => {
   const { page, base } = await capacity(t);
   const initial = page.waitForResponse(r => r.url().includes("/billboard?"));
-  await page.goto(base + "/?project=104");
+  await page.goto(base + "/?project=104&view=billboard");
   const body = await (await initial).body();
   const { data } = JSON.parse(body);
   t.diagnostic(JSON.stringify({ bytes: body.length, detailRows: data.nodes.length }));
@@ -247,7 +254,8 @@ test("Billboard transfers bounded row details while keeping global counts and re
     assert.equal((await ids()).length, 200);
   }
   const sixth = await ids();
-  await page.click('[data-view="graph"]');
+  await page.getByRole("button", { name: "星图", exact: true }).first().click();
+  await page.getByRole("button", { name: "项目全景" }).click();
   await page.waitForSelector(".star-card");
   await page.goBack();
   await page.waitForSelector(".record");
@@ -261,6 +269,7 @@ test("Large goal overview transfers group summaries, then loads paths on demand"
   const { page, base } = await capacity(t);
   const initial = page.waitForResponse(r => r.url().includes("/star-map?"));
   await page.goto(base + "/?project=104&view=graph");
+  await page.getByRole("button", { name: "项目全景" }).click();
   const body = await (await initial).body();
   const { data } = JSON.parse(body);
   t.diagnostic(JSON.stringify({ bytes: body.length, full: data.matchingCount, cards: await page.locator(".star-card").count() }));
@@ -280,20 +289,21 @@ test("Returning from a newer graph commit evicts old rows even with unchanged pu
   await page.addInitScript(() => Object.defineProperty(document, "visibilityState", { get: () => "hidden" }));
   const paths = [];
   page.on("request", r => paths.push(new URL(r.url()).pathname));
-  await page.goto(ghBase + "/?project=1001");
+  await page.goto(ghBase + "/?project=1001&view=billboard");
   await page.waitForSelector('.record[data-iid="100"] .board-progress');
   const store = ghBackend.store("1001");
   store.issue(15).nativeParent = 100;
   store.issue(100).nativeChildren.push(15);
   store.persist();
-  await page.click('button[data-view="graph"]');
+  await page.getByRole("button", { name: "星图", exact: true }).first().click();
+  await page.getByRole("button", { name: "项目全景" }).click();
   await page.click('button[data-star-mode="goals"]');
   assert.match(await page.locator('.star-card[data-goal="100"]').innerText(), /11\s*\/\s*37/);
-  await page.click('button[data-view="billboard"]');
+  await page.getByRole("button", { name: "事项", exact: true }).first().click();
   assert.match(await page.locator('.record[data-iid="100"] .board-progress').innerText(), /11\s*\/\s*37/);
-  await page.click('button[data-view="graph"]');
+  await page.getByRole("button", { name: "星图", exact: true }).first().click();
   await page.waitForSelector(".star-card");
-  await page.click('button[data-view="billboard"]');
+  await page.getByRole("button", { name: "事项", exact: true }).first().click();
   await page.waitForSelector(".record");
   assert.equal(paths.filter(p => p.endsWith("/billboard")).length, 2);
   assert.equal(paths.filter(p => p.endsWith("/star-map")).length, 1);
@@ -304,11 +314,12 @@ test("Unchanged navigation only requests one projection per view", async t => {
   await page.addInitScript(() => Object.defineProperty(document, "visibilityState", { get: () => "hidden" }));
   const paths = [];
   page.on("request", r => paths.push(new URL(r.url()).pathname));
-  await page.goto(ghBase + "/?project=1001");
+  await page.goto(ghBase + "/?project=1001&view=billboard");
   await page.waitForSelector('body[data-app-ready] .record');
-  await page.click('button[data-view="graph"]');
+  await page.getByRole("button", { name: "星图", exact: true }).first().click();
+  await page.getByRole("button", { name: "项目全景" }).click();
   await page.waitForSelector(".star-node");
-  await page.click('button[data-view="billboard"]');
+  await page.getByRole("button", { name: "事项", exact: true }).first().click();
   await page.waitForSelector(".record");
   assert.equal(paths.filter(p => p.endsWith("/billboard")).length, 1);
   assert.equal(paths.filter(p => p.endsWith("/star-map")).length, 1);
@@ -325,6 +336,7 @@ test("Reload preserves the current preview tab on an explicit view but fresh nav
   assert.equal(await page.locator('#reader[open] [data-reader-tab="comments"][aria-selected="true"]').count(), 1);
   assert.match(await page.locator("#readerTitle").innerText(), /#100/);
   await page.goto(ghBase + "/?project=1001&view=graph");
+  await page.getByRole("button", { name: "项目全景" }).click();
   await page.waitForSelector("body[data-app-ready] .star-node");
   assert.equal(await page.locator("#reader[open]").count(), 0);
 });

@@ -22,7 +22,7 @@ test("Half screen leads with a verifiable goal and reason before the first issue
     [ghBase, 1001, /目标\s*#100.*#142.*直接.*#126.*间接.*#141/s],
     ...hasPrivateGitLab ? [[glBase, 2390, /#115.*直接.*#118.*间接.*7 项/s]] : [],
   ]) {
-    await page.goto(url + "/?project=" + project);
+    await page.goto(url + "/?project=" + project + "&view=billboard");
     await page.waitForSelector("body[data-app-ready] .record");
     await shot("list-" + project);
     const measurement = await page.locator(".record").first().evaluate(row => {
@@ -36,15 +36,17 @@ test("Half screen leads with a verifiable goal and reason before the first issue
     });
     t.diagnostic(JSON.stringify({ project, ...measurement }));
     assert.ok(measurement.top <= 240 && measurement.controls <= 12);
+    await page.click(".project-overview > summary");
     assert.match(await page.innerText(".board-focus"), reason);
-    await page.getByRole("button", { name: /查看路径|核对路径/ }).first().click();
+    await page.click(".board-focus");
+    await page.getByRole("button", { name: "项目全景" }).click();
     await page.waitForSelector('.star-map-shell[data-mode="path"]');
   }
 });
 
 test("Search keeps a one-line footer and reaches the first match without waiting through the debounce", async t => {
   const { page, shot, ghBase } = await setup(t);
-  await page.goto(ghBase + "/?project=1001");
+  await page.goto(ghBase + "/?project=1001&view=billboard");
   await page.waitForSelector("body[data-app-ready] .record");
   await page.keyboard.press("Control+k");
   await page.fill("#actionQuery", "141");
@@ -57,8 +59,10 @@ test("Search keeps a one-line footer and reaches the first match without waiting
   await page.waitForSelector(".p-reader-copy");
   await page.keyboard.press("Escape");
   await page.click("#clearFiltersBtn");
+  await page.click(".project-overview > summary");
   await page.waitForSelector(".board-focus");
   assert.ok((await page.locator("footer#footer").boundingBox()).height <= 46);
+  await page.click(".project-overview > summary");
   await page.click('[data-preset-tag="wayfinder:task"]');
   await page.waitForSelector("#chips .chip");
   await shot("tags");
@@ -73,6 +77,8 @@ test("The reader keeps project and number in view, prioritizes text and exposes 
     const status = page.locator(".resource-state-strip");
     const body = await page.locator(".p-reader-copy").first().boundingBox();
     await shot("read-" + width);
+    await page.getByRole("tab", { name: "备注与操作" }).click();
+    await status.waitFor();
     const stamps = await status.innerText();
     await page.click('[data-reader-tab="comments"]');
     await page.waitForSelector(".p-comment");
@@ -83,7 +89,8 @@ test("The reader keeps project and number in view, prioritizes text and exposes 
     const bounds = await copy.boundingBox();
     await shot("handoff-" + width);
     t.diagnostic(JSON.stringify({ width, bodyY: body.y, copyY: bounds.y, stamps }));
-    assert.match(header, /parkth1026\/parking-agents/);
+    assert.match(header, /parking-agents/);
+    assert.match(await page.locator("#readerProject").getAttribute("title"), /parkth1026\/parking-agents/);
     assert.match(header, /#126/);
     assert.ok(body.y <= 640);
     assert.equal((stamps.match(/\d\d:\d\d/g) ?? []).length, 1);
@@ -97,16 +104,19 @@ test("A five-issue reading trail restores the exact origin and provides a keyboa
   await page.goto(ghBase + "/?project=1001&show=126");
   await page.waitForSelector("#reader[open] .p-reader-copy");
   for (const iid of [136, 139, 138, 125]) {
+    if (iid !== 125) await page.getByRole("tab", { name: "关系依据" }).click();
     const control = page.locator(
       `#reader [data-nav-open="${iid}"], #reader [data-header-blocker="${iid}"], #reader [data-header-blocks="${iid}"], #reader [data-md-issue="${iid}"]`
-    ).first();
+    ).filter({ visible: true }).first();
     await control.click();
     await page.waitForSelector(`#readerBody[data-content-key$=":${iid}"] .p-body-card`);
     await shot("step-" + iid);
   }
-  for (const iid of [138, 139, 136, 126]) {
+  for (const [iid, target] of [[138, 125], [139, 138], [136, 139], [126, 136]]) {
     await page.keyboard.press("Escape");
-    await page.waitForSelector(`#readerBody[data-content-key$=":${iid}"] .p-body-card`);
+    const section = iid === 138 ? "正文" : "关系依据";
+    await page.getByRole("tab", { name: section, selected: true }).waitFor();
+    await page.waitForSelector(`#readerBody[data-content-key$=":${iid}"] :focus`);
     const current = await page.evaluate(() => {
       const el = document.activeElement;
       const r = el.getBoundingClientRect();
@@ -114,26 +124,34 @@ test("A five-issue reading trail restores the exact origin and provides a keyboa
     });
     t.diagnostic(JSON.stringify({ iid, ...current }));
     assert.ok(current.visible);
+    assert.ok(current.text.includes("#" + target));
   }
   await page.keyboard.press("h");
   const prompt = await page.locator(".prompt-text").inputValue();
   assert.match(prompt, /目标：#126 /);
-  assert.match(prompt, /#142 → #126/);
+  assert.match(prompt, /#142 blocks #126 · /);
   assert.equal(await page.locator(":focus").textContent(), "复制 prompt");
 });
 
 test("Seven widths keep list controls visible, apply reading scale and recover a foreign URL search", async t => {
   const { page, shot, ghBase } = await setup(t);
-  await page.goto(ghBase + "/?project=1001");
+  await page.goto(ghBase + "/?project=1001&view=billboard");
   await page.waitForSelector(".record");
   for (const width of [375, 480, 640, 760, 820, 999, 1440]) {
     await page.setViewportSize({ width, height: 850 });
     await shot("board-" + width);
-    const bad = await page.evaluate(() => [...document.querySelectorAll("header.sourcebar, .board-focus, #query, button[data-view], .record:first-child, #footer button, #filtersButton, #tagPopoverSummary")].filter(el => {
+    await page.click(".project-overview > summary");
+    await page.waitForSelector(".board-focus");
+    const bad = await page.evaluate(() => [...document.querySelectorAll("#workhead, .board-focus, #query, #workhead button[data-view], #worknav button[data-view], .record:first-child, #footer button, #filtersButton, #tagPopoverSummary")].filter(el => {
       const r = el.getBoundingClientRect();
+      if (!r.width && (el.closest("#worknav,#navmini") || el.id === "repository")) return false;
       return r.left < 0 || r.right > innerWidth + 1 || r.bottom > innerHeight || !r.width || el.scrollWidth > el.clientWidth + 1;
     }).map(el => el.id || el.className || el.innerText));
     assert.deepEqual(bad, [], "width " + width);
+    for (const name of ["事项", "星图", "parking-agents"]) {
+      await page.getByRole("button", { name, exact: true }).first().waitFor();
+    }
+    await page.click(".project-overview > summary");
   }
   await page.setViewportSize({width:760, height:850});
   const titleSize = () => page.locator("[data-row-open]").first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
@@ -156,6 +174,7 @@ test("While reading lower sections, offline warnings remain visible and reconnec
   const { page, shot, ghBase } = await setup(t);
   await page.goto(ghBase + "/?project=1001&show=141");
   await page.waitForSelector("#reader .p-reader-copy");
+  await page.getByRole("tab", { name: /^讨论/ }).click();
   await page.locator("#newCommentBody").focus();
   await page.context().setOffline(true);
   await page.waitForSelector('#updateBar[data-state="browser-offline"]', {state: "attached"});

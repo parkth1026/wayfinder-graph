@@ -98,6 +98,8 @@ async function readBody(request: IncomingMessage): Promise<Record<string, unknow
 }
 
 export interface HubServerOptions {
+  /** Disposable local workspace with pre-registered backends. Never discover credentials or take over a port. */
+  fixedConnections?: boolean;
   dataRoot: string;
   packageRoot: string;
   serverEntry: string;
@@ -142,6 +144,10 @@ export class HubServer {
       message: string,
     ) => void = () => {},
   ): Promise<{ port: number; reused: boolean }> {
+    if (this.opts.fixedConnections) {
+      await this.listen(0);
+      return { port: this.port!, reused: false };
+    }
     const pinned = process.env.GRAPH_HUB_PORT ? Number(process.env.GRAPH_HUB_PORT) : null;
     const candidates: number[] =
       pinned != null && Number.isFinite(pinned)
@@ -269,6 +275,11 @@ export class HubServer {
     }
     if (path === "/api/hub/connections" && method === "GET") {
       sendJson(response, 200, await (await this.manager()).connections());
+      return;
+    }
+    if (this.opts.fixedConnections && method === "POST" &&
+        (path === "/api/hub/connections" || path === "/api/hub/connections/detect")) {
+      sendHubError(response, hubError(403, "PERMISSION_DENIED", "此工作区仅允许已登记的连接"));
       return;
     }
     if (path === "/api/hub/connections/start" && method === "POST") {

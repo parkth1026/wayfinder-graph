@@ -93,6 +93,7 @@ function sharedFilterQuery(params = {}) {
         focus: params.focus,
         rows: params.rows,
         compact: params.compact,
+        analysis: params.analysis,
         type: params.type,
         blocked: params.blocked,
         map: params.map,

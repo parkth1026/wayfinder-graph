@@ -53,7 +53,7 @@ async function checkReader(t, project, iid, alter) {
   await page.locator("#reader[open] .p-body-card").waitFor();
   assert.equal(await page.locator(".reader-title-iid").textContent(), "#" + iid);
   assert.equal(await page.locator("#newCommentBody").getAttribute("aria-label"), "给 #" + iid + " 写评论");
-  await page.getByText("交接给 Agent", { exact: true }).click();
+  await page.getByRole("button", { name: "交接预览" }).click();
   await page.locator(".handoff-actions button").first().waitFor();
 }
 
@@ -97,11 +97,11 @@ for (const view of ["billboard", "star-map"]) {
         json[field] = other[field];
         await route.fulfill({ response, json });
       }, { times: 1 });
-      const url = workspace.ghBase + "/?project=1001" + (view === "star-map" ? "&view=graph" : "");
-      const content = page.locator(".record, .star-map-shell");
+      const url = workspace.ghBase + "/?project=1001" + (view === "star-map" ? "&view=graph" : "&view=billboard");
+      const content = page.locator(".record, .star-map-shell, .wfgraph");
       await page.goto(url);
       await page.waitForFunction(() => document.querySelector("#resultSummary")?.textContent.includes("项目不可读取") ||
-        document.querySelector(".record, .star-map-shell"));
+        document.querySelector(".record, .star-map-shell, .wfgraph"));
       assert.equal(await content.count(), 0);
       assert.match(await page.locator("#mainContent").innerText(), /重新加载/);
       await page.goto(url);

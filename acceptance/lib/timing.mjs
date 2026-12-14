@@ -56,9 +56,9 @@ export function installClock(open) {
     open101: () => enabled('body[data-app-ready] [data-row-open="171"]') &&
       /47\s*\/\s*101/.test(one("#resultSummary").innerText) && enabled("#query"),
     find141: () => enabled('.record[data-hit="true"] [data-row-open="141"]') &&
-      enabled('[data-locate="141"]') && /命中 1\s*\/\s*101/.test(one("#resultSummary").innerText),
+      enabled('[data-locate="141"]') && /^1\s*\/\s*101 项 · 另有 1 个祖先$/.test(one("#resultSummary").innerText),
     locate141: () => path(141) && edge(142, 126) && edge(126, 141) && one('.context-node[data-iid="142"]'),
-    read141: () => enabled('#reader[open] [data-header-blocker="126"]') &&
+    read141: () => enabled('#reader[open] .wf-reader-graph [data-issue="126"][aria-label^="前置 #126 "]') &&
       one("#readerTitle .reader-title-iid")?.innerText === "#141" && one("#reader .p-reader-copy"),
     esc141: () => !one("#reader[open]") && ready.locate141(),
     open10k: () => one("body[data-app-ready]") && goals(),
@@ -82,6 +82,10 @@ export function installClock(open) {
         resolve(result);
       }
       function busyMessage() {
+        // The dependency view now precedes the panorama. Keep counting until the path is ready.
+        if (name === "locate141" && enabled(".wfgraph [data-map]") &&
+          enabled('.wfgraph [aria-label^="查看原文 parkth1026/parking-agents #141 "]')) return "依赖星图 #141";
+        if (name === "open10k" && enabled(".wfgraph [data-map]")) return "依赖星图";
         const status = name === "read141" ? one("#readerTitle") : one("#resultSummary");
         return /^(正在查询|正在读取)…/.test(status?.innerText) && visible(status) ? status.innerText : null;
       }

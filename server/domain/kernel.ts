@@ -649,10 +649,12 @@ export function buildDomainGraph(project: DomainProjectInput): DomainGraph {
   };
 }
 
+type SelectedFilter = NormalizedSharedFilter & Pick<SharedIssueFilterInput, "aiReady" | "risk">;
+
 /** 边界筛选参数归一化与校验：默认 status="open"、tagMatch="any"（OR）。 */
 export function parseSharedFilterInput(
   raw: SharedIssueFilterInput | Record<string, unknown> = {},
-): NormalizedSharedFilter {
+): SelectedFilter {
   const q = typeof raw.q === "string" ? raw.q.trim() : "";
   const rawStatus = raw.status === undefined || raw.status === "" ? "open" : raw.status;
   if (rawStatus !== "open" && rawStatus !== "closed" && rawStatus !== "all") {
@@ -704,6 +706,8 @@ export function parseSharedFilterInput(
   if (!/^(all|none|[1-9]\d*)$/.test(map)) throw new DomainValidationError("非法 map 参数");
 
   return {
+    ...(raw.aiReady === true || raw.aiReady === "true" ? { aiReady: true } : {}),
+    ...(raw.risk === true || raw.risk === "true" ? { risk: true } : {}),
     type: choice("type", ["all", "map", "research", "prototype", "grilling", "task", "issue"]),
     map,
     blocked: choice("blocked", ["all", "yes", "no", "unknown"]),
@@ -728,7 +732,7 @@ function normalizeOwner(owner: string): string {
   return !owner || owner === "未分配" ? "none" : owner;
 }
 
-function searchHit(input: DomainIssueInput, filter: NormalizedSharedFilter): BillboardNodeDto["match"] {
+function searchHit(input: DomainIssueInput, filter: NormalizedSharedFilter, platform: Platform): BillboardNodeDto["match"] {
   const needle = filter.q.toLowerCase();
   if (!needle) return;
   if (/^#?\d+$/.test(needle)) {
@@ -736,7 +740,10 @@ function searchHit(input: DomainIssueInput, filter: NormalizedSharedFilter): Bil
   }
   if (/^https?:\/\//i.test(needle)) {
     // A number on another host or in a different repository is never a local match.
-    const clean = (link: string) => link.split(/[?#]/)[0].replace(/\/$/, "");
+    const clean = (link: string) => {
+      const path = link.split(/[?#]/)[0].replace(/\/$/, "");
+      return platform === "gitlab" ? path.replace(/\/-\/work_items\/(\d+)$/, "/-/issues/$1") : path;
+    };
     return input.webUrl && clean(input.webUrl) === clean(filter.q) ? { source: "编号", excerpt: "" } : undefined;
   }
   if (input.title.toLowerCase().includes(needle)) return { source: "标题", excerpt: "" };
@@ -760,6 +767,14 @@ function isAction(issue: ResolvedDomainIssue, decision: Decision, action: Decisi
   if (action === "impact") return decision.impact > 0;
   if (action === "blocked") return issue.openBlockerIids.length > 0;
   return decision[action];
+}
+
+function isAiReady(issue: ResolvedDomainIssue, decision: Decision): boolean {
+  return decision.ready && issue.triageLabels.includes("ready-for-agent");
+}
+
+function isAtRisk(issue: ResolvedDomainIssue, decision: Decision): boolean {
+  return issue.input.status === "open" && issue.wayfinderKind === "map" && (decision.progress?.blocked ?? 0) > 0;
 }
 
 // Breadth-first order gives each issue one shortest distance. Keep alternate
@@ -816,6 +831,7 @@ function projectDecisions(graph: DomainGraph) {
     const progress = item.childIids.length ? { total: 0, closed: 0, blocked: 0, ready: 0, unknown: 0 } : null;
     const timestamp = Date.parse(updatedAt ?? "");
     decisions.set(iid, {
+      relationsIncomplete: Boolean(item.input.relationsIncomplete),
       impact: downstream.size, cycle, human, uncertain, progress, ready: false,
       activity: Number.isFinite(timestamp) ? { iid, updatedAt: new Date(timestamp).toISOString() } : null,
       topBlocker: null, map: null,
@@ -847,6 +863,8 @@ function projectDecisions(graph: DomainGraph) {
   if (top) top.goal = graph.issuesById.get(top.iid)!.wayfinderKind === "map"
     ? top.iid : decisions.get(top.iid)!.map;
   // Count every descendant once by accumulating subtree totals from the leaves.
+  let aiReady = 0;
+  let atRisk = 0;
   for (const item of items.reverse()) {
     const d = decisions.get(item.input.iid)!;
     const p = d.progress;
@@ -854,6 +872,8 @@ function projectDecisions(graph: DomainGraph) {
     d.ready = open && !d.uncertain && !d.human && !item.openBlockerIids.length &&
       (!p || p.total === p.closed) && item.wayfinderKind !== "map" &&
       !item.triageLabels.some(tag => tag === "needs-info" || tag === "needs-triage" || tag === "wontfix");
+    if (isAiReady(item, d)) aiReady++;
+    if (isAtRisk(item, d)) atRisk++;
     for (const action of Object.keys(overview.actions) as DecisionView[]) {
       if (isAction(item, d, action)) overview.actions[action]++;
     }
@@ -872,13 +892,13 @@ function projectDecisions(graph: DomainGraph) {
     }
     if (d.topBlocker && d.topBlocker.count > (parent.topBlocker?.count ?? 0)) parent.topBlocker = d.topBlocker;
   }
-  return { overview, decisions };
+  return { overview, decisions, aiReady, atRisk };
 }
 
 function matchesSharedFilter(
   graph: DomainGraph,
   issue: ResolvedDomainIssue,
-  filter: NormalizedSharedFilter,
+  filter: SelectedFilter,
   decision: Decision,
 ): boolean {
   const { input } = issue;
@@ -893,6 +913,8 @@ function matchesSharedFilter(
   if (filter.blocked === "no" && (issue.openBlockerIids.length || decision.uncertain)) return false;
   if (filter.blocked === "unknown" && !decision.uncertain) return false;
   if (filter.action !== "all" && !isAction(issue, decision, filter.action)) return false;
+  if (filter.aiReady && !isAiReady(issue, decision)) return false;
+  if (filter.risk && !isAtRisk(issue, decision)) return false;
 
   if (filter.workflow !== null && graph.hasNativeWorkflow) {
     if (input.workflowStatus !== filter.workflow) return false;
@@ -913,7 +935,7 @@ function matchesSharedFilter(
 
 type FilterInput = SharedIssueFilterInput | Record<string, unknown>;
 
-function selectIssues(graph: DomainGraph, filters: NormalizedSharedFilter, index: ReturnType<typeof projectDecisions>) {
+function selectIssues(graph: DomainGraph, filters: SelectedFilter, index: ReturnType<typeof projectDecisions>) {
   const hitSet = new Set<number>();
   const matches = new Map<number, BillboardNodeDto["match"]>();
   const candidates = /^#?\d+$/.test(filters.q) ? [Number(filters.q.replace("#", ""))] : graph.orderedIids;
@@ -921,7 +943,7 @@ function selectIssues(graph: DomainGraph, filters: NormalizedSharedFilter, index
     const resolved = graph.issuesById.get(iid);
     if (!resolved || !matchesSharedFilter(graph, resolved, filters, index.decisions.get(iid)!)) continue;
     if (filters.q) {
-      const match = searchHit(resolved.input, filters);
+      const match = searchHit(resolved.input, filters, graph.platform);
       if (!match) continue;
       matches.set(iid, match);
     }
@@ -953,11 +975,12 @@ export function queryBillboard(
   graph: DomainGraph,
   rawFilter: FilterInput = {},
   select = createIssueSelector(graph),
+  options: { portfolio?: boolean } = {},
 ): BillboardQueryData {
   const { filters, hitSet, matches, overview, decisions } = select(rawFilter);
   const hasDeepFilter = Boolean(
     filters.map !== "all" || filters.type !== "all" || filters.action !== "all" || filters.blocked !== "all" ||
-    filters.q !== "" ||
+    filters.q !== "" || filters.risk || filters.aiReady ||
       filters.tags.length > 0 ||
       filters.untagged ||
       (filters.workflow !== null && graph.hasNativeWorkflow) ||
@@ -1024,7 +1047,26 @@ export function queryBillboard(
   const maxRows = 300;
   let selected = sorted;
   let rowIndex: BillboardQueryData["rowIndex"];
-  if (rawFilter.rows != null && sorted.length > maxRows) {
+  if (options.portfolio && sorted.length > maxRows) {
+    // Keep the same matches and counters as the project view, but do not serialize all rows.
+    const top = overview.topBlocker;
+    const priority = top ? [top.iid, top.goal, ...top.direct, ...top.indirect] : [];
+    const rows = new Set<number>();
+    const include = (id: number | null) => {
+      const branch: number[] = [];
+      while (id !== null && visibleSet.has(id) && !rows.has(id)) {
+        branch.push(id);
+        id = graph.issuesById.get(id)!.parentIid;
+      }
+      for (let i = branch.length - 1; i >= 0 && rows.size < maxRows; i--) rows.add(branch[i]);
+    };
+    for (const id of priority) include(id);
+    for (const id of sorted) {
+      if (rows.size >= maxRows) break;
+      include(id);
+    }
+    selected = sorted.filter(id => rows.has(id));
+  } else if (rawFilter.rows != null && sorted.length > maxRows) {
     const flat = sorted.filter(id => hitSet.has(id));
     rowIndex = {
       flat,
@@ -1148,6 +1190,67 @@ function projectPath(graph: DomainGraph, iid: number, decisions: Map<number, Dec
   };
 }
 
+export function issueDecisionFields(item: ResolvedDomainIssue, decision: Decision) {
+  const { ready, human, uncertain, cycle, impact, progress } = decision;
+  return {
+    ready, human, uncertain, cycle, impact, progress,
+    relationsIncomplete: Boolean(item.input.relationsIncomplete),
+    conflicts: item.conflicts.length ? [...item.conflicts] : undefined,
+    unknownBlockers: item.unknownBlockers.length ? [...item.unknownBlockers] : undefined,
+  };
+}
+
+function starNode(item: ResolvedDomainIssue, decision: Decision, hasNativeWorkflow: boolean): StarMapNodeDto {
+  return {
+    iid: item.input.iid,
+    title: item.input.title,
+    status: item.input.status,
+    workflowStatus: hasNativeWorkflow ? item.input.workflowStatus : null,
+    tags: [...item.input.tags],
+    wayfinderKind: item.wayfinderKind,
+    triageLabels: [...item.triageLabels],
+    isMapDiamond: item.wayfinderKind === "map",
+    map: decision.map,
+    ...issueDecisionFields(item, decision),
+    parentIid: item.parentIid,
+    openBlockerIids: [...item.openBlockerIids],
+    openBlockingIids: [...item.openBlockingIids],
+    unknownBlockerCount: item.unknownBlockers.length,
+  };
+}
+
+function analysisSupplement(
+  graph: DomainGraph, scope: Set<number>, matches: Set<number>, decisions: Map<number, Decision>, center: number,
+): ProjectStarMapData["analysis"] {
+  const included = new Set(scope);
+  if (graph.orderedIids.length <= 500) {
+    for (const iid of graph.orderedIids) included.add(iid);
+  } else {
+    // Keep both directions of every dependency. A partial result retains the original peer ids.
+    const nearby = new Set([center]);
+    for (const iid of nearby) {
+      const item = graph.issuesById.get(iid)!;
+      for (const peer of [...item.openBlockerIids, ...item.openBlockingIids, item.parentIid,
+        ...item.blockedByEdges.map(e => e.from), ...item.blocksEdges.map(e => e.to)]) {
+        if (nearby.size >= 48) break;
+        if (peer !== null) nearby.add(peer);
+      }
+      if (nearby.size >= 48) break;
+    }
+    for (const iid of nearby) included.add(iid);
+  }
+  const ids = [...included].sort((a,b) => a - b);
+  return {
+    partial: included.size < graph.orderedIids.length,
+    focusIid: center,
+    matchingIids: ids.filter(id => matches.has(id)),
+    nodes: ids.filter(id => !scope.has(id))
+      .map(id => starNode(graph.issuesById.get(id)!, decisions.get(id)!, graph.hasNativeWorkflow)),
+    edges: graph.allEdges.filter(e => included.has(e.from) && included.has(e.to) &&
+      (!scope.has(e.from) || !scope.has(e.to))),
+  };
+}
+
 /** 项目级关系星图查询：与 Billboard 共用完全一致的命中集合，保留金色菱形 wayfinder:map。 */
 export function queryProjectStarMap(
   graph: DomainGraph,
@@ -1214,24 +1317,7 @@ export function queryProjectStarMap(
 
   for (const iid of [...scope].sort((a, b) => a - b)) {
     const item = graph.issuesById.get(iid)!;
-    (matchingSet.has(iid) ? nodes : contextNodes).push({
-      iid,
-      title: item.input.title,
-      status: item.input.status,
-      workflowStatus: graph.hasNativeWorkflow ? item.input.workflowStatus : null,
-      tags: [...item.input.tags],
-      wayfinderKind: item.wayfinderKind,
-      triageLabels: [...item.triageLabels],
-      isMapDiamond: item.wayfinderKind === "map",
-      map: decisions.get(iid)!.map,
-      relationsIncomplete: Boolean(item.input.relationsIncomplete),
-      progress: item.wayfinderKind === "map" ? decisions.get(iid)!.progress : undefined,
-      parentIid: item.parentIid,
-      openBlockerIids: [...item.openBlockerIids],
-      openBlockingIids: [...item.openBlockingIids],
-      unknownBlockerCount: item.unknownBlockers.length,
-      unknownBlockers: item.unknownBlockers.length ? [...item.unknownBlockers] : undefined,
-    });
+    (matchingSet.has(iid) ? nodes : contextNodes).push(starNode(item, decisions.get(iid)!, graph.hasNativeWorkflow));
 
     for (const loc of [item.input.unknownParent, ...item.unknownBlockers, ...item.unknownBlocks, ...item.unknownRelates]) {
       if (!loc) continue;
@@ -1251,8 +1337,12 @@ export function queryProjectStarMap(
     if (!scope.has(edge.from) || !scope.has(edge.to)) continue;
     (matchingSet.has(edge.from) && matchingSet.has(edge.to) ? edges : contextEdges).push(edge);
   }
+  const top = overview.topBlocker?.iid;
+  const center = focusIid ?? (top && matchingSet.has(top) ? top : matchingSet.values().next().value) ?? top ?? graph.orderedIids[0];
+  const analysis = String(rawFilter.analysis) === "true" && center && scope.size < graph.orderedIids.length
+    ? analysisSupplement(graph, scope, matchingSet, decisions, center) : undefined;
   return {
-    filters, overview, focusIid, groups, path,
+    filters, overview, focusIid, groups, path, analysis,
     totalCount: graph.orderedIids.length,
     matchingCount: matchingSet.size,
     hasNativeWorkflow: graph.hasNativeWorkflow,
@@ -1305,12 +1395,14 @@ export function queryDependencies(graph: DomainGraph, target: number): IssueRead
 
 function toNavPeer(
   graph: DomainGraph,
+  decisions: Map<number, Decision>,
   target: ResolvedDomainIssue,
   depth: number,
   source: RelationOriginKind,
   evidence: string,
 ): IssueNavPeerDto {
   return {
+    ...issueDecisionFields(target, decisions.get(target.input.iid)!),
     iid: target.input.iid,
     title: target.input.title,
     status: target.input.status,
@@ -1355,6 +1447,7 @@ export function queryIssueNavigation(
   graph: DomainGraph,
   issueIid: number,
   options: { tag?: string | null } = {},
+  decisions = projectDecisions(graph).decisions,
 ): IssueNavigationDto | null {
   const focus = graph.issuesById.get(issueIid);
   if (!focus) return null;
@@ -1366,6 +1459,7 @@ export function queryIssueNavigation(
     parentResolved && focus.parentSource
       ? toNavPeer(
           graph,
+          decisions,
           parentResolved,
           0,
           focus.parentSource,
@@ -1390,6 +1484,7 @@ export function queryIssueNavigation(
       descendants.push(
         toNavPeer(
           graph,
+          decisions,
           child,
           relDepth,
           child.parentSource ?? "body-part-of",
@@ -1405,7 +1500,7 @@ export function queryIssueNavigation(
   const blockedByPeers = focus.blockedByEdges
     .map((e) => {
       const peer = graph.issuesById.get(e.from);
-      return peer ? toNavPeer(graph, peer, 1, e.source, e.evidence) : null;
+      return peer ? toNavPeer(graph, decisions, peer, 1, e.source, e.evidence) : null;
     })
     .filter((x): x is IssueNavPeerDto => x !== null);
 
@@ -1413,7 +1508,7 @@ export function queryIssueNavigation(
   const blocksPeers = focus.blocksEdges
     .map((e) => {
       const peer = graph.issuesById.get(e.to);
-      return peer ? toNavPeer(graph, peer, 1, e.source, e.evidence) : null;
+      return peer ? toNavPeer(graph, decisions, peer, 1, e.source, e.evidence) : null;
     })
     .filter((x): x is IssueNavPeerDto => x !== null);
 
@@ -1422,7 +1517,7 @@ export function queryIssueNavigation(
     .map((e) => {
       const otherId = e.from === issueIid ? e.to : e.from;
       const peer = graph.issuesById.get(otherId);
-      return peer ? toNavPeer(graph, peer, 1, e.source, e.evidence) : null;
+      return peer ? toNavPeer(graph, decisions, peer, 1, e.source, e.evidence) : null;
     })
     .filter((x): x is IssueNavPeerDto => x !== null);
 

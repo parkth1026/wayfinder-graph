@@ -60,7 +60,7 @@ try {
     const { page, context } = await openApp(browser, backend, { path: "/?project=104&view=list" });
     try {
       await page.locator("#query").fill("#600");
-      await page.getByRole("button", { name: "查看全部状态" }).click();
+      await page.getByRole("button", { name: "全部", exact: true }).click();
       const hits = page.locator('.record[data-hit="true"]');
       await hits.locator('[data-row-open="600"]').waitFor();
       assert.equal(await hits.count(), 1);

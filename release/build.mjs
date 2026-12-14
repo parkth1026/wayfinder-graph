@@ -91,6 +91,17 @@ await publish(RELEASE_ROOT, [[product, destination], [archive, zipPath]], stage 
   cpSync(web, join(output, "web"), { recursive: true });
   const runtime = join(output, "runtime", "node.exe");
   cpSync(process.execPath, runtime);
+  const projectLicense = join(PRODUCT_ROOT, "LICENSE");
+  if (!existsSync(projectLicense)) throw new Error("缺少根目录 LICENSE 文件，禁止构建发行包。");
+  writeFileSync(join(output, "LICENSE"), readFileSync(projectLicense, "utf8").replaceAll("\r\n", "\n"));
+  const upstreamNodeLicense = join(dirname(process.execPath), "LICENSE");
+  const nodeLicenseSource = existsSync(upstreamNodeLicense)
+    ? upstreamNodeLicense
+    : join(here, "NODE-LICENSE.txt");
+  writeFileSync(
+    join(output, "runtime", "LICENSE.txt"),
+    readFileSync(nodeLicenseSource, "utf8").replaceAll("\r\n", "\n"),
+  );
   assemble(output);
   for (const entry of ["launcher/launcher.ts", "hub/hub.ts", "server/index.ts"]) {
     const result = spawnSync(runtime, [entry, "--help", "--data-root", stage], {
@@ -183,7 +194,7 @@ function assemble(OUT_DIR) {
 2. 将 ZIP 完整解压到一个新目录。进入 \`wayfinder-graph-windows\`，运行 \`.\\WayfinderGraph.cmd --verify\`。此命令离线核对内置 Node ${process.version} 和 MANIFEST.json 所列文件。它不能证明发布者身份。
 3. 双击 \`WayfinderGraph.cmd\`。启动器打开本机连接页。默认使用 127.0.0.1 的 17600 端口。若端口被其他应用占用，以启动器输出为准。
 4. 选择连接或添加实例。使用 Windows 凭据管理器里的 GitHub CLI 或 GitLab CLI 凭据。无可用凭据时，请先使用对应的外部工具登录，再重新检测。请勿把令牌粘贴到本工具。
-5. 选择项目，用 Billboard 查找事项，用 Graph 核对关系。离线和权限失效时，先核对数据状态。未收录的事项状态未知。
+5. 打开“工作概览”。在“管理仓库范围”中选择仓库。用“事项”查找工单，用“星图”核对依赖。打开工单后，在阅读页顶部沿箭头查看前置和下游。离线和权限失效时，先核对数据状态。未收录的事项状态未知。
 6. 运行 \`Stop-WayfinderGraph.cmd\` 请求停止连接管理进程和已登记的后端。指定端口时只请求停止该端口的后端。
 
 本包内置 Node。启动和查看连接页无需安装 Node 或构建工具。诊断使用 Windows 自带的 tar.exe。默认仅保存本地草稿。经授权开启远端写入后，新建和评论还需要对应的 gh 或 glab 命令。遇到未决操作，先去原平台核对，避免重发。

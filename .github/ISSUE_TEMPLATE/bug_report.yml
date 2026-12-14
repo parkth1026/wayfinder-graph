@@ -1,0 +1,44 @@
+name: Bug Report
+description: Report a reproducible defect in wayfinder-graph
+title: "[Bug]: "
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include real tokens, private issue bodies, or internal company URLs.
+        For security vulnerabilities, use GitHub Private Vulnerability Reporting instead.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Release version or git commit SHA
+      placeholder: "1.4.0 / commit SHA"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Windows version, Node.js version (if running from source), and platform (GitHub / GitLab)
+      placeholder: "Windows 11 x64, Node 24.x, GitHub + GitLab 17.x"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal deterministic steps to trigger the issue
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs Actual Behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted Logs / Diagnostics
+      description: Paste redacted excerpts only (from `WayfinderGraph.cmd --diagnose` or `%LOCALAPPDATA%\AES\wayfinder-graph\logs\`)

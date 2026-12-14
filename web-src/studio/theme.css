@@ -1,0 +1,60 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+
+@source "./";
+@custom-variant dark (&:is(.dark *));
+
+:root {
+    --sidebar: hsl(0 0% 98%);
+    --sidebar-foreground: hsl(240 5.3% 26.1%);
+    --sidebar-primary: hsl(240 5.9% 10%);
+    --sidebar-primary-foreground: hsl(0 0% 98%);
+    --sidebar-accent: hsl(240 4.8% 95.9%);
+    --sidebar-accent-foreground: hsl(240 5.9% 10%);
+    --sidebar-border: hsl(220 13% 91%);
+    --sidebar-ring: hsl(217.2 91.2% 59.8%);
+}
+
+.dark {
+    --sidebar: hsl(240 5.9% 10%);
+    --sidebar-foreground: hsl(240 4.8% 95.9%);
+    --sidebar-primary: hsl(224.3 76.3% 48%);
+    --sidebar-primary-foreground: hsl(0 0% 100%);
+    --sidebar-accent: hsl(240 3.7% 15.9%);
+    --sidebar-accent-foreground: hsl(240 4.8% 95.9%);
+    --sidebar-border: hsl(240 3.7% 15.9%);
+    --sidebar-ring: hsl(217.2 91.2% 59.8%);
+}
+
+@theme inline {
+    --color-sidebar: var(--sidebar);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-ring: var(--sidebar-ring);
+}
+
+@theme inline{
+ --color-foreground:var(--ink);--color-muted-foreground:var(--muted);--color-muted:var(--soft);--color-primary:var(--accent);--color-primary-foreground:white;--color-accent:var(--accent-soft);--color-accent-foreground:var(--accent);--color-secondary:var(--accent-soft);--color-secondary-foreground:var(--accent);--color-background:white;--color-border:var(--line);--color-input:#d6dfe3;--color-ring:var(--focus);
+}
+@layer base{
+ @scope (.atlas){
+  :scope {--sidebar-foreground:var(--ink); --sidebar-accent:var(--accent-soft); --sidebar-accent-foreground:var(--accent); --sidebar-border:var(--line); --sidebar-ring:var(--focus); font:calc(14px * var(--scale))/1.5 var(--font);color:var(--ink)}
+  button{display:inline-block;min-height:0; border-radius:0;font-weight:400;}
+  button:hover:not(:disabled){background:transparent;color:inherit;}
+ *{box-sizing:border-box;border-width:0;border-style:solid;border-color:var(--line)}
+ body,h1,h2,h3,p,ul,ol{margin:0}
+ button,input,select,textarea{font:inherit;color:inherit;background:transparent;padding:0}
+ button,select,summary{cursor:pointer}
+ button{transition:background-color .14s}
+ button:disabled{cursor:default}
+ ul{padding:0;list-style:none}
+ table{border-collapse:collapse}
+ svg{flex-shrink:0}
+}
+
+}

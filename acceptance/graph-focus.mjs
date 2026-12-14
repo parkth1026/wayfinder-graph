@@ -14,8 +14,9 @@ async function workspace(t) {
     const page = await browser.newPage({ viewport: { width, height: 850 }, serviceWorkers: "block" });
     page.setDefaultTimeout(4000);
     const url = (project === 1001 ? env.ghBase : env.glBase) + "/?project=" + project;
-    await page.goto(url);
-    await page.waitForSelector("body[data-app-ready] .board-focus");
+    await page.goto(url + "&view=billboard");
+    await page.locator("body[data-app-ready] .project-overview > summary").press("Enter");
+    await page.waitForSelector(".board-focus");
     const shot = async name => {
       if (process.env.GRAPH_RESULTS) await page.screenshot({
         path: join(process.env.GRAPH_RESULTS, [project, width, name].join("-") + ".png"),
@@ -48,6 +49,7 @@ test("Keyboard enters the path start directly, and preview returns there", async
         await page.keyboard.press("Tab");
       assert.equal(await page.locator(".board-focus:focus").count(), 1);
       await page.keyboard.press("Enter");
+      await page.getByRole("button",{name:"项目全景"}).press("Enter");
       await page.waitForSelector('.star-map-shell[data-mode="path"] .atlas-issue');
       await shot("keyboard-start");
       await checkFocus(page, iid);
@@ -65,6 +67,7 @@ test("Refocusing a path reveals the chosen node even after panning, including re
   const open = await workspace(t);
   const { page } = await open(1001, 375);
   await page.locator(".board-focus").press("Enter");
+  await page.getByRole("button",{name:"项目全景"}).press("Enter");
   await page.waitForSelector('.atlas-issue[data-iid="142"]');
   await page.keyboard.press("Tab");
   await checkFocus(page, 126);
@@ -83,12 +86,12 @@ test("Moving to search during a path request cancels the focus transfer", async 
   const open = await workspace(t);
   const { page } = await open(1001, 760);
   const { promise: request, resolve } = Promise.withResolvers();
-  await page.route("**/star-map**", route => resolve(route));
+  await page.route("**/star-map**", route => resolve(route), {times:1});
   await page.locator(".board-focus").press("Enter");
   const route = await request;
   await page.locator("#query").click();
   await route.continue();
-  await page.waitForSelector('.atlas-issue[data-iid="142"]');
+  await page.locator('.wfgraph .wg-heading [data-open="142"]').waitFor();
   assert.equal(await page.locator("#query:focus").count(), 1);
 });
 
@@ -97,6 +100,7 @@ test("Pointer and keyboard expose full path titles and directions outside the dr
   for (const width of [375, 760, 1440]) {
     const { page, shot } = await open(1001, width);
     await page.locator(".board-focus").press("Enter");
+    await page.getByRole("button",{name:"项目全景"}).press("Enter");
     const peer = page.locator('.atlas-issue[data-iid="126"]');
     await peer.waitFor();
     const title = loadIssueFixture("recorded-github-parking-agents-20261129").issues.find(i => i.id === 126).title;
@@ -131,10 +135,27 @@ test("The keyboard selection remains visible after resizing a dependency path", 
   const open = await workspace(t);
   const { page } = await open(1001, 760);
   await page.locator(".board-focus").press("Enter");
+  await page.getByRole("button",{name:"项目全景"}).press("Enter");
   await page.waitForSelector('.atlas-issue[data-iid="142"]');
   await page.keyboard.press("Tab");
   await checkFocus(page, 126);
   await page.setViewportSize({ width: 375, height: 850 });
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await checkFocus(page, 126);
+});
+
+
+test("Moving to search cancels a pending panorama path request too", async t => {
+  const open = await workspace(t);
+  const { page } = await open(1001, 760);
+  await page.locator(".board-focus").press("Enter");
+  await page.getByRole("button",{name:"项目全景"}).press("Enter");
+  const { promise: request, resolve } = Promise.withResolvers();
+  await page.route("**/star-map**", route => resolve(route), {times:1});
+  await page.locator('.atlas-issue[data-iid="126"]').press("Space");
+  const route = await request;
+  await page.locator("#query").click();
+  await route.continue();
+  await page.waitForSelector('.atlas-issue.is-focus[data-iid="126"]');
+  assert.equal(await page.locator("#query:focus").count(), 1);
 });

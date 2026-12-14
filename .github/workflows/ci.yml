@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "dev-*"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck, Fixtures & Package Verify (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Verify deterministic web build
+        shell: pwsh
+        run: |
+          npm run build:web
+          git diff --exit-code -- web
+
+      - name: Run public fixture gates
+        run: npm run test:fixtures
+
+      - name: Build and verify Windows release package
+        shell: pwsh
+        run: |
+          npm run release
+          $env:GRAPH_RELEASE_ZIP = (Resolve-Path dist-release/wayfinder-graph-windows-x64.zip).Path
+          node --test release/verify-windows.mjs
+
+  browser-acceptance:
+    name: Browser Acceptance (Windows x64)
+    runs-on: windows-latest
+    needs: [verify]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install chromium
+
+      - name: Run browser acceptance suites
+        shell: pwsh
+        run: |
+          node acceptance/navigation.mjs
+          node acceptance/graph-routes.mjs
+          node acceptance/visual-access.mjs
+          node acceptance/project-selection.mjs
+          node acceptance/view-replacement.mjs

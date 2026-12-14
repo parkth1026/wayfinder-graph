@@ -1,13 +1,15 @@
 // Local preview of the actual web/ build and Backend, with disposable stores and isolated upstreams.
 import { startReviewWorkspace, hasPrivateGitLab } from "../acceptance/lib/review-workspace.mjs";
 
-const workspace = await startReviewWorkspace({ isolatedWriteTest: process.argv.includes("--test-writes") });
-const { ghBase, glBase } = workspace;
+const workspace = await startReviewWorkspace({ hub: true, isolatedWriteTest: process.argv.includes("--test-writes") });
+const { hubBase, ghEntry, glEntry } = workspace;
 console.log(JSON.stringify({
-  github: ghBase + "/?project=1001",
-  gitlab: glBase + "/?project=2390",
+  portfolio: ghEntry,
+  hub: hubBase + "/",
+  github: ghEntry + "?project=1001",
+  gitlab: glEntry + "?project=2390",
   gitlabScope: hasPrivateGitLab ? "recorded" : "synthetic",
-  conflicts: ghBase + "/?project=1002",
+  conflicts: ghEntry + "?project=1002",
   upstream: "isolated",
   writes: process.argv.includes("--test-writes") ? "isolated" : "disabled",
 }));

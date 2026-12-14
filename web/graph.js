@@ -1,3 +1,4 @@
+import { mountAnalysis } from "./graph-analysis.js";
 import { safe } from "./dom.js";
 import { arrangeStars, indexProject, rowConnector } from "./constellation.js";
 const origin = {
@@ -83,16 +84,22 @@ function preservePosition(action) {
     }
 }
 export const graph = {
-    render: renderProjectStarMap,
+    render: renderGraph,
     preservePosition,
     locate(state, iid) {
         state.selected = state.activeStarIid = state.starFocusIid = iid;
         state.starMode = "path";
+        state.starAnalysis ??= true;
     },
     focusFirst(root) {
-        root.querySelector(".star-node, .star-card")?.focus();
+        root.querySelector(".wfgraph input,.star-node, .star-card")?.focus();
     },
     restoreFocus(root, { kind, iid }) {
+        const graph = root.querySelector(".wfgraph");
+        if (graph) {
+            (graph.querySelector(`[data-node="${iid}"] [data-open]`) ?? graph.querySelector(".wg-heading button"))?.focus({ preventScroll: true });
+            return;
+        }
         pointerMovedSinceStarLock = false;
         const sky = root.querySelector("#starSky");
         const target = kind === "history"
@@ -110,6 +117,33 @@ export const graph = {
         preservePosition(() => (target ?? root).focus({ preventScroll: true }));
     },
 };
+let discardAnalysis;
+function renderGraph(ctx, data) {
+    discardAnalysis?.();
+    discardAnalysis = undefined;
+    if (ctx.state.starAnalysis === false)
+        return renderProjectStarMap(ctx, data);
+    const host = ctx.dom.mainContent;
+    if (!host || ctx.state.projectId == null)
+        return;
+    const root = document.createElement("div");
+    root.className = "wfgraph";
+    root.dataset.testid = "project-star-map";
+    host.replaceChildren(root);
+    discardAnalysis = mountAnalysis(root, ctx, data, () => {
+        host.focus({ preventScroll: true });
+        ctx.state.starAnalysis = false;
+        const request = ctx.state.starFocusIid && data.path?.iid !== ctx.state.starFocusIid;
+        if (request)
+            ctx.state.starMode = "path";
+        ctx.save();
+        ctx.persistHistory();
+        if (request)
+            void ctx.refreshWorkspace();
+        else
+            renderGraph(ctx, data);
+    });
+}
 function renderProjectStarMap(ctx, data) {
     const root = ctx.dom.mainContent;
     if (!root)
@@ -193,6 +227,13 @@ function renderProjectStarMap(ctx, data) {
     const sky = el("#starSky"), stage = el("#starStage"), hud = el("#starHud"), stats = el(".star-stats");
     const proof = el(".star-proof");
     const buttons = new Map();
+    el(".star-modes").append(button("依赖推演", () => {
+        state.starAnalysis = true;
+        state.starFocusIid = selected.iid;
+        ctx.save();
+        ctx.persistHistory();
+        renderGraph(ctx, data);
+    }));
     for (const [id, title] of [
         ["goals", "目标概览"],
         ["issues", "项目星图"],
@@ -603,9 +644,19 @@ function renderProjectStarMap(ctx, data) {
         const xy = (size, extent, pos) => extent * z <= size
             ? (size - extent * z) / 2
             : Math.min(6, Math.max(size - extent * z - 6, size / 2 - pos * z));
+        let y = xy(height, layout.h, path ? (a?.y ?? 0) : 0);
+        if (dense && y === 6) {
+            for (const box of positions.values()) {
+                const top = box.y - box.h / 2;
+                if (top + y < height && top + box.h + y > height) {
+                    y = height - top + 1;
+                    break;
+                }
+            }
+        }
         return {
             x: xy(width, layout.w, a?.x ?? 0),
-            y: xy(height, layout.h, path ? (a?.y ?? 0) : 0),
+            y,
             z,
         };
     }

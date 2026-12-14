@@ -23,7 +23,7 @@ async function setup(t) {
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 760, height: 850 } });
   page.setDefaultTimeout(6000);
-  await page.goto(backend.baseUrl + "/?project=" + alpha.id);
+  await page.goto(backend.baseUrl + "/?project=" + alpha.id + "&view=billboard");
   await page.waitForSelector("body[data-app-ready] .record");
   return { page, mock, title: datasets.issues[beta.id][0].title, body: datasets.issues[beta.id][0].description };
 }

@@ -103,6 +103,8 @@ export const billboard: ProjectView<BillboardQueryData, BillboardHost> = {
         : `.record[data-iid="${CSS.escape(trigger)}"] [data-row-blocker="${iid}"]`,
     );
     const target = source || root.querySelector<HTMLElement>(`[data-row-open="${iid}"]`);
+    const details=target?.closest("details");
+    if (details) details.open=true;
     (target ?? root).focus({ preventScroll: true });
   },
 };
@@ -190,6 +192,7 @@ function renderOverview(ctx: BillboardHost, data: BillboardQueryData): void {
     }
     reason.append(textSpan(`去重后共影响 ${top.count} 项未关闭事项`));
     lead.append(context, title, reason, textSpan("查看路径 →", "focus-go"));
+    lead.dataset.overviewLead="true";
     section.append(lead);
   }
   const drawer = document.createElement("details");
@@ -207,6 +210,8 @@ function renderOverview(ctx: BillboardHost, data: BillboardQueryData): void {
   const summary = createButton("恢复项目默认视图", () => showDecision(ctx, "all"), "board-heading");
   line.append(summary);
   drawer.append(headline, textSpan("以下分组可重叠。选择分组会重置当前筛选。", "board-help"));
+  const lead=section.querySelector("[data-overview-lead]");
+  if(lead) drawer.append(lead);
   const windowEnd = o.recentAnchor?.slice(0,10);
   const help: Record<DecisionView, string> = {
     ready: "未关闭、非目标、没有开放子项及已知阻塞。排除关系不完整、冲突和待人工处理的事项。仅供筛选候选工作。",
@@ -235,7 +240,7 @@ function renderOverview(ctx: BillboardHost, data: BillboardQueryData): void {
   for (const action of ["ready", "impact", "human", "recent"] as const) actions.append(actionButton(action));
   drawer.append(actions);
   section.append(drawer);
-  if (filters.action !== "all") section.append(textSpan(help[filters.action], "board-help"));
+  if (filters.action !== "all") drawer.append(textSpan(help[filters.action], "board-help"));
   if (o.targets && !hasDeepFilter && filters.status === "open") {
     const goals = (data.rowIndex?.goals ?? data.nodes.filter(n => n.wayfinderKind === "map" && n.status === "open"))
       .map(n => ({ node: n, activity: goalActivity(ctx, n) }))
@@ -324,7 +329,7 @@ function renderOverview(ctx: BillboardHost, data: BillboardQueryData): void {
   control.append(sort);
   byId("boardTools").replaceChildren(control);
   if (!hasAnyNonDefaultFilter(state)) {
-    count.replaceWith(byId("resultSummary"), caption);
+    count.append(" · ",caption);
   } else if (!flat && !hasDeepFilter) {
     control.prepend(caption);
   }
@@ -459,6 +464,7 @@ function buildBillboardRow(
   titleBtn.dataset.slot = "button";
   titleBtn.className = "record-open-btn title";
   titleBtn.dataset.rowOpen = String(node.iid);
+  titleBtn.setAttribute("aria-label",`#${node.iid} ${node.title} · ${dot.title}`);
   titleBtn.append(iidSpan, document.createTextNode(" "), titleTextSpan);
   titleBtn.onclick = (ev) => {
     ev.stopPropagation();
@@ -488,7 +494,7 @@ function buildBillboardRow(
     blkGroup.className = "nav-inline-blockers";
     const verb = document.createElement("span");
     verb.className = "nav-blocker-verb";
-    verb.textContent = "blocked by";
+    verb.textContent = "受阻于";
     blkGroup.append(verb);
 
     for (const bIid of node.openBlockerIids) {
@@ -515,7 +521,7 @@ function buildBillboardRow(
     const unkBadge = document.createElement("span");
     unkBadge.className = "rel-iid-unknown";
     unkBadge.title = unk.evidence;
-    unkBadge.textContent = `blocked by #${unk.displayNumber}（未收录 / 状态未知）· ${unk.projectLocator}`;
+    unkBadge.textContent = `受阻于 #${unk.displayNumber}（未收录 / 状态未知）· ${unk.projectLocator}`;
     meta.append(unkBadge);
   }
 
@@ -528,6 +534,10 @@ function buildBillboardRow(
   }
 
   const d = node.decision;
+  for(const id of node.openBlockingIids.slice(0,4)) {
+    meta.append(createButton("阻塞 #"+id,()=>ctx.openReader(id,{originTrigger:String(node.iid)}),"board-link"));
+  }
+  if(node.parentIid) meta.append(createButton("父项 #"+node.parentIid,()=>ctx.openReader(node.parentIid!),"board-link"));
   if (d?.ready) meta.append(textSpan("可推进", "board-ready"));
   if (d?.human) meta.append(textSpan("待决策", "board-note"));
   if (d?.cycle) meta.append(textSpan("依赖环", "board-risk"));
@@ -593,7 +603,7 @@ function buildBillboardRow(
     main.append(stats);
   }
   const locate = pathButton(ctx, node.iid, `locate-${node.iid}`,
-    d?.impact ? `影响 ${d.impact} 项 →` : "星图", "board-locate");
+    d?.impact ? `影响 ${d.impact} 项 →` : "查看路径", "board-locate");
   locate.dataset.locate = String(node.iid);
   locate.setAttribute("aria-label", `在星图中定位 #${node.iid}`);
   locate.title = `在星图中查看 #${node.iid} 的归属和依赖路径`;

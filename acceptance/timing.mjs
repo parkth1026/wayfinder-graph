@@ -62,6 +62,7 @@ async function runPage(url, width, tag, run, open) {
       new URL(route.request().url()).origin === new URL(url).origin ? route.continue() : route.abort());
     if (open) await page.addInitScript(installClock, open);
     await page.goto(url, { waitUntil: "commit" });
+    if (open === "open10k") await page.getByRole("button", { name: "项目全景" }).click();
     await run(page);
   } catch (err) {
     fail(tag + ": " + err.stack);
@@ -126,7 +127,10 @@ async function ordinary(url) {
     await runPage(url, 760, "ordinary-" + i, async page => {
       await measure(page, "open101", i);
       await measure(page, "find141", i, "input", () => page.fill("#query", "#141"));
-      await measure(page, "locate141", i, "click", () => page.click('[data-locate="141"]'));
+      await measure(page, "locate141", i, "click", async () => {
+        await page.click('[data-locate="141"]');
+        await page.getByRole("button", { name: "项目全景" }).click();
+      });
       await measure(page, "read141", i, "click", () => page.click('.star-node[data-iid="141"]'));
       await checkIssue(page, 141);
       await measure(page, "esc141", i, "keydown", () => page.keyboard.press("Escape"));
@@ -211,6 +215,7 @@ async function exerciseWidth(page, width, round) {
   };
 
   await page.waitForSelector('body[data-app-ready] [data-row-open="171"]');
+  await page.click(".project-overview > summary");
   assert.match(await page.innerText(".board-focus"), /目标\s*#100.*#142.*直接.*#126.*间接.*#141/s);
   await capture("list");
   await page.click('[data-row-open="171"]');
@@ -225,6 +230,7 @@ async function exerciseWidth(page, width, round) {
   await capture("comments");
   await page.click("#readerClose");
   await page.click(".board-focus");
+  await page.getByRole("button", { name: "项目全景" }).click();
   await page.waitForSelector('.star-map-shell[data-mode="path"] .star-node[data-iid="142"]');
   assert.match(await page.innerText(".star-guide"), /路径起点 #142\b/);
   for (const [from, to] of [[142, 126], [126, 141]])
@@ -234,7 +240,9 @@ async function exerciseWidth(page, width, round) {
   await page.waitForSelector('.star-map-shell[data-mode="issues"] .star-node');
   assert.match(await page.innerText(".star-stats"), /47 项命中.*11 个目标/);
   await capture("project");
-  await page.click('[data-view="billboard"]');
+  await page.getByRole("button", { name: "事项", exact: true }).first().click();
+  await page.waitForSelector(".project-overview");
+  if (!await page.locator(".board-focus").isVisible()) await page.click(".project-overview > summary");
   await page.waitForSelector(".board-focus");
   await page.fill("#query", "#99999999");
   await page.waitForSelector("#mainContent .empty");
@@ -262,7 +270,7 @@ async function responsive(startReviewWorkspace) {
     for (const width of widths) {
       const workspace = await startReviewWorkspace({ isolatedWriteTest: false });
       try {
-        await runPage(workspace.ghBase + "/?project=1001", width, width + "-" + round,
+        await runPage(workspace.ghBase + "/?project=1001&view=billboard", width, width + "-" + round,
           page => exerciseWidth(page, width, round));
       } finally {
         await workspace.close();
@@ -279,7 +287,7 @@ try {
   review = await startReviewWorkspace({ isolatedWriteTest: false });
   browser = await chromium.launch({ channel: "chrome" });
   report.env.chrome = browser.version();
-  const url = review.ghBase + "/?project=1001";
+  const url = review.ghBase + "/?project=1001&view=billboard";
   await ordinary(url);
   await review.close();
   review = null;

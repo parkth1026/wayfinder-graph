@@ -4,7 +4,7 @@
 // - 按 PrincipalKey (${platform}:${host}:${principalId}) × bucket ("core" | "graphql" | "search") 协调配额，
 //   彻底阻断同一身份拆成两个 AccessContext 绑定时翻倍消耗上游配额
 // - 区分 github.com（每身份默认最大并发 1，304 响应退还/0 扣减 core 主配额但保留 poll-interval 与次级限流）
-//   与 git.51vr.local 等无 RateLimit-* 头的自建实例（默认有界并发 2，遇 429/503 立即进入主机冷却并步降并发至 1）
+//   与 gitlab.example.com 等无 RateLimit-* 头的自建实例（默认有界并发 2，遇 429/503 立即进入主机冷却并步降并发至 1）
 // -  uncertain / timed-out 结果永不退还已预留的预算（防止崩溃/超时循环放大请求洪峰）
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -545,7 +545,7 @@ export class AdmissionAuthority {
             nowMs + waitMs,
           );
         } else {
-          // 自建实例（如 git.51vr.local 无 RateLimit-* 头）遇 429 或 503：
+          // 自建实例（如 gitlab.example.com 无 RateLimit-* 头）遇 429 或 503：
           // 立即施加主机级冷却，并将有效并发步降至 1！
           const waitMs =
             explicitRetryMs !== null && explicitRetryMs > 0

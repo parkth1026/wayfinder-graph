@@ -52,7 +52,7 @@ async function pauseRequest(t, page, url) {
 }
 
 test("switch isolates same-number rows while the new project is pending", async t => {
-  const page = await open(t, "/?project=1002");
+  const page = await open(t, "/?project=1002&view=billboard");
   const previous = page.locator('[data-row-open="171"]');
   await previous.waitFor();
   const gate = await pauseRequest(t, page, "**/projects/1001/billboard*");
@@ -62,9 +62,10 @@ test("switch isolates same-number rows while the new project is pending", async 
   assert.doesNotMatch(await page.innerText("#resultSummary"), /3 \/ 3/);
   assert.equal(await page.locator("#workflowFilterWrap").isVisible(), false);
   gate.release();
-  await page.getByText(/命中 47 \/ 101/).waitFor();
+  await page.locator("#resultSummary").filter({ hasText: /^47 \/ 101/ }).waitFor();
   await previous.click();
-  await page.waitForSelector('#reader[open] #gitlabOriginal[href*="parking-agents"]');
+  await page.getByRole("button", { name: "查看原链接 parking-agents #171" }).click();
+  await page.waitForSelector('#reader[open] a[href="https://github.com/parkth1026/parking-agents/issues/171"]');
 });
 
 test("external parent handoff keeps the upstream repository and number", async t => {
@@ -83,7 +84,7 @@ test("external parent handoff keeps the upstream repository and number", async t
     await page.waitForTimeout(30);
   }
   await page.goto(env.ghBase + "/?project=1001&show=" + child.iid);
-  await page.getByText("交接给 Agent", { exact: true }).click();
+  await page.getByRole("button", { name: "交接预览" }).click();
   const prompt = await page.inputValue(".prompt-text");
   assert.ok(prompt.includes(repository_url + "#" + outside.number));
   assert.match(prompt, /未收录|状态未知/);
@@ -102,7 +103,7 @@ test("preview deep link stays closed after Escape and reload", async t => {
 });
 
 test("history resets project references on back and forward", async t => {
-  const page = await open(t, "/?project=1002");
+  const page = await open(t, "/?project=1002&view=billboard");
   const checkReferences = async () => {
     await page.click('[data-row-open="171"]');
     await page.waitForSelector(".p-body-card");
@@ -111,14 +112,14 @@ test("history resets project references on back and forward", async t => {
   };
   await checkReferences();
   await chooseProject(page, "parking-agents");
-  await page.getByText(/命中 47 \/ 101/).waitFor();
+  await page.locator("#resultSummary").filter({ hasText: /^47 \/ 101/ }).waitFor();
   await page.click('[data-filter-status="all"]');
-  await page.getByText(/命中 101 \/ 101/).waitFor();
+  await page.locator("#resultSummary").filter({ hasText: /^101 \/ 101/ }).waitFor();
   await page.goBack();
-  await page.getByText(/命中 3 \/ 3/).waitFor();
+  await page.locator("#resultSummary").filter({ hasText: /^3 \/ 3/ }).waitFor();
   await checkReferences();
   await page.goForward();
-  await page.getByText(/命中 101 \/ 101/).waitFor();
+  await page.locator("#resultSummary").filter({ hasText: /^101 \/ 101/ }).waitFor();
 });
 
 async function isolatedGitLab(t, project, serviceWorkers = "allow", additional = []) {
@@ -144,7 +145,7 @@ async function isolatedGitLab(t, project, serviceWorkers = "allow", additional =
   page.setDefaultTimeout(12000);
   t.after(() => context.close());
   const id = datasets.projects.find(p => p.path === project).id;
-  await page.goto(backend.baseUrl + "/?project=" + id);
+  await page.goto(backend.baseUrl + "/?project=" + id + "&view=billboard");
   await page.waitForSelector("body[data-app-ready] .record");
   return { page, mock, actor, id, datasets };
 }
@@ -154,7 +155,7 @@ test("GitLab switch keeps the old #10 inert from the first frame through delayed
   const title = id => datasets.issues[id].find(row => row.iid === 10).title;
   const row = page.locator('[data-row-open="10"]');
   await page.fill("#query", "#10");
-  await page.getByText(/命中 1 \//).waitFor();
+  await page.locator("#resultSummary").filter({ hasText: /^1 \// }).waitFor();
   assert.ok((await row.innerText()).includes(title(101)));
   const gate = await pauseRequest(t, page, "**/projects/102/billboard*");
   const requests = [];
@@ -197,7 +198,8 @@ test("pagination and camera survive graph filtering and history", async t => {
   const rows = page.locator(".record");
   await page.click("#loadMoreRows");
   assert.equal(await rows.count(), 200);
-  await page.click('button[data-view="graph"]');
+  await page.getByRole("button", { name: "星图", exact: true }).first().click();
+  await page.getByRole("button", { name: "项目全景" }).click();
   await page.waitForSelector(".star-card");
   await page.fill("#query", "#100");
   await page.waitForSelector('.star-map-shell[data-mode="path"] .star-node[data-iid="100"]');
@@ -213,7 +215,7 @@ test("pagination and camera survive graph filtering and history", async t => {
 });
 
 test("search invalidates older rows and requests on input before debounce", async t => {
-  const page = await open(t, "/?project=1001");
+  const page = await open(t, "/?project=1001&view=billboard");
   const old = await pauseRequest(t, page, "**/billboard*");
   await page.fill("#query", "#141");
   await old.requested;
@@ -242,9 +244,9 @@ test("search invalidates older rows and requests on input before debounce", asyn
 });
 
 test("clearing a keyword keeps closed status and AND matching", async t => {
-  const page = await open(t, "/?project=1001");
+  const page = await open(t, "/?project=1001&view=billboard");
   await page.click('[data-filter-status="closed"]');
-  await page.getByText(/命中 54 \/ 101/).waitFor();
+  await page.locator("#resultSummary").filter({ hasText: /^54 \/ 101/ }).waitFor();
   await page.click("#tagPopoverSummary");
   await page.click("[data-tag-match=all]");
   await page.click("#tagPopoverSummary");
@@ -252,10 +254,10 @@ test("clearing a keyword keeps closed status and AND matching", async t => {
   await page.waitForSelector('[data-row-open="131"]');
   await page.keyboard.press("Escape");
   await page.waitForSelector(".record");
-  assert.match(await page.innerText("#resultSummary"), /命中 54 \/ 101/);
+  assert.match(await page.innerText("#resultSummary"), /^54 \/ 101 项$/);
   assert.equal(await page.getAttribute("[data-tag-match=all]", "aria-pressed"), "true");
   await page.click("#clearFiltersBtn");
-  await page.getByText(/命中 47 \/ 101/).waitFor();
+  await page.locator("#resultSummary").filter({ hasText: /^47 \/ 101/ }).waitFor();
   assert.equal(await page.getAttribute("[data-tag-match=any]", "aria-pressed"), "true");
 });
 
@@ -299,7 +301,7 @@ test("generation changes reject late reader data and prevent drafts", async t =>
   const body = await previous.text();
   workspace.reset(2);
   t.after(() => workspace.reset(1));
-  const page = await open(t, "/?project=1001");
+  const page = await open(t, "/?project=1001&view=billboard");
   await page.route("**/projects/1001/issues/141*", route => route.fulfill({ body, contentType: "application/json" }));
   await page.fill("#query", "#141");
   await page.click('[data-row-open="141"]');
@@ -310,17 +312,17 @@ test("generation changes reject late reader data and prevent drafts", async t =>
 });
 
 test("offline reload cannot restore another generation's project", async t => {
-  const page = await open(t, "/?project=1002", { serviceWorkers: "allow" });
+  const page = await open(t, "/?project=1002&view=billboard", { serviceWorkers: "allow" });
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
   workspace.reset(2);
   t.after(() => workspace.reset(1));
-  await page.goto(workspace.ghBase + "/?project=1001");
+  await page.goto(workspace.ghBase + "/?project=1001&view=billboard");
   await page.waitForSelector("body[data-app-ready] .record");
   await page.context().setOffline(true);
-  await page.goto(workspace.ghBase + "/?project=1002");
+  await page.goto(workspace.ghBase + "/?project=1002&view=billboard");
   await page.waitForFunction(() => performance.now() >= 850);
   assert.equal(await page.locator(".record").count(), 0);
-  await page.goto(workspace.ghBase + "/?project=1001");
+  await page.goto(workspace.ghBase + "/?project=1001&view=billboard");
   await page.waitForSelector("body[data-offline-snapshot] .record");
   assert.equal(await page.locator("#mainContent").evaluate(el => el.inert), true);
 });
@@ -341,7 +343,8 @@ test("deep link opens once and reuses the same revision when switching views", a
   await subscription.requested;
   await page.waitForSelector("body[data-app-ready] #newCommentBody", { state: "attached" });
   await page.keyboard.press("Escape");
-  await page.click('button[data-view="graph"]');
+  await page.getByRole("button", { name: "星图", exact: true }).first().click();
+  await page.getByRole("button", { name: "项目全景" }).click();
   await page.waitForSelector(".star-map-shell");
   const counts = ["projects", "operations", "billboard", "star-map"].map(path =>
     calls.filter(call => call.endsWith("/" + path)).length);
@@ -427,7 +430,7 @@ test("Hub explains an entry that changed to direct-only before start", async t =
 });
 
 test("keyboard search enters the first match instead of an ancestor", async t => {
-  const page = await open(t, "/?project=1001");
+  const page = await open(t, "/?project=1001&view=billboard");
   await page.keyboard.press("Control+k");
   await page.fill("#actionQuery", "141");
   await page.keyboard.press("Enter");

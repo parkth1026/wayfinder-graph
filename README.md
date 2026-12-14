@@ -1,13 +1,45 @@
-# wayfinder-graph — Windows 本机 GitLab/GitHub Issue 关系工具
+# wayfinder-graph — Windows 本机 GitHub / GitLab Issue 阅读器与项目星图
 
-独立仓库：不依赖 aes-agent 的 apps/packages、不属于任何 pnpm workspace、运行时零 npm 依赖。
-在一个本机后端里绑定一个平台实例（GitLab 自建实例或 github.com）与一套本机认证，多窗口跨项目
-查找 Issue、理解归属与阻塞、连续阅读正文讨论、复制明确目标的 prompt。后端只监听 127.0.0.1。
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%20x64-0078D6.svg)](#环境要求)
+[![Node.js >= 24](https://img.shields.io/badge/Node.js-%3E%3D24-339933.svg)](#运行开发)
+
+本机优先（local-first）的 Windows x64 Issue 关系工具，运行时零 npm 依赖。
+每个本机后端绑定一个平台实例（GitHub 或自建 GitLab）与一套本机认证，通过 Hub（连接管理器）在同一窗口汇总已选仓库，查找 Issue，比较依赖影响，连续阅读正文与讨论，复制交接内容。后端只监听 `127.0.0.1`，不经过任何第三方中转服务器。
+
+## 环境要求
+
+| 项目 | 要求 |
+| --- | --- |
+| 操作系统 | Windows 10 / 11（`win32` `x64`） |
+| 发行包运行 | 内置 Node.js 24 运行时，无需预装 Node.js 或构建工具 |
+| 平台凭据 | 已通过 `gh auth login`（GitHub）或 `glab auth login --hostname <实例>`（GitLab）登录并写入 Windows 凭据管理器 |
+| 源码开发 | Node.js `>=24`、`npm` |
+
+## 下载与安装（Windows x64 发行包）
+
+1. 前往 [GitHub Releases](https://github.com/parkth1026/wayfinder-graph/releases) 下载 `wayfinder-graph-windows-x64.zip` 与 `SHA256SUMS.txt`。
+2. 校验文件哈希（哈希不匹配时停止使用）：
+   ```powershell
+   Get-FileHash .\wayfinder-graph-windows-x64.zip -Algorithm SHA256
+   ```
+3. 如浏览器下载触发 Windows `Mark-of-the-Web`（SmartScreen 提示），核对哈希无误后可执行 `Unblock-File .\wayfinder-graph-windows-x64.zip` 再解压。
+4. 完整解压到新目录，运行 `.\WayfinderGraph.cmd --verify` 离线核对内置运行时与 `MANIFEST.json`，随后双击 `WayfinderGraph.cmd` 启动。
+
+## 从工作概览进入原单
+
+1. 双击 `WayfinderGraph.cmd`，选择连接。首次使用时先选择或添加项目。点击仓库名称可切换范围。通过 Hub 打开时，在“管理仓库范围”中加入其他运行中的连接，即可汇总查看。选择只对当前窗口生效。
+2. 在“工作概览”比较“新增可开工”和“共影响”。一张单子可能影响多项下游，但完成它后，其他未完成的前置仍可能挡住所有下游。点击“明细”查看原因。点击“推演”检查同时完成多项前置后的结果。推演不会关闭工单。
+3. 按 `/` 搜索标题、正文、编号或平台链接。跨仓出现相同编号时，先核对平台与仓库。打开一张单子，沿顶部箭头查看前置和下游。展开“全部关系”核对历史关系，进入“完整星图”追踪多跳路径。
+4. 在“正文”和“Markdown”之间切换可核对排版和原文。点击“专注阅读”收起辅助信息。返回上一张单子、回到原列表、回到概览有独立入口。旧的 `?project=…&show=…` 预览链接和 `?project=…&issue=…` 完整页链接仍可使用。
+5. 复制交接前核对目标仓库、单号及讨论范围。本地备注和决策保存在此浏览器，可能随交接内容一起复制。请在对外分享前检查正文和备注。草稿需单独提交。
+
+设计取舍见 [ADR-0003](docs/adr/0003-workspace-and-issue-reading.md)。
 
 ## 体验产品
 
-1. 运行 `npm run build:web`，然后用 Node 24 运行 `node scripts/review-product.mjs`。
-2. 在浏览器打开命令输出的 GitHub 或 GitLab 地址。两个项目都使用隔离数据。按 `Ctrl+K` 查找 `#141`，切到 Graph 核对路径。
+1. 开发环境使用 Node 24。首次运行先执行 `npm ci`，再执行 `npm run build:web` 和 `node scripts/review-product.mjs`。
+2. 在浏览器打开命令输出的 `portfolio` 地址。选择 GitHub 的 parking-agents，搜索 `#142`，沿箭头打开 `#126`，再返回原单。`github` 和 `gitlab` 地址直接进入单仓。`gitlabScope` 为 `synthetic` 时只提供合成样本。该入口运行正式前端和本机后端，平台与数据均已隔离。
 3. 默认只保存本地草稿。加 `--test-writes` 可在临时上游演练新建和评论。按 Ctrl+C 结束。请勿对外分享本机私有归档或截图。
 
 常规后端默认关闭远端写入。仅在获授权的测试环境中为后端进程设置 `WAYFINDER_REMOTE_WRITES=1` 可试用普通新建和评论。后端核对身份、平台回执和回读结果。未决时请核对原平台，避免重发。编辑、删除和关系写入未开放。真实平台验证见[验收边界](docs/product/2026-12-13-wayfinder-90.md)。
@@ -36,16 +68,13 @@
   - `lib/scheduler.ts` — 后端调度（退避阶梯、SSE 消费者追踪、no-consumer idle）
   - `lib/logger.ts` / `lib/diagnose.ts` — 滚动日志（脱敏）与一键诊断包
 - `shared/types.ts` — 前后端单一类型源
-- `web-src/` — TypeScript 前端源；`web/` — 预构建产物（`npm run build:web`）
+- `web-src/` 包含 TypeScript 前端和 `studio/` 下的 React、shadcn/ui 组件。运行 `npm run build:web` 将组件、样式和 Markdown 解析器打包到 `web/`。使用发行包无需安装开发依赖。
 - `launcher/` — 默认启动或复用 Hub。`--pick` 选择身份，`--import-from` 导入旧包配置，`--verify` 核对发行清单，`--diagnose` 生成诊断包。
 - `acceptance/` — 验收（确定性双平台 mock + Playwright 真实浏览器）；`lib/fs-audit.mjs` 是独立写盘审计预加载，
   只在验收里经 `node --import` 挂上，不进产品
 - `fixtures/` — [统一测试数据入口与规范](fixtures/README.md)：规范化 Issue 数据及受控平台 API/容量工厂；开发、回归、功能和界面测试共用
-- `release/` — Windows 发行包构建（内置 node.exe v24）
-- `.aes-workflow/grilling/` — 设计记录（访谈、原型、契约）。2026-11-27 产品自 aes-agent 的 `products/graph`
-  拆出为独立仓库时一并带入；其中两份冻结尺子在「验收」一节调用
-- `docs/uiux/design/graph-prototype/server/data/` — `release` 套件的 `mock-isolation` 用例锁定的三个原型
-  数据集；原型本体仍在 aes-agent 仓库
+- `release/` — Windows x64 发行包构建（内置 `node.exe` v24、本仓库 `LICENSE` 与 `runtime/LICENSE.txt`）
+- `docs/` — 架构决策记录（ADR）、产品验收规则与研究原型数据
 
 ## 运行（开发）
 
@@ -103,29 +132,22 @@ node --test hub/verify-control.mjs
   被外部强制结束的进程在下次启动时补记「上一次运行没有退出记录」（带 PID 与最后心跳）。
 - `--slot-prefix <p>` 只收窄凭据发现范围（受控验收用），不强制进入选择器。
 
-## 验收（2026-09-11 产品化契约，七条 AC）
+## 验收（七条产品化契约）
 
-以下命令都在仓库根目录执行。
-
-```bash
-node acceptance/run.mjs --suite identity       --run-id ac001 --output .aes-agents/wayfinder-verify/ac001.json
-node acceptance/run.mjs --suite budget        --run-id ac002 --output .aes-agents/wayfinder-verify/ac002.json
-node acceptance/run.mjs --suite latency       --run-id ac003 --output .aes-agents/wayfinder-verify/ac003.json
-node acceptance/run.mjs --suite scheduling    --run-id ac004 --output .aes-agents/wayfinder-verify/ac004.json
-node acceptance/run.mjs --suite supportability --run-id ac005 --output .aes-agents/wayfinder-verify/ac005.json
-node acceptance/run.mjs --suite ruler         --run-id ac006 --output .aes-agents/wayfinder-verify/ac006.json
-node acceptance/run.mjs --suite typing        --run-id ac007 --output .aes-agents/wayfinder-verify/ac007.json
-```
-
-`typing`（ac007）在本仓库不可运行：它对比 aes-agent 里 `.mjs` 时代的父提交 `e16aa68a1` 与转 TypeScript 的
-提交 `1c407caec`，这两个提交只存在于 aes-agent 仓库。
-
-冻结验收资产（2026-09-08 契约；performance 预算已按 2026-09-11 契约合规收紧为 120/50/180ms）：
+以下命令都在仓库根目录执行：
 
 ```bash
-node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs credentials
-node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs projects
-node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs relations
-node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs release
-node .aes-workflow/grilling/2026-09-08-graph-ux-refinement/3-contract/verify.mjs performance
+node acceptance/run.mjs --suite identity       --run-id ac001 --output data/verify/ac001.json
+node acceptance/run.mjs --suite budget         --run-id ac002 --output data/verify/ac002.json
+node acceptance/run.mjs --suite latency        --run-id ac003 --output data/verify/ac003.json
+node acceptance/run.mjs --suite scheduling     --run-id ac004 --output data/verify/ac004.json
+node acceptance/run.mjs --suite supportability --run-id ac005 --output data/verify/ac005.json
+node acceptance/run.mjs --suite ruler          --run-id ac006 --output data/verify/ac006.json
 ```
+
+## 安全、贡献与许可证
+
+- **安全披露**：请勿公开提交安全漏洞，详见 [SECURITY.md](SECURITY.md)。
+- **参与贡献**：开发环境、构建一致性与测试规范见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
+- **变更记录**：见 [CHANGELOG.md](CHANGELOG.md)。
+- **开源许可证**：本项目采用 [MIT License](LICENSE)；前端打包依赖声明见 [web/THIRD-PARTY-NOTICES.txt](web/THIRD-PARTY-NOTICES.txt)，Windows 发行包另附内置 Node.js 运行时许可证 `runtime/LICENSE.txt`。

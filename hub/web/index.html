@@ -1,6 +1,4 @@
 <!doctype html>
-<!-- hub 连接首屏（mock 状态①–④）：空态添加、连接列表、无凭据引导、启动转场。
-     hub 端点 /api/hub/*；业务界面经 /c/{connectionId}/ 反代（地址栏保持 hub 地址）。 -->
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
@@ -10,65 +8,74 @@
   </head>
   <body data-hub-shell="1">
     <header class="topbar">
-      <span class="brand"><svg width="27" height="27" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-              <rect width="32" height="32" rx="9" fill="#1546ac"/>
-              <path stroke="white" stroke-width="2" d="m8 10 6 13 10-14M14 23l10-3"/>
-              <g fill="white"><circle cx="8" cy="10" r="2.8"/><circle cx="24" cy="9" r="2.8"/><circle cx="24" cy="20" r="2.5"/></g>
-              <path d="m14 17 5 6-5 5-5-5Z" fill="#ffca55"/>
-            </svg>Wayfinder Graph <small id="hubVersion"></small></span>
-      <span class="urlbar" id="hubUrl"></span>
+      <div class="brand">
+        <svg class="mark" width="32" height="32" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+          <circle cx="18" cy="18" r="16.5" fill="#0f4d44"/>
+          <g stroke="#b8ded1"><path d="M18 4v3m0 22v3M4 18h3m22 0h3"/><circle cx="18" cy="18" r="11.8" opacity=".55"/></g>
+          <path d="M27.5 7.5 21 21l-7-6Z" fill="#ffcc7f"/><path d="M8.5 28.5 14 15l7 6Z" fill="#fafff8"/><circle cx="17.7" cy="18" r="2.3" fill="#0c453e" stroke="#fff"/><circle cx="17.7" cy="18" r=".8" fill="#fff"/>
+        </svg>
+        <strong>Wayfinder</strong>
+        <small id="hubVersion"></small>
+      </div>
+      <span id="hubUrl" class="urlbar"></span>
     </header>
 
-    <div id="offlineBanner" class="banner hidden">
-      hub 未运行。双击 WayfinderGraph.cmd 重启（数据不丢）。
-    </div>
-
     <main class="body">
-      <section id="emptyState" class="hidden">
-        <h2>从第一个连接开始</h2>
-        <p class="muted small">
-          连接 GitHub 或 GitLab 后，选择项目，查看目标进展与阻塞关系。
-        </p>
-      </section>
+      <div id="offlineBanner" class="banner hidden" role="alert">
+        无法连接本机服务。请双击 WayfinderGraph.cmd 重启，然后刷新此页。
+      </div>
 
-      <p id="listHint" class="small muted hidden">
-        上次使用 · 运行中的连接会直接进入；其它连接点卡片进入。
-      </p>
+      <div class="heading">
+        <svg class="terrain" viewBox="0 0 320 132" fill="none" aria-hidden="true">
+          <g stroke="#9fdbc6" stroke-width="1" opacity=".24">
+            <path id="ridge" d="M-20 62C52 38 94 142 152 42S267 66 346-15M-27 85C64 48 95 157 158 53S271 75 351-4"/>
+            <use href="#ridge" y="24"/><use href="#ridge" y="48"/><use href="#ridge" y="72"/>
+            <use href="#ridge" y="96"/><use href="#ridge" y="120"/>
+            <use href="#ridge" y="-24"/><use href="#ridge" y="-48"/><use href="#ridge" y="-72"/>
+          </g>
+          <path d="M0 146C32 80 79 139 108 92S169 90 197 73C245 47 211 26 260 31" stroke="#ebd094" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="4 5"/>
+          <circle cx="108" cy="92" r="4" fill="#103c38" stroke="#ffe0a2" stroke-width="2"/>
+          <circle cx="197" cy="73" r="3" fill="#ffe0a2"/>
+          <g transform="translate(260 31)" stroke="#ffe0a2">
+            <circle r="14" opacity=".5"/><circle r="8" fill="#143830" stroke-width="2"/><circle r="3" fill="#ffe0a2"/>
+          </g>
+        </svg>
+        <div id="emptyState" class="hidden">
+          <h1>从第一个连接开始</h1>
+          <p>连接 GitHub 或 GitLab，查看进展和阻塞。</p>
+        </div>
+        <div id="listHint" class="hidden">
+          <h1>选择连接</h1>
+          <p>选择账号进入工作概览，查看仓库进展。</p>
+        </div>
+        <h1 class="fallback">本机连接</h1>
+      </div>
+
+      <section id="startingCard" class="hidden" role="status">
+        <div class="dots" id="startingDots" aria-hidden="true">
+          <span class="on"></span><span class="on"></span><span></span>
+        </div>
+        <div>
+          <strong id="startingTitle"></strong>
+          <p>正在启动服务并核对账号。就绪后自动进入 <code id="startingUrl"></code>。</p>
+        </div>
+      </section>
       <div id="cards"></div>
 
-      <div class="card add-card">
-        <p class="small" style="margin-bottom: 8px">实例地址</p>
+      <section class="add-card" aria-labelledby="addTitle">
+        <div class="add-heading">
+          <h2 id="addTitle">添加连接</h2>
+          <button type="button" id="githubOrigin">使用 github.com</button>
+        </div>
         <div class="add-row">
-          <input
-            id="originInput"
-            class="add"
-            placeholder="https://gitlab.example.test"
-            aria-label="实例地址"
-          />
-          <button id="detectBtn" class="act primary">检测并添加…</button>
+          <label for="originInput">实例地址</label>
+          <input id="originInput" placeholder="https://gitlab.example.test" spellcheck="false" aria-describedby="originNote" />
+          <button id="detectBtn" class="act primary" type="button">检测并添加</button>
         </div>
-        <p class="small muted" style="margin-top: 8px">
-          使用 <button type="button" id="githubOrigin">github.com</button> 或粘贴 GitLab 实例地址。仅检测本机 gh / glab 登录，不访问网络，不需要粘贴令牌。
-        </p>
-      </div>
-
-      <div id="detectResult" class="hidden"></div>
-      <div id="startingCard" class="card hidden" style="display: block">
-        <div class="grow">
-          <strong id="startingTitle"></strong>
-          <p class="small" style="margin-top: 8px">
-            正在启动服务并核对账号…
-          </p>
-          <div class="dots" id="startingDots">
-            <span class="on"></span><span class="on"></span><span></span>
-          </div>
-        </div>
-        <p class="small muted" style="margin-top: 10px">
-          此窗口可关；启动完成后自动进入。地址保持 <code id="startingUrl"></code>。
-        </p>
-      </div>
+        <p class="muted" id="originNote">仅检查本机 gh 或 glab 的登录状态。检测时不访问网络，无需粘贴令牌。</p>
+        <div id="detectResult" class="hidden" aria-live="polite"></div>
+      </section>
     </main>
-
     <script src="./hub.js"></script>
   </body>
 </html>

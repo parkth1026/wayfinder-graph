@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { join, resolve } from "node:path";
@@ -16,9 +17,17 @@ function checkout(t, source = root) {
   const base = join(root, "data", "tmp");
   mkdirSync(base, { recursive: true });
   const dir = mkdtempSync(join(base, "release-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 }));
-  for (const path of ["package.json", "package-lock.json", "tsconfig.json", "web-src", "web",
-    "release", "scripts", "server", "hub", "launcher", "shared", "node_modules/typescript"]) {
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  for (const path of ["LICENSE", "package.json", "package-lock.json", "tsconfig.json", "web-src", "web",
+    "release", "scripts", "server", "hub", "launcher", "shared"]) {
+    cpSync(join(source, path), join(dir, path), { recursive: true });
+  }
+  // Mirror the installed, locked build toolchain. Optional native packages differ by OS.
+  const { packages } = json(join(source, "package-lock.json"));
+  for (const [path, locked] of Object.entries(packages)) {
+    if (!path.startsWith("node_modules/") || path.includes("/node_modules/")) continue;
+    if (locked.optional && !existsSync(join(source, path))) continue;
+    assert.equal(json(join(source, path, "package.json")).version, locked.version, path);
     cpSync(join(source, path), join(dir, path), { recursive: true });
   }
   return dir;
@@ -57,9 +66,14 @@ const rebuild = dir => {
 
 test("web rebuild ignores interrupted compiler output and replaces stale static files", t => {
   const dir = checkout(t);
+  for (const dependency of Object.keys(json(join(dir, "package.json")).devDependencies)) {
+    assert.ok(existsSync(join(dir, "node_modules", dependency, "package.json")), `缺少隔离构建依赖 ${dependency}`);
+  }
   const web = join(dir, "web");
   rebuild(dir);
   const expected = snapshot(web);
+  const notices=readFileSync(join(web,"THIRD-PARTY-NOTICES.txt"),"utf8");
+  for (const packageName of ["lucide-react", "react-dom", "shadcn/ui", "marked"]) assert.ok(notices.includes(packageName));
   const previous = join(dir, "dist-web/web-src");
   mkdirSync(previous, { recursive: true });
   cpSync(join(web, "app.js"), join(previous, "retired.js"));

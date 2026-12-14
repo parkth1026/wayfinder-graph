@@ -1,6 +1,4 @@
 <!doctype html>
-<!-- /c/{id}/ 转场壳（mock 状态④/⑦）：后端未就绪时由 hub 伺服；页面内轮询 hub status 回填，
-     就绪即进入反代主界面。hub 崩溃时给出重启指引（A12a）。自包含，无外部依赖。 -->
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
@@ -8,119 +6,100 @@
     <title>Wayfinder Graph · 连接就绪中…</title>
     <style>
       :root {
-        --bg: #111215;
-        --panel2: #22252b;
-        --line: #2e323a;
-        --fg: #e8eaed;
-        --muted: #9aa3ad;
-        --accent: #eb6c36;
-        --accent-tint: rgba(235, 108, 54, 0.12);
-        --green: #3fb68b;
-        --mono: ui-monospace, Consolas, monospace;
+        color-scheme: light;
+        --ink: #192927;
+        --muted: #596965;
+        --line: #dfe5e0;
+        --accent: #086256;
       }
-      * {
-        box-sizing: border-box;
-        margin: 0;
-      }
+      * { box-sizing: border-box; margin: 0; }
       body {
-        background: var(--bg);
-        color: var(--fg);
         min-height: 100vh;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font:
-          14px/1.7 system-ui,
-          "Segoe UI",
-          "Microsoft YaHei",
-          sans-serif;
-        padding: 24px;
+        display: grid;
+        place-items: center;
+        padding: 16px;
+        background: #f4f6f2;
+        color: var(--ink);
+        font: 14px/1.6 "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+        overflow-wrap: anywhere;
       }
       .card {
-        width: min(560px, 100%);
-        background: var(--panel2);
+        width: min(500px, 100%);
+        min-width: 0;
+        background: #fff;
+        padding: clamp(20px, 5vw, 32px);
         border: 1px solid var(--line);
-        border-radius: 10px;
-        padding: 22px 24px;
+        border-radius: 12px;
       }
+      .brand, .dots, #actions { display: flex; align-items: center; gap: 9px; }
+      .brand { font-size: 19px; letter-spacing: -.6px; margin-bottom: 24px; }
       h1 {
-        font-size: 16px;
-        margin-bottom: 8px;
+        font: 550 22px/1.5 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+        letter-spacing: .2px;
+        margin-bottom: 6px;
       }
-      p {
-        color: var(--muted);
-        font-size: 13px;
+      .error h1 { color: #974508; }
+      #detail { color: #435552; }
+      code { font: 13px/1.6 ui-monospace, "Cascadia Mono", Consolas, monospace; }
+      #detail code { color: var(--ink); background: #f4f6f2; padding: 2px 4px; }
+      .dots { gap: 5px; min-height: 38px; margin-top: 12px; }
+      .dots span { width: 8px; height: 8px; border-radius: 50%; background: #aacdc0; }
+      .dots span.on { background: var(--accent); }
+      @media (prefers-reduced-motion: no-preference) {
+        .dots span:last-child { animation: signal 1s ease-in-out infinite; }
       }
-      code {
-        font-family: var(--mono);
-        background: #111215;
-        border: 1px solid var(--line);
-        border-radius: 4px;
-        padding: 1px 6px;
-        font-size: 12.5px;
-        color: var(--fg);
-      }
-      .dots {
-        display: flex;
-        gap: 5px;
-        margin-top: 14px;
-      }
-      .dots span {
-        width: 9px;
-        height: 9px;
-        border-radius: 50%;
-        background: var(--line);
-      }
-      .dots span.on {
-        background: var(--accent);
-      }
-      button.act {
-        background: transparent;
-        color: var(--fg);
-        border: 1px solid var(--line);
-        border-radius: 6px;
-        padding: 7px 14px;
-        cursor: pointer;
-        font-size: 13px;
-        margin: 6px 8px 0 0;
-      }
-      button.act.primary {
-        background: var(--accent);
-        border-color: var(--accent);
-        color: #fff;
-      }
-      .error {
-        border-color: var(--accent);
-        background: var(--accent-tint);
-      }
-      .error h1 {
+      @keyframes signal { 50% { background: var(--accent); } }
+      #actions { flex-wrap: wrap; margin-top: 18px; }
+      button {
         color: var(--accent);
+        background: white;
+        border: 1px solid #afc6bd;
+        border-radius: 6px;
+        font: inherit;
+        font-weight: 550;
+        min-height: 38px;
+        padding: 6px 14px;
+        cursor: pointer;
       }
-      .hidden {
-        display: none;
-      }
+      button:hover { background: #e6f2ef; border-color: var(--accent); }
+      button.primary { background: var(--accent); color: white; border-color: var(--accent); }
+      button.primary:hover { background: #0f4d44; }
+      button:active { box-shadow: inset 0 0 0 2px #92c5b7; }
+      button:focus-visible { outline: 2px solid #087c71; outline-offset: 3px; }
       .footer {
-        margin-top: 14px;
-        font-size: 12px;
         color: var(--muted);
+        font-size: 13px;
+        border-top: 1px solid var(--line);
+        margin-top: 20px;
+        padding-top: 16px;
       }
+      .hidden { display: none !important; }
     </style>
   </head>
   <body>
-    <div class="card" id="panel">
-      <h1 id="title">连接就绪中…</h1>
-      <p id="detail">后端后台启动中，身份由后端验证。就绪后自动进入。</p>
-      <div class="dots" id="dots">
+    <main class="card" id="panel">
+      <div class="brand">
+        <svg class="mark" width="32" height="32" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+          <circle cx="18" cy="18" r="16.5" fill="#0f4d44"/>
+          <g stroke="#b8ded1"><path d="M18 4v3m0 22v3M4 18h3m22 0h3"/><circle cx="18" cy="18" r="11.8" opacity=".55"/></g>
+          <path d="M27.5 7.5 21 21l-7-6Z" fill="#ffcc7f"/><path d="M8.5 28.5 14 15l7 6Z" fill="#fafff8"/><circle cx="17.7" cy="18" r="2.3" fill="#0c453e" stroke="#fff"/><circle cx="17.7" cy="18" r=".8" fill="#fff"/>
+        </svg>
+        <strong>Wayfinder</strong>
+      </div>
+      <h1 id="title" aria-live="polite">连接就绪中…</h1>
+      <p id="detail" aria-live="polite">正在核对账号。就绪后自动进入。</p>
+      <div class="dots" id="dots" aria-hidden="true">
         <span class="on"></span><span class="on"></span><span></span>
       </div>
       <div id="actions" class="hidden">
         <button class="act primary" id="restartBtn">重启此连接</button>
         <button class="act" id="homeBtn">返回连接首页</button>
       </div>
-      <p class="footer">
-        地址保持 <code id="hostLabel"></code>。此窗口可关，稍后从 WayfinderGraph.cmd 重新进入。
-      </p>
-    </div>
+      <div class="footer">
+        <p>本机地址 <code id="hostLabel"></code></p>
+        <p>可双击 WayfinderGraph.cmd 重新进入。</p>
+      </div>
+    </main>
     <script>
       "use strict";
       const connectionId = "__CONNECTION_ID__";

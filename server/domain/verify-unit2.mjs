@@ -47,6 +47,12 @@ try {
     if (round > 1) reset(round);
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const pageErrors = [];
+    await context.route("**/*", route => {
+      const { origin } = new URL(route.request().url());
+      if (origin === ghBase || origin === glBase) return route.continue();
+      pageErrors.push("阻止外部请求 " + origin);
+      return route.abort();
+    });
 
     try {
       const page = await context.newPage();
@@ -55,15 +61,14 @@ try {
       });
 
       // 1. 1440×900 宽屏：验证一级双视图、默认 open+OR、左右并排连续预览不改网址、手动折叠与搜索祖先展开及 Clear -> open
-      await page.goto(`${ghBase}/?project=1001`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${ghBase}/?project=1001&view=billboard`, { waitUntil: "domcontentloaded" });
       await page.waitForFunction(() => document.body.dataset.appReady === "1");
       await page.waitForSelector('.record[data-iid="100"]');
 
       const primaryViews = await page
-        .locator("nav.views [data-view]")
+        .locator("#worknav [data-view]")
         .evaluateAll((els) => els.map((e) => e.getAttribute("data-view")));
-      assert.deepEqual(primaryViews, ["billboard", "graph"], "only Billboard and Graph primary views");
-      check((await page.locator("#readerGraph").count()) === 0, "no local Issue graph button allowed");
+      assert.deepEqual(primaryViews, ["home", "billboard", "graph", "recent"], "ADR-0003 workspace navigation");
       check(
         (await page.locator('[data-filter-status="open"]').getAttribute("aria-pressed")) === "true",
         "default status filter must be open",
@@ -99,7 +104,7 @@ try {
       );
 
       // 宽屏下左侧列表仍可直接点击切换单据
-      await page.locator('.record[data-iid="119"] [data-row-open="119"]').click();
+      await page.locator("#readIndex button").filter({ hasText: /#119\b/ }).click();
       await page.waitForFunction(() =>
         document.querySelector("#readerTitle")?.textContent?.includes("#119"),
       );
@@ -182,6 +187,8 @@ try {
       );
 
       // Issue 导航按 ready-for-agent 筛选：验证作用域计数 9/25（7 开启 + 2 已关闭）
+      await page.locator(".wf-reader-graph .rg-current").filter({ hasText: "#100" }).waitFor();
+      await page.locator('[data-reader-tab="relations"]').click();
       await page.locator("[data-nav-tag-select]").selectOption("ready-for-agent");
       await page.waitForFunction(() =>
         document.querySelector('[data-nav-group="children"]')?.textContent?.includes("9/25"),
@@ -199,16 +206,17 @@ try {
         document.querySelector("#readerTitle")?.textContent?.includes("#126"),
       );
       check(
-        (await page.locator('[data-rel-strip="blocks"]').textContent()).includes("#134"),
+        (await page.locator('.rg-band[data-mode="blocks"] [data-issue="134"]').innerText()).includes("#134"),
         "#126 header must show blocks #134",
       );
+      await page.locator('[data-reader-tab="relations"]').click();
       check(
         (await page.locator('[data-nav-group="blocks"]').getAttribute("aria-selected")) === "true",
         "#126 Issue Navigation must auto-select blocks group when entered via blocked by",
       );
 
       // 再顺着 blocks 点进 #134 -> Esc 退回 #126（焦点在 #134）-> 点 × 退回 #100（焦点在 #141 行的 #126 且保留 ready-for-agent）
-      await page.locator('[data-header-blocks="134"]').click();
+      await page.locator('.rg-band [data-issue="134"]').click();
       await page.waitForFunction(() =>
         document.querySelector("#readerTitle")?.textContent?.includes("#134"),
       );
@@ -218,7 +226,7 @@ try {
       );
       check(
         await page.evaluate(
-          () => document.activeElement?.getAttribute("data-header-blocks") === "134",
+          () => document.activeElement?.getAttribute("data-issue") === "134",
         ),
         "Esc from #134 must restore focus to blocks #134 pill on #126",
       );
@@ -241,7 +249,8 @@ try {
       );
       check(page.url() === halfScreenUrl, "multi-layer preview stack must never mutate list URL");
 
-      // 点「完整页面」升级为 ?issue=100 独立页面，760px 下属性自动收进 details.p-meta-disclosure，点「← Issue 列表」回列表
+      // 操作页保留折叠属性。专注阅读使用 ?issue=100 独立地址。
+      await page.locator('[data-reader-tab="actions"]').click();
       await page.locator("#readerFullPage").click();
       await page.waitForFunction(() => document.body.classList.contains("mode-fullpage"));
       check(page.url().includes("issue=100"), "full page mode updates URL with issue=100");
@@ -254,7 +263,7 @@ try {
       check(!page.url().includes("issue=100"), "returning to Issue list clears issue=100 param");
 
       // 3. GitLab 760×850 半屏：免费档隐藏工作流、Billboard 与 Graph 共享 OR 并集、星图缩放平移后 #125 -> #128 -> #120 逐层返回防抢焦
-      await page.goto(`${glBase}/?project=2390`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${glBase}/?project=2390&view=billboard`, { waitUntil: "domcontentloaded" });
       await page.waitForFunction(() => document.body.dataset.appReady === "1");
       await page.waitForSelector(".record");
 
@@ -264,8 +273,8 @@ try {
       );
 
       // 同时点选 wayfinder:map 与 wayfinder:task，验证默认 OR 并集在 Billboard 与 Graph 命中完全一致
-      await page.locator('[data-preset-tag="wayfinder:map"]').click();
       await page.locator('[data-preset-tag="wayfinder:task"]').click();
+      await page.locator('[data-preset-tag="wayfinder:map"]').click();
       await page.waitForFunction(
         (expectedLen) =>
           document.querySelectorAll('.record[data-hit="true"]').length === expectedLen,
@@ -280,7 +289,8 @@ try {
         "Billboard OR union must match domain kernel",
       );
 
-      await page.locator('[data-view="graph"]').click();
+      await page.locator('[data-view="graph"]:visible').click();
+      await page.locator(".wfgraph [data-map]").click();
       await page.waitForSelector('[data-testid="project-star-map"]');
       const glStarIds = await page
         .locator(".star-node")
@@ -354,14 +364,13 @@ try {
             document.querySelector("#readerTitle")?.textContent?.includes("#125"),
           );
 
-          // 展开 #125 的 blocked by +8，点最后一个 #128，再点 blocks #120
-          await page.locator("[data-expand-header-blocked-by]").click();
-          await page.waitForSelector('[data-header-blocker="128"]');
-          await page.locator('[data-header-blocker="128"]').click();
+          // 展开 #125 的全部关系，点 #128，再点 blocks #120
+          await page.locator(".wf-reader-graph .rg-more").click();
+          await page.locator('.wf-reader-graph [data-issue="128"]').click();
           await page.waitForFunction(() =>
             document.querySelector("#readerTitle")?.textContent?.includes("#128"),
           );
-          await page.locator('[data-header-blocks="120"]').click();
+          await page.locator('.wf-reader-graph [data-issue="120"]').click();
           await page.waitForFunction(() =>
             document.querySelector("#readerTitle")?.textContent?.includes("#120"),
           );
@@ -373,7 +382,7 @@ try {
           );
           check(
             await page.evaluate(
-              () => document.activeElement?.getAttribute("data-header-blocks") === "120",
+              () => document.activeElement?.getAttribute("data-issue") === "120",
             ),
             "closing #120 returns focus to blocks #120 on #128",
           );
@@ -384,9 +393,9 @@ try {
             document.querySelector("#readerTitle")?.textContent?.includes("#125"),
           );
           check(
-            (await page.locator('[data-header-blocker="128"]').count()) === 1 &&
+            (await page.locator('.wf-reader-graph [data-issue="128"]').count()) === 1 &&
               (await page.evaluate(
-                () => document.activeElement?.getAttribute("data-header-blocker") === "128",
+                () => document.activeElement?.getAttribute("data-issue") === "128",
               )),
             "closing #128 keeps #125 blocked by expanded and focuses #128",
           );
@@ -410,7 +419,7 @@ try {
       }
 
       // 4. 原生工作流可见性、5 类分诊色卡区分度、冲突诊断、未收录阻塞、以及 U5 草稿/unknown 写入屏障 E2E
-      await page.goto(`${ghBase}/?project=1002`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${ghBase}/?project=1002&view=billboard`, { waitUntil: "domcontentloaded" });
       await page.waitForFunction(() => document.body.dataset.appReady === "1");
       await page.waitForSelector(".record");
 
@@ -440,7 +449,7 @@ try {
       // 未收录跨仓阻塞必须显示为「未收录 / 状态未知」，绝不被当作已关闭隐藏
       check(
         (await page.locator(`.record[data-iid="${firstIid}"]`).textContent()).includes(
-          "blocked by #9999（未收录 / 状态未知）",
+          "受阻于 #9999（未收录 / 状态未知）",
         ),
         "unresolved blocker #9999 must be explicitly rendered as unknown",
       );
@@ -465,6 +474,7 @@ try {
       );
 
       // 存为草稿 -> 不会直接变成已发布评论 -> 点击「人工提交草稿」后写入隔离上游并回读。未实现的删除不可操作。
+      await page.locator('[data-reader-tab="comments"]').click();
       await page.locator("#newCommentBody").fill(`Round ${round} offline draft comment`);
       await page.locator("[data-save-comment-draft]").click();
       await page.waitForSelector('[data-testid="saved-drafts-panel"]');
@@ -517,6 +527,7 @@ try {
         (iid) => document.querySelector("#readerTitle")?.textContent?.includes(`#${iid}`),
         firstIid,
       );
+      await page.locator('[data-reader-tab="comments"]').click();
       check(
         !(await page.locator("#newCommentBody").isDisabled()),
         "unrelated Issue must remain writable while another Issue has an unknown barrier",
@@ -526,6 +537,7 @@ try {
       await page.locator("#readerClose").click();
       await page.waitForSelector("#reader[open]", { state: "hidden" });
       await page.locator(`.record[data-iid="${secondIid}"] [data-row-open="${secondIid}"]`).click();
+      await page.locator('[data-reader-tab="comments"]').click();
       await page.waitForSelector('[data-testid="unknown-write-barrier"]');
       await page.locator("[data-verify-unknown]").click();
       await page.waitForSelector('[data-testid="unknown-write-barrier"]', { state: "detached" });

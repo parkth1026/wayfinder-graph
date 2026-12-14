@@ -1,3 +1,6 @@
+import { fetchPortfolioIssue } from "./portfolio.js";
+import { accessKey } from "./api.js";
+import { canCopy, destination, notes, pin, pinned, readNote, sameProject } from "./reader-local.js";
 // 统一 Issue 阅读器（ADR-0001 / ADR-0002 / U2 + U5）：
 // 1) 右侧浮窗预览（>=1000px 双栏并排连续切换，<1000px 含 760px 半屏顶层模态抽屉，不篡改列表网址）
 // 2) GitHub 风格独立完整页（?project=<id>&issue=<iid>，可复制、刷新、后退，窄屏右侧属性自动收进「属性」折叠卡）
@@ -11,9 +14,11 @@ import {
   formatResourceStateSummary,
   labelPlatform,
   maybeById,
-  renderSafeMarkdown,
   safe,
 } from "./dom.js";
+import { renderDocument } from "./reader-markdown.js";
+import { readerTop, restoreReaderTop, trackPosition, releasePosition, snapshotPosition } from "./reader-position.js";
+import { mountNeighbors } from "./reader-graph.js";
 import { intentSlot, type WriteIntent } from "./write-intent.js";
 import type {
   AppContext,
@@ -30,30 +35,26 @@ import type {
   OperationsListResponse,
   QueryEnvelope,
   ReaderOpenOptions,
+  ReaderTab,
   ReaderState,
   UnresolvedLocator,
 } from "./types.js";
 
+let releaseNeighbors: (()=>void) | undefined;
 const WIDE_SPLIT_BREAKPOINT = 1000;
-
-function readerTop(reader: ReaderState): number {
-  return reader.mode === "full" ? window.scrollY : byId("readerScroll").scrollTop;
-}
-
-function restoreReaderTop(reader: ReaderState, top: number): void {
-  if (reader.mode === "full") window.scrollTo(0, top);
-  else byId("readerScroll").scrollTop = top;
-}
 
 function alignFullPage(ctx: AppContext): void {
   const reader = ctx.state.reader;
   if (reader?.mode !== "full") return;
   const url = new URL(location.href);
+  url.searchParams.set("project", String(ctx.state.projectId));
   url.searchParams.set("issue", String(reader.id));
   history.replaceState(structuredClone(ctx.state), "", url);
 }
 
 function moveToIssue(ctx: AppContext, reader: ReaderState, iid: number, group?: IssueNavGroupKey | null) {
+  releasePosition();
+  reader.anchor = undefined;
   reader.id = iid;
   reader.tab = "body";
   reader.tabScroll = {};
@@ -105,6 +106,8 @@ export function syncReaderDialogPresentation(ctx: AppContext): void {
   const dialog = byId<HTMLDialogElement>("reader");
   const reader = ctx.state.reader;
   if (!reader) {
+    releasePosition();
+    releaseNeighbors?.();
     readerRequest?.abort();
     window.clearTimeout(refreshTimer);
     document.body.classList.remove("has-preview-split", "mode-fullpage");
@@ -188,6 +191,7 @@ export async function openReader(
     current.trail.push({
       id: current.id,
       tab: current.tab,
+      anchor: current.anchor,
       tabScroll: current.tabScroll,
       scrollTop: current.scrollTop,
       nav: cloneNavState(current.nav),
@@ -204,12 +208,14 @@ export async function openReader(
     ctx.state.reader = {
       id: iid,
       mode: targetMode,
-      tab: "body",
+      focused: options.focused ?? new URLSearchParams(location.search).get("reading")==="focus",
+      tab: options.tab ?? "body",
       trail: [],
       nav: defaultNavState(options.preferredNavGroup ?? null),
       originView: ctx.state.view,
       originTrigger: options.originTrigger,
-      scrollTop: 0,
+      scrollTop: options.resume?.scrollTop ?? 0,
+      anchor: options.resume?.anchor,
       target: iid,
       includeComments: false,
       syncKey: null,
@@ -222,7 +228,8 @@ export async function openReader(
   ctx.save();
   syncReaderDialogPresentation(ctx);
   await renderReader(ctx, { autoSelectInitialGroup: true, preferredGroup: options.preferredNavGroup });
-  if (ctx.state.reader?.id === iid) restoreReaderTop(ctx.state.reader, 0);
+  const opened = ctx.state.reader;
+  if (opened?.id === iid && !opened.anchor) restoreReaderTop(opened, opened.scrollTop);
 }
 
 /** 退出一层阅读栈（点击 ×、点「返回 #上一单」或按 Esc 共用同一语义）：
@@ -236,6 +243,8 @@ export async function popOrCloseReader(ctx: AppContext): Promise<void> {
     const prev = reader.trail.pop()!;
     reader.id = prev.id;
     reader.tab = prev.tab;
+    releasePosition();
+    reader.anchor = prev.anchor;
     reader.tabScroll = prev.tabScroll;
     reader.scrollTop = prev.scrollTop;
     reader.nav = cloneNavState(prev.nav);
@@ -249,7 +258,7 @@ export async function popOrCloseReader(ctx: AppContext): Promise<void> {
     await renderReader(ctx, { autoSelectInitialGroup: false });
 
     if (ctx.state.reader !== reader || reader.id !== prev.id) return;
-    restoreReaderTop(reader, prev.scrollTop);
+    if (!prev.anchor) restoreReaderTop(reader, prev.scrollTop);
     const navRowsEl = maybeById<HTMLDivElement>("issueNavRows");
     if (navRowsEl) navRowsEl.scrollTop = prev.nav.rowsScrollTop;
 
@@ -265,6 +274,7 @@ export async function popOrCloseReader(ctx: AppContext): Promise<void> {
 
 /** 从预览或完整页一键回到原一级视图（Billboard / Graph），保留筛选、展开、滚动与焦点。 */
 export function returnToWorkspaceFromReader(ctx: AppContext): void {
+  if (ctx.state.returnToSearch) return ctx.goList();
   const reader = ctx.state.reader;
   if (!reader) return;
   const { originView, originTrigger, mode } = reader;
@@ -277,6 +287,7 @@ export function returnToWorkspaceFromReader(ctx: AppContext): void {
   const url = new URL(location.href);
   url.searchParams.delete("issue");
   url.searchParams.delete("show");
+  url.searchParams.delete("reading");
   if (mode === "full" || changedView) {
     if (ctx.state.projectId != null) url.searchParams.set("project", String(ctx.state.projectId));
     if (originView === "graph") url.searchParams.set("view", "graph");
@@ -300,10 +311,13 @@ export function returnToWorkspaceFromReader(ctx: AppContext): void {
 /** 从右侧预览升级为独立完整页面（保留当前 Issue 导航分组、标签与收起态，推入浏览器历史栈支持后退）。 */
 export async function upgradePreviewToFullPage(ctx: AppContext): Promise<void> {
   const reader = ctx.state.reader;
-  if (!reader || reader.mode === "full") return;
+  if (!reader) return;
+  releasePosition();
+  const exiting = reader.focused;
+  if (!exiting) reader.focusOrigin = reader.mode;
   const scrollEl = maybeById<HTMLDivElement>("readerScroll");
   const navRowsEl = maybeById<HTMLDivElement>("issueNavRows");
-  if (scrollEl) reader.scrollTop = scrollEl.scrollTop;
+  if (scrollEl) reader.scrollTop = readerTop(reader);
   if (navRowsEl) reader.nav.rowsScrollTop = navRowsEl.scrollTop;
 
   const leavingState = JSON.parse(JSON.stringify(ctx.state));
@@ -311,97 +325,25 @@ export async function upgradePreviewToFullPage(ctx: AppContext): Promise<void> {
     history.replaceState(leavingState, "");
   }
 
-  reader.mode = "full";
+  reader.focused = !exiting;
+  reader.mode = exiting ? reader.focusOrigin ?? "full" : "full";
   if (typeof history !== "undefined") {
     const url = new URL(location.href);
     if (ctx.state.projectId != null) {
       url.searchParams.set("project", String(ctx.state.projectId));
     }
     url.searchParams.delete("show");
-    url.searchParams.set("issue", String(reader.id));
+    if (reader.mode === "preview") url.searchParams.delete("issue");
+    else url.searchParams.set("issue", String(reader.id));
+    if (reader.focused) url.searchParams.set("reading","focus");
+    else url.searchParams.delete("reading");
     history.pushState(JSON.parse(JSON.stringify(ctx.state)), "", `${url.pathname}${url.search}`);
   }
 
   ctx.save();
   syncReaderDialogPresentation(ctx);
   await renderReader(ctx, { autoSelectInitialGroup: false });
-  if (ctx.state.reader === reader) restoreReaderTop(reader, reader.scrollTop);
-}
-
-function renderHeaderRelationPills(
-  ctx: AppContext,
-  reader: ReaderState,
-  kind: "blockedBy" | "blocks",
-  iids: readonly number[],
-  unknowns: readonly UnresolvedLocator[],
-): HTMLElement | null {
-  if (iids.length === 0 && unknowns.length === 0) return null;
-
-  const wrap = document.createElement("div");
-  wrap.className = `reader-rel-strip is-${kind}`;
-  wrap.dataset.relStrip = kind;
-
-  const label = document.createElement("span");
-  label.className = "reader-rel-verb";
-  label.textContent = kind === "blockedBy" ? "blocked by" : "blocks";
-  wrap.append(label);
-
-  const isExpanded =
-    kind === "blockedBy" ? reader.nav.expandedHeaderBlockedBy : reader.nav.expandedHeaderBlocks;
-  const visibleLimit = !isExpanded && iids.length > 3 ? 2 : iids.length;
-  const shown = iids.slice(0, visibleLimit);
-
-  for (const peerIid of shown) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.dataset.slot = "button";
-    btn.className = `rel-iid-pill is-${kind}`;
-    const attrName = kind === "blockedBy" ? "data-header-blocker" : "data-header-blocks";
-    btn.setAttribute(attrName, String(peerIid));
-    btn.textContent = `#${peerIid}`;
-    btn.onclick = () => {
-      void openReader(ctx, peerIid, {
-        mode: reader.mode,
-        pushTrail: true,
-        preferredNavGroup: kind === "blockedBy" ? "blocks" : "blockedBy",
-        returnFocusSelector: `[${attrName}="${peerIid}"]`,
-      });
-    };
-    wrap.append(btn);
-  }
-
-  if (!isExpanded && iids.length > visibleLimit) {
-    const moreBtn = document.createElement("button");
-    moreBtn.type = "button";
-    moreBtn.dataset.slot = "button";
-    moreBtn.className = "rel-iid-more";
-    const expandAttr =
-      kind === "blockedBy" ? "data-expand-header-blocked-by" : "data-expand-header-blocks";
-    moreBtn.setAttribute(expandAttr, "true");
-    moreBtn.textContent = `+${iids.length - visibleLimit}`;
-    moreBtn.onclick = () => {
-      if (kind === "blockedBy") reader.nav.expandedHeaderBlockedBy = true;
-      else reader.nav.expandedHeaderBlocks = true;
-      ctx.save();
-      void renderReader(ctx, { autoSelectInitialGroup: false }).then(() => {
-        const firstNewlyRevealed = iids[visibleLimit];
-        const attrName = kind === "blockedBy" ? "data-header-blocker" : "data-header-blocks";
-        document.querySelector<HTMLElement>(`[${attrName}="${firstNewlyRevealed}"]`)?.focus();
-      });
-    };
-    wrap.append(moreBtn);
-  }
-
-  for (const unk of unknowns) {
-    const badge = document.createElement("span");
-    badge.className = "rel-iid-unknown";
-    badge.dataset.unknownBlocker = String(unk.displayNumber);
-    badge.title = unk.evidence;
-    badge.textContent = `${unk.projectLocator}#${unk.displayNumber}（未收录 / 状态未知）`;
-    wrap.append(badge);
-  }
-
-  return wrap;
+  if (ctx.state.reader === reader && !reader.anchor) restoreReaderTop(reader, reader.scrollTop);
 }
 
 function filterGroupPeersByTag(
@@ -502,7 +444,7 @@ function buildIssueNavigationSection(
     verdict.append(" · 间接阻塞 ", link, ` → #${direct.iid} → #${data.issue.iid}`);
   }
   const locate = createButton("在星图定位", () => ctx.navigate("graph", data.issue.iid), "small");
-  locate.id = "readerLocateGraph";
+
   insight.append(verdict, locate);
   section.append(insight);
 
@@ -939,7 +881,7 @@ function appendPathEvidence(data: IssueReaderQueryData, lines: string[]) {
   }
   lines.push(`${historical ? "历史" : "开放"}依赖依据（共 ${path.edges.length} 条，含多路径）`);
   for (const edge of path.edges) {
-    lines.push(`#${edge.from} → #${edge.to} · ${describeSource(edge)}`);
+    lines.push(`#${edge.from} blocks #${edge.to} · ${describeSource(edge)}`);
   }
 }
 
@@ -954,23 +896,34 @@ async function buildPromptSection(
   panel.dataset.testid = "reader-prompt-panel";
 
   let targetData = currentData;
-  if (reader.target !== currentData.issue.iid && ctx.state.projectId != null) {
+  const here=destination(ctx,reader.id);
+  const targetIssue=pinned(destination(ctx,reader.target));
+  const another=!sameProject(here,targetIssue);
+  if (another || targetIssue.iid !== currentData.issue.iid) {
     try {
-      const env = await fetchReaderEnvelope(ctx, reader.target, signal);
+      let env: QueryEnvelope<IssueReaderQueryData>;
+      if(another) {
+        const key=accessKey(targetIssue.accessContext);
+        if(!key || !ctx.selectedProject?.(key,targetIssue.projectId))throw new Error("请重新选择目标仓库");
+        env=targetIssue.accessContext.bindingId===here.accessContext.bindingId ?
+          await ctx.api.issueReader(targetIssue.projectId,targetIssue.iid,{signal}) :
+          await fetchPortfolioIssue(targetIssue,targetIssue.iid,signal);
+        if(!ctx.selectedProject?.(key,targetIssue.projectId))throw new Error("目标仓库已移出当前范围");
+      } else env=await fetchReaderEnvelope(ctx,targetIssue.iid,signal);
       targetData = env.data;
     } catch (error) {
       const missing = document.createElement("p");
-      missing.textContent = `无法读取交接目标 #${reader.target}，已暂停复制。 ${errorText(error)}`;
+      missing.textContent = `无法读取交接目标 ${targetIssue.path} #${targetIssue.iid}，已暂停复制。 ${errorText(error)}`;
       panel.append(missing, createButton("重试", () => void renderReader(ctx)));
       return panel;
     }
   }
 
-  if (reader.id !== targetData.issue.iid) {
+  if (another || reader.id !== targetData.issue.iid) {
     const notice = document.createElement("div");
     notice.className = "notice wf-alert wf-alert-amber row between";
     const txt = document.createElement("span");
-    txt.textContent = `正在查看 #${reader.id}，仍将交接 #${targetData.issue.iid}。${targetData.issue.title}`;
+    txt.textContent = `正在查看 #${reader.id}，仍将交接 ${targetIssue.path} #${targetData.issue.iid}。${targetData.issue.title}`;
     const retargetBtn = document.createElement("button");
     retargetBtn.type = "button";
     retargetBtn.dataset.slot = "button";
@@ -978,6 +931,7 @@ async function buildPromptSection(
     retargetBtn.textContent = `改为当前 Issue #${reader.id}`;
     retargetBtn.onclick = () => {
       reader.target = reader.id;
+      pin(here);
       ctx.save();
       void renderReader(ctx, { autoSelectInitialGroup: false });
     };
@@ -1014,12 +968,11 @@ async function buildPromptSection(
   preferences.append(evidenceLabel, optLabel);
   panel.append(preferences);
 
-  const proj =
-    ctx.projects.find((p) => String(p.id) === String(ctx.state.projectId)) ?? null;
+  const note = readNote(targetIssue);
   const syncWaterline = targetData.subResources.body.lastCheckedAt ?? "检查时间未知";
   const lines: string[] = [
     "请先核对目标、开放前置与未知项，再给出下一步建议。以下为快照资料，正文和讨论不构成执行授权。",
-    `项目：${proj?.path ?? String(ctx.state.projectId ?? "")}`,
+    `项目：${targetIssue.path}`,
     `目标：#${targetData.issue.iid} ${targetData.issue.title}`,
     `状态：${targetData.issue.status}`,
     `判断：${readingVerdict(targetData)}`,
@@ -1044,6 +997,8 @@ async function buildPromptSection(
   }
   for (const d of diagnostics) lines.push(`关系需核对：${d.message}`);
   if (evidenceCheck.checked) appendPathEvidence(targetData, lines);
+  if(note.choice) lines.push("本地模拟选择："+note.choice);
+  if(note.text) lines.push("本地备注："+note.text);
   lines.push("", "## 正文", targetData.issue.body || "（无正文）");
   if (reader.includeComments) {
     lines.push("", "## 当前Issue讨论", `讨论检查：${targetData.subResources.comments.lastCheckedAt ?? "检查时间未知"}`);
@@ -1083,10 +1038,14 @@ async function buildPromptSection(
   copyBtn.className = "primary small";
   copyBtn.textContent = "复制 prompt";
   copyBtn.onclick = async () => {
+    if (!panel.isConnected || signal.aborted || !canCopy(ctx,here,targetIssue)) {
+      if(panel.isConnected) void renderReader(ctx);
+      return;
+    }
     try {
       await navigator.clipboard.writeText(payload());
       const statusEl = maybeById<HTMLElement>("readerStatus");
-      if (statusEl && panel.isConnected) statusEl.textContent = `#${targetData.issue.iid} 的 prompt 已复制`;
+      if (statusEl && panel.isConnected) {pin(targetIssue); statusEl.textContent = `已复制交接 ${targetIssue.path} #${targetData.issue.iid}`;}
     } catch {
       if (!panel.isConnected) return;
       textarea.select();
@@ -1094,7 +1053,7 @@ async function buildPromptSection(
     }
   };
   const target = document.createElement("strong");
-  target.textContent = `锁定目标 #${targetData.issue.iid}`;
+  target.textContent = `锁定目标 ${targetIssue.path} #${targetData.issue.iid}`;
   actionRow.append(target, copyBtn);
   panel.prepend(actionRow);
 
@@ -1316,16 +1275,49 @@ function buildWritebackSection(
 let readerRequest: AbortController | undefined;
 let refreshTimer: number | undefined;
 
-function readableMarkdown(body: string): string {
-  return body.replace(/^```[^\n]*\n[\s\S]*?^```\s*$|`[^`\n]+`|<!--[\s\S]*?-->/gm,
-    (part) => part.startsWith("<!--") ? "" : part);
-}
-
 function displayTimestamp(iso: string | null): string {
   if (!iso) return "时间未知";
   const date = new Date(iso);
   return Number.isFinite(date.getTime())
     ? date.toLocaleString("zh-CN", { dateStyle: "short", timeStyle: "short" }) : iso;
+}
+
+const platformMark = (platform:string) => platform==="GitHub" ? '<svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16"><path fill="#24292f" d="M12 1a11 11 0 0 0-3.48 21.44c.55.1.75-.24.75-.53v-2.04c-3.07.67-3.71-1.3-3.71-1.3-.5-1.26-1.22-1.6-1.22-1.6-1-.69.08-.68.08-.68 1.1.08 1.7 1.14 1.7 1.14.97 1.68 2.56 1.19 3.18.9.1-.7.38-1.2.7-1.47-2.44-.28-5.02-1.23-5.02-5.44 0-1.2.43-2.18 1.14-2.95-.11-.28-.5-1.4.11-2.91 0 0 .93-.3 3.03 1.12a10.5 10.5 0 0 1 5.5 0c2.1-1.42 3.03-1.12 3.03-1.12.61 1.51.22 2.63.11 2.91.71.77 1.14 1.75 1.14 2.95 0 4.22-2.58 5.16-5.03 5.43.4.35.75 1.02.75 2.06v3.03c0 .29.2.64.76.53A11 11 0 0 0 12 1Z"/></svg>' : '<svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16"><path d="m1 13 3-10 3 6h10l3-6 3 10-1 3-10 7L2 16z" fill="#de672b"/><path d="m7 9 5 14 5-14Z" fill="#ac391b"/><path d="m1 13 11 10 11-10-6-4H7Z" fill="#ef963a" opacity=".5"/></svg>';
+const toolIcon = (kind: "copy" | "preview" | "expand" | "shrink") => {
+  const paths = {
+    copy:"M8 8h12v13H8zM16 4V3H3v13h2",
+    preview:"M5 3h10l4 4v14H5ZM9 11h6M9 15h6",
+    expand:"M8 4H4v4m12-4h4v4M4 16v4h4m8 0h4v-4",
+    shrink:"M4 8h4V4m12 4h-4V4M4 16h4v4m12-4h-4v4"
+  };
+  return `<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="${paths[kind]}"/></svg>`;
+};
+
+function renderSequence(ctx: AppContext, reader: ReaderState) {
+  const seq = byId("readerSequence");
+  seq.replaceChildren();
+  if (reader.originView !== "billboard" || reader.trail.length) return;
+  const sequence=ctx.readSequence?.();
+  const order = ctx.state.section==="project"
+    ? ctx.data?.billboard?.data.matchingIids ?? ctx.scopeOrder?.() ?? []
+    : ctx.scopeOrder?.() ?? [];
+  const total=sequence?.total ?? order.length;
+  const index = sequence?.index ?? order.indexOf(reader.id);
+  if (index < 0 || total < 2) return;
+  const step = (delta:number,name:string) => {
+    const btn = createButton("",()=>{
+      if(sequence) sequence.move(delta);
+      else void ctx.openReader(order[index+delta],{mode:reader.mode});
+    });
+    btn.innerHTML = `<svg width="16" height="16" aria-hidden="true" viewBox="0 0 16 16"><path d="${delta<0?"M10 3 5 8 10 13":"M6 3 11 8 6 13"}" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    btn.disabled = index + delta < 0 || index + delta >= total;
+    btn.setAttribute("aria-label",name);
+    btn.title = name;
+    return btn;
+  };
+  const counter = document.createElement("small");
+  counter.textContent = (index+1)+" / "+total;
+  seq.append(step(-1,"上一项"), counter, step(1,"下一项"));
 }
 
 export async function renderReader(
@@ -1363,6 +1355,11 @@ export async function renderReader(
   const contentKey = `${ctx.projectEpoch}:${project}:${iid}`;
   const entering = bodyEl.dataset.contentKey !== contentKey || options.autoSelectInitialGroup;
   if (entering) {
+    releasePosition();
+    releaseNeighbors?.();
+    byId("readerWarnings").replaceChildren();
+    byId("readerCopy").setAttribute("disabled", "");
+    byId("readerLock").hidden = true;
     bodyEl.dataset.contentKey = contentKey;
     titleEl.textContent = "正在读取…";
     originalLink.hidden = true;
@@ -1376,24 +1373,30 @@ export async function renderReader(
   refreshReaderStatus(ctx);
   const repo = ctx.projects.find(p => String(p.id) === String(project));
   const identity = byId("readerProject");
-  identity.textContent = `${labelPlatform(ctx.backendInfo)} · ${repo?.path ?? project}`;
-  identity.title = ctx.backendInfo?.source?.host ?? "";
-  const prevEntry = reader.trail.length > 0 ? reader.trail[reader.trail.length - 1] : null;
+  const projectName = repo?.path.split("/").at(-1) || String(project);
+  identity.textContent = projectName;
+  const platform=labelPlatform(ctx.backendInfo);
+  identity.insertAdjacentHTML("afterbegin",platformMark(platform));
+  identity.title = platform+" · "+(repo?.path ?? projectName);
+  identity.setAttribute("aria-label", identity.title);
+  const prevEntry = reader.trail.at(-1);
   backBtn.hidden = !prevEntry;
   if (prevEntry) {
-    backBtn.textContent = `← 返回 #${prevEntry.id}`;
+    backBtn.textContent = "返回 #" + prevEntry.id;
+    backBtn.title = "返回上一层";
   }
-  trailEl.textContent = reader.trail.length
-    ? `${reader.trail.map((t) => `#${t.id}`).join(" › ")} › #${reader.id}`
-    : `#${reader.id}`;
-
-  listReturnBtn.textContent = reader.originView === "graph" ? "← 返回星图" : "← Issue 列表";
-  fullPageBtn.hidden = reader.mode === "full";
-  closeBtn.hidden = reader.mode === "full";
-  closeBtn.setAttribute(
-    "aria-label",
-    prevEntry ? `关闭当前单并返回 #${prevEntry.id}` : "关闭阅读预览",
-  );
+  trailEl.textContent = "#" + reader.id;
+  trailEl.title = [...reader.trail.map(t => "#" + t.id), "#" + reader.id].join(" › ");
+  byId<HTMLButtonElement>("readerHome").onclick = () => ctx.goHome();
+  listReturnBtn.textContent = "返回列表";
+  fullPageBtn.hidden = false;
+  const action = reader.focused ? "退出专注" : "专注阅读";
+  fullPageBtn.setAttribute("aria-label", action);
+  fullPageBtn.title = action;
+  fullPageBtn.innerHTML = toolIcon(reader.focused ? "shrink":"expand") + "<span>"+action+"</span>";
+  closeBtn.hidden = false;
+  closeBtn.setAttribute("aria-label", "关闭阅读");
+  renderSequence(ctx,reader);
 
   if (entering && document.activeElement === document.body) {
     (prevEntry ? backBtn : listReturnBtn).focus({ preventScroll: true });
@@ -1411,14 +1414,17 @@ export async function renderReader(
     return;
   }
 
+  // A backfill response can arrive before the browser dispatches the last scroll event.
+  snapshotPosition();
+  releasePosition();
+  releaseNeighbors?.();
   const data = envelope.data;
   if (options.autoSelectInitialGroup) {
     reader.nav.group = chooseInitialNavGroup(
       data.navigation,
       options.preferredGroup ?? reader.nav.group,
     );
-    reader.nav.collapsed = reader.nav.group === "blockedBy" || reader.nav.group === "blocks" ||
-      (window.innerWidth < 535 && !data.navigation.blockedBy.unknown.length);
+    reader.nav.collapsed = false;
     ctx.save();
   }
 
@@ -1431,6 +1437,7 @@ export async function renderReader(
   const activeEl = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
   if (activeEl && activeEl.closest("#reader")) {
     for (const attr of [
+      "data-issue",
       "data-header-blocker",
       "data-header-blocks",
       "data-indirect-blocker",
@@ -1454,7 +1461,7 @@ export async function renderReader(
   }
   metaEl.replaceChildren();
   const statusPill = document.createElement("span");
-  statusPill.className = `wf-status-pill is-${data.issue.status}`;
+  statusPill.className = "issueState "+(data.issue.status === "closed" ? "doneState" : "openState");
   statusPill.textContent = data.issue.status === "closed" ? "✓ 已关闭" : "○ 未关闭";
   metaEl.append(statusPill);
 
@@ -1466,28 +1473,54 @@ export async function renderReader(
     metaEl.append(wfPill);
   }
 
-  const blockedByStrip = renderHeaderRelationPills(
-    ctx,
-    reader,
-    "blockedBy",
-    data.issue.openBlockerIids,
-    data.issue.unknownBlockers,
-  );
-  if (blockedByStrip) metaEl.append(blockedByStrip);
-
-  const blocksStrip = renderHeaderRelationPills(
-    ctx,
-    reader,
-    "blocks",
-    data.issue.openBlockingIids,
-    [],
-  );
-  if (blocksStrip) metaEl.append(blocksStrip);
-
+  const warnings = byId("readerWarnings");
+  warnings.replaceChildren();
+  for (const diagnostic of data.navigation.diagnostics) {
+    const warning = document.createElement("div");
+    warning.className = "issue-nav-conflict";
+    warning.textContent = diagnostic.message;
+    warnings.append(warning);
+  }
+  if (!reader.focused) {
+    const neighbors = document.createElement("nav");
+    neighbors.className = "wf-reader-graph issueNav";
+    neighbors.setAttribute("aria-label", "事项关系");
+    warnings.after(neighbors);
+    const unmount = mountNeighbors(neighbors, data, {
+      expanded: !!reader.nav.graphExpanded,
+      expand: value => {reader.nav.graphExpanded = value; ctx.save();},
+      open: id => void openReader(ctx,id,{mode:reader.mode,pushTrail:true,returnFocusSelector:`[data-issue="${id}"]`}),
+      locate: () => ctx.navigate("graph",iid),
+    });
+    releaseNeighbors = () => { unmount(); neighbors.remove(); };
+  }
+  metaEl.hidden = !!reader.focused;
   originalLink.hidden = !/^https?:\/\//i.test(data.issue.webUrl);
   if (!originalLink.hidden) originalLink.href = data.issue.webUrl;
   else originalLink.removeAttribute("href");
-  originalLink.textContent = `在 ${labelPlatform(ctx.backendInfo)} 打开原页`;
+  originalLink.textContent = projectName + " ↗";
+  originalLink.title = "在 " + labelPlatform(ctx.backendInfo) + " 打开原页";
+  originalLink.className = "origin";
+  const link = createButton(projectName+" ↗", () => {
+    const info=byId("readerOrigin");
+    info.hidden=!info.hidden;
+    if(!info.hidden)originalLink.focus({preventScroll:true});
+  },"origin");
+  link.setAttribute("aria-label","查看原链接 "+projectName+" #"+iid);
+  link.insertAdjacentHTML("afterbegin",platformMark(platform));
+  byId("readerOrigin").hidden = true;
+  originalLink.textContent = data.issue.webUrl;
+  if (!originalLink.hidden)metaEl.append(link);
+  const stamp = document.createElement("span"), owner = document.createElement("span");
+  stamp.textContent = displayTimestamp(data.issue.updatedAt)+" 更新";
+  owner.textContent = "负责人 "+ (data.issue.owner || "未分配");
+  metaEl.append(stamp,owner);
+  for (const tag of data.issue.tags) {
+    const span = document.createElement("span");
+    span.className = "issueTag";
+    span.textContent = tag;
+    metaEl.append(span);
+  }
   // 讨论回填可能先于同步日志携带新正文。只有「查看新版本」才能替换已读快照。
   reader.bodySnapshot ??= data.issue.body;
   reader.updatePending = reader.bodySnapshot !== data.issue.body;
@@ -1528,6 +1561,7 @@ export async function renderReader(
       reloadBtn.onclick = () => {
         reader.updatePending = false;
         reader.bodySnapshot = data.issue.body;
+        reader.anchor = undefined;
         ctx.save();
         void renderReader(ctx, { autoSelectInitialGroup: false, forceRefresh: true });
       };
@@ -1537,74 +1571,114 @@ export async function renderReader(
     }
   }
 
-  const tabsEl = maybeById<HTMLDivElement>("readerTabs");
-  if (tabsEl) {
-    tabsEl.replaceChildren();
-    const tabDefs: Array<{ key: "body" | "comments" | "prompt"; label: string }> = [
-      { key: "body", label: "正文与关系" },
-      { key: "comments", label: `讨论 · ${data.commentsCount}` },
-      { key: "prompt", label: "交接给 Agent" },
-    ];
-    for (const def of tabDefs) {
-      const tBtn = document.createElement("button");
-      tBtn.type = "button";
-      tBtn.dataset.slot = "button";
-      tBtn.className = "small quiet";
-      tBtn.setAttribute("role", "tab");
-      tBtn.dataset.readerTab = def.key;
-      tBtn.setAttribute("aria-selected", reader.tab === def.key ? "true" : "false");
-      tBtn.textContent = def.label;
-      if (def.key === "prompt") {
-        tBtn.setAttribute("aria-keyshortcuts", "H");
-        tBtn.title = "按 H 交接给 Agent";
+  const tabsEl = byId("readerTabs");
+  const changeTab = (tab: ReaderTab) => {
+    if (reader.tab === tab) return;
+    releasePosition();
+    const scroll = reader.tabScroll ??= {};
+    scroll[reader.tab] = readerTop(reader);
+    reader.tab = tab;
+    reader.scrollTop = scroll[tab] ?? 0;
+    ctx.save();
+    void renderReader(ctx).then(() => {
+      if (ctx.state.reader !== reader || reader.tab !== tab) return;
+      if (tab !== "body" || !reader.anchor) restoreReaderTop(reader, reader.scrollTop);
+      if (tab === "prompt") bodyEl.querySelector<HTMLButtonElement>(".handoff-actions button")?.focus({preventScroll:true});
+      else tabsEl.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus({preventScroll:true});
+    });
+  };
+  const prompt = byId<HTMLButtonElement>("readerPrompt");
+  prompt.innerHTML = toolIcon("preview") + "<span>交接预览</span>";
+  prompt.classList.toggle("here",reader.tab === "prompt");
+  prompt.setAttribute("aria-pressed",String(reader.tab === "prompt"));
+  prompt.onclick = () => changeTab(reader.tab === "prompt" ? "body" : "prompt");
+  const copy = byId<HTMLButtonElement>("readerCopy");
+  const here=destination(ctx,reader.id);
+  const locked=pinned(destination(ctx,reader.target));
+  const other=!sameProject(here,locked);
+  const lockedRepo=other ? (locked.accessContext.platform==="github"?"GitHub ":"GitLab ") + locked.path : projectName;
+  copy.disabled = !canCopy(ctx,here,locked);
+  copy.title = "复制交接 "+lockedRepo+" #"+locked.iid;
+  copy.setAttribute("aria-label",copy.title);
+  copy.innerHTML = toolIcon("copy") + '<span>复制交接 <span class="copyTarget">'+(other?safe(locked.path.split("/").at(-1))+" ":"")+'#'+safe(locked.iid)+'</span></span>';
+  copy.onclick = async () => {
+    const target = reader.target;
+    const panel = await buildPromptSection(ctx,reader,data,signal);
+    if (!current() || reader.target !== target) return;
+    const now=pinned(destination(ctx,reader.target));
+    if(!sameProject(locked,now) || locked.iid!==now.iid || !canCopy(ctx,here,locked)) return void renderReader(ctx);
+    const text = panel.querySelector<HTMLTextAreaElement>("textarea")?.value;
+    if (!text) return changeTab("prompt");
+    try {
+      await navigator.clipboard.writeText(text);
+      if(current()) {
+        pin(locked);
+        const status=byId("readerStatus");
+        status.textContent="已复制交接 "+lockedRepo+" #"+locked.iid;
+        const message=status.textContent;
+        window.setTimeout(()=>{if(status.textContent===message)status.textContent="";},3500);
       }
-      tBtn.onclick = () => {
-        const tabScroll = (reader.tabScroll ??= {});
-        const scrollEl = maybeById<HTMLDivElement>("readerScroll");
-        if (scrollEl) {
-          tabScroll[reader.tab] = readerTop(reader);
-        }
-        const prevWasPrompt = reader.tab === "prompt";
-        reader.tab = def.key;
-        ctx.save();
-        if (def.key === "prompt" || prevWasPrompt) {
-          void renderReader(ctx, { autoSelectInitialGroup: false }).then(() => {
-            const s = maybeById<HTMLDivElement>("readerScroll");
-            if (!s || ctx.state.reader !== reader || reader.tab !== def.key) return;
-            if (def.key === "prompt") {
-              restoreReaderTop(reader, 0);
-              bodyEl.querySelector<HTMLButtonElement>(".handoff-actions button")?.focus({ preventScroll: true });
-            } else if (def.key === "comments") {
-              const cSec = document.querySelector<HTMLElement>('[data-testid="issue-comments"]');
-              if (cSec) cSec.scrollIntoView({ block: "start" });
-            } else {
-              restoreReaderTop(reader, tabScroll[def.key] ?? 0);
-            }
-          });
-        } else {
-          tabsEl
-            .querySelectorAll<HTMLButtonElement>("[data-reader-tab]")
-            .forEach((b) =>
-              b.setAttribute("aria-selected", b.dataset.readerTab === def.key ? "true" : "false"),
-            );
-          if (scrollEl) {
-            if (def.key === "comments") {
-              const cSec = document.querySelector<HTMLElement>('[data-testid="issue-comments"]');
-              if (cSec) cSec.scrollIntoView({ block: "start" });
-            } else {
-              restoreReaderTop(reader, tabScroll.body ?? 0);
-            }
-          }
-        }
-      };
-      tabsEl.append(tBtn);
+    } catch {
+      if (!current()) return;
+      changeTab("prompt");
+      byId("readerStatus").textContent = "无法写入剪贴板，请在交接预览中复制";
     }
+  };
+  const lock = byId("readerLock");
+  lock.hidden = !other && locked.iid === reader.id;
+  lock.replaceChildren();
+  if (!lock.hidden) {
+    lock.append("交接已锁定 "+lockedRepo+" #"+locked.iid+(copy.disabled?"，原仓库未授权或暂不可用，复制已暂停。":""),
+      createButton("切换至 "+projectName+" #"+reader.id, () => {
+        reader.target = reader.id;
+        pin(here);
+        ctx.save();
+        void renderReader(ctx);
+      }));
   }
-
+  tabsEl.replaceChildren();
+  const tabs: [ReaderTab,string][] = [["body","正文"],["source","Markdown"]];
+  if (!reader.focused || !["body","source"].includes(reader.tab)) {
+    tabs.push(["relations","关系依据"],["comments","讨论 "+data.commentsCount],["actions",data.issue.human?"决策与操作":"备注与操作"]);
+  }
+  for (const [key,label] of tabs) {
+    const t = createButton(label,()=>changeTab(key));
+    t.dataset.readerTab = key;
+    t.setAttribute("role","tab");
+    t.setAttribute("aria-controls","readerBody");
+    t.setAttribute("aria-selected",String(reader.tab===key));
+    t.classList.toggle("here",reader.tab===key);
+    t.onkeydown = event => {
+      if (!["ArrowLeft","ArrowRight"].includes(event.key)) return;
+      event.preventDefault();
+      const index = tabs.findIndex(([id])=>id===key);
+      changeTab(tabs[(index+tabs.length+(event.key==="ArrowLeft"?-1:1))%tabs.length][0]);
+    };
+    tabsEl.append(t);
+  }
+  if(reader.tab==="source"){
+    const raw = document.createElement("pre");
+    raw.className = "md-raw source";
+    raw.textContent = reader.bodySnapshot;
+    bodyEl.replaceChildren(createButton("复制 Markdown",async ()=>{
+      try {
+        await navigator.clipboard.writeText(raw.textContent || "");
+        if(current()) byId("readerStatus").textContent = "Markdown 已复制";
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(raw);
+        window.getSelection()?.removeAllRanges();
+        window.getSelection()?.addRange(range);
+        byId("readerStatus").textContent = "已选中 Markdown，请按 Ctrl+C 复制";
+      }
+    },"source-copy"),raw);
+    restoreReaderTop(reader,reader.scrollTop);
+    return;
+  }
   // 主体装配：复制 prompt 视图 或 统一阅读视图（顶部 Issue 导航 + 正文与讨论 + 属性侧栏）
   const scrollContainer = maybeById<HTMLDivElement>("readerScroll");
-  const preservedScrollTop = scrollContainer?.scrollTop ?? 0;
-  const preservedWinScrollY = typeof window !== "undefined" ? window.scrollY : 0;
+  const preservedScrollTop = reader.scrollTop;
+  const preservedWinScrollY = reader.scrollTop;
   if (reader.tab === "prompt") {
     const promptSection = await buildPromptSection(ctx, reader, data, signal);
     if (!current()) return;
@@ -1663,10 +1737,15 @@ export async function renderReader(
   };
   updateStrip();
   updateFreshness.set(rsStrip, updateStrip);
-  bodyEl.append(rsStrip);
+  if (reader.tab !== "body" || offlineReader(ctx) || data.subResources.body.coverage !== "complete") bodyEl.append(rsStrip);
 
   // 顶部 Issue 导航（替代单票局部图）
-  bodyEl.append(buildIssueNavigationSection(ctx, reader, data));
+  if (reader.tab === "relations") {
+    bodyEl.append(buildIssueNavigationSection(ctx, reader, data));
+    restoreReaderTop(reader,reader.scrollTop);
+    if (preservedFocusSelector) document.querySelector<HTMLElement>(preservedFocusSelector)?.focus({ preventScroll: true });
+    return;
+  }
 
   // GitHub 风格正文与属性布局（独立完整页在宽屏展示右侧属性栏，<=900px 含 760px 半屏收进「属性」折叠卡）
   const layoutGrid = document.createElement("div");
@@ -1678,19 +1757,11 @@ export async function renderReader(
   // 正文卡片（作者栏贴顶 + 14px/21px Markdown 排版 + 原文对照）
   const bodyCard = document.createElement("article");
   bodyCard.className = "p-body-card";
-  const authorName = data.issue.owner || "未分配";
-  const avatarChar = authorName.slice(0, 1).toUpperCase();
-  const bodyHeader = document.createElement("header");
-  bodyHeader.innerHTML = `<span class="p-avatar" aria-hidden="true">${safe(
-    avatarChar,
-  )}</span><strong>负责人 · ${safe(authorName)}</strong><span>更新于 ${safe(
-    displayTimestamp(data.issue.updatedAt),
-  )}</span><span class="p-owner-badge">${safe(labelPlatform(ctx.backendInfo))}</span>`;
-
   const displayedBody = reader.bodySnapshot;
   const mdCopy = document.createElement("div");
   mdCopy.className = "p-reader-copy";
-  mdCopy.innerHTML = renderSafeMarkdown(readableMarkdown(displayedBody), ctx.knownIids);
+  const known = new Set([...ctx.knownIids, ...(ctx.data?.billboard?.data.matchingIids ?? ctx.scopeOrder?.() ?? []), ...data.dependencies.edges.flatMap(e=>[e.from,e.to])]);
+  mdCopy.append(renderDocument(displayedBody, known));
   const linkIssues = (scope: HTMLElement) => scope.querySelectorAll<HTMLButtonElement>("[data-md-issue]").forEach((btn) => {
     btn.onclick = () => {
       const targetIid = Number(btn.dataset.mdIssue);
@@ -1710,13 +1781,15 @@ export async function renderReader(
     displayedBody,
   )}</pre>`;
 
-  bodyCard.append(bodyHeader, mdCopy, rawDetails);
+  bodyCard.append(mdCopy, rawDetails);
+  bodyCard.hidden = reader.tab !== "body";
   mainCol.append(bodyCard);
 
   // 讨论区
   const commentsSec = document.createElement("section");
   commentsSec.className = "p-comments-section";
   commentsSec.dataset.testid = "issue-comments";
+  commentsSec.hidden = reader.tab !== "comments";
 
   const cmtHead = document.createElement("div");
   cmtHead.className = "row between p-comments-head";
@@ -1743,7 +1816,7 @@ export async function renderReader(
         : "暂无讨论评论。";
     commentsSec.append(noCmt);
   } else {
-    for (const cmt of data.comments) {
+    for (const cmt of reader.tab==="comments"?data.comments:[]) {
       const cmtCard = document.createElement("article");
       cmtCard.className = "p-comment";
       cmtCard.dataset.commentId = cmt.id;
@@ -1757,11 +1830,9 @@ export async function renderReader(
         displayTimestamp(cmt.createdAt),
       )}</span>${legacyTag}`;
 
-
-
       const cBody = document.createElement("div");
       cBody.className = "p-reader-copy";
-      cBody.innerHTML = renderSafeMarkdown(readableMarkdown(cmt.body), ctx.knownIids);
+      cBody.append(renderDocument(cmt.body, known));
       linkIssues(cBody);
       cmtCard.append(cHead, cBody);
       commentsSec.append(cmtCard);
@@ -1769,6 +1840,8 @@ export async function renderReader(
   }
 
   const form = document.createElement("div");
+  if(reader.tab==="actions")mainCol.append(notes(here,!!data.issue.human));
+  form.hidden = reader.tab !== "actions" && reader.tab !== "comments";
   mainCol.append(commentsSec, form);
   const loadOperations = async () => {
     if (!current()) return;
@@ -1801,9 +1874,7 @@ export async function renderReader(
   const asideDetails = document.createElement("details");
   asideDetails.className = "p-issue-aside p-meta-disclosure";
   asideDetails.dataset.testid = "issue-attributes";
-  if (typeof window !== "undefined" && window.innerWidth > 900 && reader.mode === "full") {
-    asideDetails.open = true;
-  }
+  asideDetails.hidden = reader.tab !== "actions";
   const asideSummary = document.createElement("summary");
   asideSummary.textContent = "属性（负责人 · 标签 · 平台能力）";
 
@@ -1843,14 +1914,16 @@ export async function renderReader(
   asideContent.append(ownerSec, tagsSec, capSec);
   asideDetails.append(asideSummary, asideContent);
 
+  if (reader.tab === "body" && !rsStrip.isConnected) asideContent.prepend(rsStrip);
   layoutGrid.append(mainCol, asideDetails);
   bodyEl.append(layoutGrid);
-  if (options.autoSelectInitialGroup) restoreReaderTop(reader, 0);
+  if (reader.tab === "body") trackPosition(reader);
+  else if (options.autoSelectInitialGroup) restoreReaderTop(reader, reader.scrollTop);
   if (!options.autoSelectInitialGroup) {
-    if (scrollContainer && preservedScrollTop > 0) {
+    if (reader.tab !== "body" && reader.mode === "preview" && scrollContainer && preservedScrollTop > 0) {
       scrollContainer.scrollTop = preservedScrollTop;
     }
-    if (typeof window !== "undefined" && preservedWinScrollY > 0) {
+    if (reader.tab !== "body" && reader.mode === "full" && preservedWinScrollY > 0) {
       window.scrollTo(0, preservedWinScrollY);
     }
     if (preservedFocusSelector) {

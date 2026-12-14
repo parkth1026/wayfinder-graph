@@ -49,8 +49,9 @@ export function defaultState(): AppState {
 }
 
 export function buildSharedFilterParams(state: AppState, filters: Filters = state.filters): SharedIssueFilterInput {
+  const label = state.query.trim().match(/^(?:tag|label):(.+)$/i)?.[1]?.trim();
   return {
-    q: state.query.trim() || undefined,
+    q: label ? undefined : state.query.trim() || undefined,
     type: filters.type,
     map: filters.map,
     sort: filters.sort,
@@ -58,7 +59,7 @@ export function buildSharedFilterParams(state: AppState, filters: Filters = stat
     scope: filters.scope,
     action: filters.action,
     status: filters.state,
-    tags: filters.tags.length > 0 ? [...filters.tags] : undefined,
+    tags: label ? [...new Set([...filters.tags,label])] : filters.tags.length > 0 ? [...filters.tags] : undefined,
     tagMatch: filters.tagMatch,
     untagged: filters.untagged || undefined,
     workflow: filters.workflow !== "all" ? filters.workflow : null,

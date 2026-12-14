@@ -13,8 +13,12 @@ async function graph(t, project, { width = 760, priority = false, githubFixture 
   const page = await browser.newPage({ viewport: { width, height: 850 }, serviceWorkers: "block" });
   page.setDefaultTimeout(5000);
   const base = project === 2390 ? review.glBase : review.ghBase;
-  await page.goto(base + "/?project=" + project + (priority ? "" : "&view=graph"));
-  if (priority) await page.locator(".board-focus").first().click();
+  await page.goto(base + "/?project=" + project + (priority ? "&view=billboard" : "&view=graph"));
+  if (priority) {
+    await page.locator(".project-overview > summary").click();
+    await page.locator(".board-focus").first().click();
+  }
+  await page.getByRole("button", { name:"项目全景" }).click();
   await page.waitForSelector("#starSky");
   const shot = async name => {
     if (process.env.GRAPH_RESULTS) await page.screenshot({ path: join(process.env.GRAPH_RESULTS, name + ".png") });
@@ -32,7 +36,8 @@ async function focusPath(page, iid) {
 async function verifyReader(page, project, iid) {
   const reader = page.locator("#reader[open]");
   await reader.locator(".p-body-card").waitFor();
-  assert.equal(await reader.locator("#readerProject").innerText(), project);
+  assert.equal(await reader.locator("#readerProject").getAttribute("aria-label"), project);
+  assert.equal(await reader.locator("#readerProject").textContent(), project.split("/").at(-1));
   assert.equal(await reader.locator(".reader-title-iid").innerText(), "#" + iid);
 }
 
@@ -204,6 +209,7 @@ test("Project nodes identify issues by title and every drawn edge avoids unrelat
 
 test("Zoomed-out project keeps every hit reachable by keyboard with visible focus", async t => {
   const { page, shot } = await graph(t, 1001, {width:375});
+  await page.getByRole("button", {name:"展开共享筛选"}).click();
   await page.click('[data-filter-status="all"]');
   await page.waitForSelector(".star-card");
   await page.click('[data-star-mode="issues"]');

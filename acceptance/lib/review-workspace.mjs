@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { startMockPlatformServer } from "./write-upstream.mjs";
 import { join } from "node:path";
 import { listIssueFixtures, loadIssueFixture } from "../../fixtures/index.mjs";
 import { Backend } from "../../server/lib/api.ts";
+import { HubServer } from "../../hub/lib/server.ts";
+import { PRODUCT_VERSION } from "../../server/lib/product.ts";
+import { registerBackendEntry, writeHubRuntime } from "../../server/lib/registry.ts";
 import { buildDomainGraph, fromFixtureDataset, queryBillboard } from "../../server/domain/kernel.ts";
 
 const WEB_ROOT = join(process.cwd(), "web");
@@ -13,7 +17,7 @@ assert.ok(
   "web/types.js must not exist (shared/types.ts & web-src/types.ts must erase to zero runtime JS)",
 );
 
-function seedStoreFromDomainInput(store, domainInput) {
+export function seedStoreFromDomainInput(store, domainInput) {
   const github = domainInput.platform === "github";
   const incoming = github ? "blocked_by" : "is_blocked_by";
   store.data.syncCount = 1;
@@ -187,24 +191,44 @@ export const workflowConflictInput = {
   })),
 };
 
-export async function startReviewWorkspace({ isolatedWriteTest = true, upstream = {}, githubFixture = ghFixture } = {}) {
+export async function startReviewWorkspace({ hub = false, isolatedWriteTest = true, upstream = {}, githubFixture = ghFixture } = {}) {
+  assert.notEqual(process.env.WAYFINDER_CLI_READS, "1", "隔离工作区仅使用本机模拟平台");
   const tmp = join(process.cwd(), "data", "tmp");
   mkdirSync(tmp, {recursive:true});
-  const tmpGhDir = mkdtempSync(join(tmp, "wf-u2-gh-"));
-  const tmpGlDir = mkdtempSync(join(tmp, "wf-u2-gl-"));
+  const dataRoot = hub ? mkdtempSync(join(tmp, "wf-review-")) : null;
+  const dirs = dataRoot ? join(dataRoot, "identities") : tmp;
+  mkdirSync(dirs, { recursive: true });
+  const tmpGhDir = mkdtempSync(join(dirs, "wf-u2-gh-"));
+  const tmpGlDir = mkdtempSync(join(dirs, "wf-u2-gl-"));
+  let hubServer = null;
+  let hubBase = null;
   let ghMock = null;
   let glMock = null;
   let ghBackend = null;
   let glBackend = null;
   async function close() {
+    hubServer?.stop();
     ghBackend?.stop();
     glBackend?.stop();
     if (ghMock) await new Promise((r) => ghMock.close(r));
     if (glMock) await new Promise((r) => glMock.close(r));
-    rmSync(tmpGhDir, { recursive: true, force: true });
-    rmSync(tmpGlDir, { recursive: true, force: true });
+    for (const dir of dataRoot ? [dataRoot] : [tmpGhDir, tmpGlDir])
+      rmSync(dir, { recursive: true, force: true });
   }
   try {
+    if (dataRoot) {
+      hubServer = new HubServer({
+        fixedConnections: true, dataRoot, packageRoot: process.cwd(),
+        serverEntry: join(process.cwd(), "server", "index.ts"),
+        webRoot: join(process.cwd(), "hub", "web"), productVersion: PRODUCT_VERSION,
+        log(level, message) { if (level === "error") console.error(message); },
+      });
+      const { port } = await hubServer.bind();
+      writeHubRuntime(dataRoot, {
+        port, pid: process.pid, productVersion: PRODUCT_VERSION, startedAt: new Date().toISOString(),
+      });
+      hubBase = "http://127.0.0.1:" + port;
+    }
     function project(id, platform, path, origin) {
       return {
         id, path, name: path.split("/").at(-1), webUrl: origin + "/" + path, platform,
@@ -243,6 +267,7 @@ export async function startReviewWorkspace({ isolatedWriteTest = true, upstream 
       portOverride: 0,
       config: {
         backendId: "u2-gh-binding",
+        trustProxy: hub ? { proxyToken: randomBytes(32).toString("base64url") } : undefined,
         source: {
           platform: "github",
           baseUrl: `http://127.0.0.1:${ghMockPort}`,
@@ -259,6 +284,7 @@ export async function startReviewWorkspace({ isolatedWriteTest = true, upstream 
       portOverride: 0,
       config: {
         backendId: "u2-gl-binding",
+        trustProxy: hub ? { proxyToken: randomBytes(32).toString("base64url") } : undefined,
         source: {
           platform: "gitlab",
           baseUrl: `http://127.0.0.1:${glMockPort}`,
@@ -277,6 +303,19 @@ export async function startReviewWorkspace({ isolatedWriteTest = true, upstream 
     const glPort = glBackend.server.address().port;
     const ghBase = `http://127.0.0.1:${ghPort}`;
     const glBase = `http://127.0.0.1:${glPort}`;
+    if (dataRoot) {
+      for (const backend of [ghBackend, glBackend]) {
+        assert.ok(backend.identity && !backend.authError, "隔离连接未通过本机身份核对");
+        const { username, id } = backend.identity;
+        await registerBackendEntry(dataRoot, {
+          candidateKey: backend.backendId, backendId: backend.backendId, platform: backend.platform,
+          host: backend.currentAccessContext().host, account: username,
+          identityId: String(id), identityUsername: username, pid: process.pid, port: backend.port,
+          dataDir: backend.dataDir, packageDir: process.cwd(), productVersion: PRODUCT_VERSION,
+          createdAt: new Date().toISOString(),
+        });
+      }
+    }
 
     function reset(round = 1) {
       ghBackend.authGeneration = round;
@@ -286,7 +325,9 @@ export async function startReviewWorkspace({ isolatedWriteTest = true, upstream 
       seedStoreFromDomainInput(glBackend.store("2390"), glDomainInput);
     }
     reset();
-    return { ghBackend, glBackend, ghBase, glBase, ghMock, glMock, reset, close };
+    const ghEntry = hubBase ? hubBase + "/c/" + ghBackend.backendId + "/" : ghBase + "/";
+    const glEntry = hubBase ? hubBase + "/c/" + glBackend.backendId + "/" : glBase + "/";
+    return { ghBackend, glBackend, ghBase, glBase, ghMock, glMock, reset, close, hubBase, ghEntry, glEntry };
   } catch (error) {
     await close();
     throw error;

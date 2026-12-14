@@ -34,7 +34,7 @@ test("a closed preview cannot overwrite a newer Issue when reopened", async t =>
     await release.promise;
     await route.fulfill({ response });
   }, { times: 1 });
-  await page.goto(workspace.ghBase + "/?project=1002");
+  await page.goto(workspace.ghBase + "/?project=1002&view=billboard");
   const row = page.locator('[data-row-open="171"]');
   const title = page.locator("#reader[open] .reader-title-text");
   const close = async () => {

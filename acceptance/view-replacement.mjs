@@ -21,7 +21,7 @@ async function open(t, replaceGraph = false) {
   const replace = route => route.fulfill({ contentType: "text/javascript", body });
   await page.route("**/billboard.js", replace);
   if (replaceGraph) await page.route("**/graph.js", replace);
-  await page.goto(workspace.ghBase + "/?project=1001");
+  await page.goto(workspace.ghBase + "/?project=1001&view=billboard");
   assert.deepEqual(errors, []);
   await page.waitForSelector("body[data-app-ready] #mainContent li button");
   return page;
@@ -42,6 +42,7 @@ test("a replacement Billboard owns keyboard entry, preview return and the locati
   assert.equal(await title.evaluate(el => el === document.activeElement), true);
   const path = page.getByRole("button", { name: "路径 141" });
   await path.press("Enter");
+  await page.getByRole("button", { name: "项目全景" }).press("Enter");
   await page.waitForSelector('.is-focus[data-iid="141"]:focus');
   await page.goBack();
   await path.waitFor();

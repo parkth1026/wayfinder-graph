@@ -1,3 +1,2 @@
-# 冻结尺子（.aes-workflow/grilling/*/3-contract/verify.mjs）按 sha256 校验工作区文件；
-# Windows 的系统级 core.autocrlf=true 会把检出文件转成 CRLF 而让校验失败，所以全仓固定 LF。
+# 固定全仓文本文件换行符为 LF，保证跨平台构建与 SHA-256 清单校验一致。
 * text=auto eol=lf

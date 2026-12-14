@@ -19,21 +19,24 @@ async function setup(t) {
 
 test("Billboard aligns hit totals with the other project counts on each line", async t => {
   const { page, ghBase, glBase } = await setup(t);
-  for (const url of [ghBase + "/?project=1001", glBase + "/?project=2390"]) {
+  for (const url of [ghBase + "/?project=1001&view=billboard", glBase + "/?project=2390&view=billboard"]) {
     await page.goto(url);
-    await page.waitForSelector(".project-overview #resultSummary");
+    await page.waitForSelector(".project-overview > summary");
+    await page.waitForSelector("#resultSummary");
+    await page.click(".project-overview > summary");
     for (const width of widths) {
       await page.setViewportSize({ width, height: 850 });
-      const counts = await page.locator(".project-overview > summary span").evaluateAll(items =>
-        items.map(item => {
+      const counts = await page.locator(".project-overview > summary > span, .board-action, #resultSummary").evaluateAll(items =>
+        items.filter(item => item.getClientRects().length).map(item => {
           const range = new Range();
           range.selectNodeContents(item);
-          const { x, y } = range.getBoundingClientRect();
-          return { x, y, text: item.innerText };
+          const { x, y, bottom } = range.getBoundingClientRect();
+          return { x, y, bottom, text: item.innerText };
         }));
-      assert.ok(counts.some(c => c.text.startsWith("命中")));
+      assert.ok(counts.some(c => /^\d+ \/ \d+ 项$/.test(c.text)));
+      assert.ok(counts.some(c => c.text.includes("受阻")));
       for (const [i, c] of counts.entries()) {
-        if (i && c.x > counts[i - 1].x) {
+        if (i && c.x > counts[i - 1].x && c.y < counts[i - 1].bottom) {
           assert.ok(Math.abs(c.y - counts[i - 1].y) < 1, JSON.stringify({ width, counts }));
         }
       }
@@ -61,8 +64,13 @@ test("Graph distinguishes context from matches by a dashed border with at least 
       await page.fill("#query", "#" + hit);
       await page.waitForSelector("#clearFiltersBtn:enabled");
       await page.getByRole("button", { name: "在星图中定位 #" + hit, exact: true }).click();
+      const panorama = page.getByRole("button", { name: "项目全景" });
+      await panorama.or(page.locator(".star-map-shell")).waitFor();
+      if (await panorama.isVisible()) await panorama.click();
       const peer = page.locator(`.atlas-issue[data-iid="${focus}"]`);
-      await peer.focus();
+      await peer.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      assert.ok(await peer.evaluate(e => e.matches(":focus")));
       let minContrast = Infinity;
       for (const hover of [false, true]) {
         if (hover) await peer.hover();
@@ -98,6 +106,7 @@ test("Reader keeps the entire comment field visible when tabbing and typing", as
     const expand = page.getByRole("button", { name: /展开 #171/ });
     if (await expand.isVisible()) await expand.click();
     await page.click('[data-row-open="161"]');
+    await page.getByRole("tab", { name: /^讨论/ }).click();
     const field = page.getByRole("textbox", { name: "给 #161 写评论" });
     await field.waitFor();
     await page.focus("#readerReturnList");

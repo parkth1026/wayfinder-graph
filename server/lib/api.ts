@@ -39,6 +39,8 @@ import type { Identity, Platform, ProjectRecord, SyncChanges, ApiErrorPayload } 
 import {
   buildAccessContextRef,
   executeBillboardQuery,
+  portfolioResourceState,
+  portfolioSnapshot,
   projectIssueUrl,
   projectQueries,
   executeIssueReaderQuery,
@@ -46,7 +48,7 @@ import {
   IssueSubresourceRefresher,
   toBoundaryApiError,
 } from "./query-service.ts";
-import { parseBodyBlockedBy, parseBodyPartOf } from "../domain/kernel.ts";
+import { parseBodyBlockedBy, parseBodyPartOf, parseSharedFilterInput } from "../domain/kernel.ts";
 import { CommandService } from "./command-service.ts";
 import { createRemoteWriter, restrictedWriteCapabilities } from "./remote-write.ts";
 import { normalizeLegacyNotes, sanitizeProjectDirName } from "./partition-store.ts";
@@ -883,6 +885,20 @@ export class Backend {
     if (this.authError) throw this.authError;
   }
 
+  private requirePortfolioAccess(request: IncomingMessage) {
+    this.requireToken();
+    let expected: unknown;
+    try {
+      expected = JSON.parse(decodeURIComponent(String(request.headers["x-wayfinder-access"])));
+    } catch {
+      throw errors.badRequest("多仓查询需要当前授权上下文");
+    }
+    this.checkExpectedAccess(expected);
+    const access = this.currentAccessContext();
+    if (!access.principalId) throw errors.authRequired(this.config.source.baseUrl);
+    return access;
+  }
+
   sendJson(response: ServerResponse, status: number, payload: unknown): void {
     if (status < 400 && response.req?.url?.startsWith("/api/") &&
         !response.req.url.startsWith("/api/auth/check") && currentUpstreamContext()?.etags !== this.etags)
@@ -1051,7 +1067,9 @@ export class Backend {
       throw new ApiError(403, "PERMISSION_DENIED", "只允许本机同源请求");
     }
     const projectRoute = path.match(/^\/api\/(?:v2\/)?projects\/([^/]+)/);
+    const portfolioRead = method === "GET" && request.headers["x-wayfinder-access"] !== undefined;
     if (projectRoute) {
+      if (portfolioRead) this.requirePortfolioAccess(request);
       if (this.authError) throw this.authError;
       const projectId = decodeURIComponent(projectRoute[1]);
       if (!/^\d+$/.test(projectId) || !this.findProject(projectId))
@@ -1278,6 +1296,25 @@ export class Backend {
           throw new ApiError(503, "SHUTDOWN_NOT_RECORDED", "无法保存停机请求，后端仍在运行。请稍后重试。", null, true);
         }
         return this.sendJson(response, 200, { ok: true, backendId: this.backendId, pid: process.pid });
+      }
+      if (path === "/api/v2/portfolio" && method === "GET") {
+        const accessContext = this.requirePortfolioAccess(request);
+        try {
+          const filters = parseSharedFilterInput({ status: "all", ...Object.fromEntries(url.searchParams) });
+          const projects = [];
+          for (const project of this.projects) {
+            if (!project.membership || project.platform !== this.platform || !/^\d+$/.test(String(project.id)) ||
+                project.issueAccess === "disabled" || project.issueAccess === "unavailable-or-unknown") continue;
+            const store = this.store(String(project.id));
+            if (store.data.syncState !== "forbidden")
+              projects.push(portfolioSnapshot(store, project, accessContext, filters));
+          }
+          return this.sendJson(response, 200, {
+            ...this.identityEcho(), contractVersion: "v2", accessContext, serviceEpoch: this.startedAt, projects,
+          });
+        } catch (err) {
+          throw toBoundaryApiError(err);
+        }
       }
       if (path === "/api/projects" && method === "GET") {
         if (this.authError) throw this.authError;
@@ -1631,10 +1668,14 @@ export class Backend {
         if (this.authError) throw this.authError;
         const store = this.store(projectId);
         const project = this.findProject(projectId);
+        if (portfolioRead) {
+          if (!project || project.platform !== this.platform || !portfolioResourceState(store, project).available)
+            throw errors.issueAccessDenied();
+        }
         const entry = store.issue(iid);
         if (!entry) throw errors.notFound(`#${iid} 不在当前快照；可能尚未同步或已删除`);
 
-        const refreshHandle = this.queueReaderRefresh(store, iid, url.searchParams.get("refresh"));
+        const refreshHandle = portfolioRead ? null : this.queueReaderRefresh(store, iid, url.searchParams.get("refresh"));
         const envelope = executeIssueReaderQuery({
           store,
           project,
@@ -2015,7 +2056,7 @@ export class Backend {
       nativeChildren,
       blockers: entry.blockers,
       relations,
-      sourceUrl: projectIssueUrl(project, entry.iid),
+      sourceUrl: projectIssueUrl(project, entry.iid, entry.webUrl),
       project: project
         ? { id: project.id, path: project.path, name: project.name, platform: this.platform }
         : null,

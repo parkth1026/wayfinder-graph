@@ -17,7 +17,7 @@ async function open(t, route = "", width = 760) {
   const page = await browser.newPage({ viewport: { width, height: 850 }, serviceWorkers: "block" });
   t.after(() => page.close());
   page.setDefaultTimeout(6000);
-  await page.goto(workspace.ghBase + "/?project=1001" + route);
+  await page.goto(workspace.ghBase + "/?project=1001" + (route || "&view=billboard"));
   await page.waitForSelector("body[data-app-ready] .record", { state: "attached" });
   return page;
 }
@@ -48,15 +48,16 @@ test("keyboard preview of a blocker keeps H and Escape in the reader", async t =
   await page.getByRole("button", { name: /^#141/ }).first().waitFor();
   await press("ArrowDown");
   await press("Enter");
-  const blocker = page.getByRole("dialog").getByRole("button", { name: "#126", exact: true }).first();
+  const blocker = page.getByRole("dialog").getByRole("button", { name: /^前置 #126 / }).first();
   await blocker.waitFor();
-  for (let i = 0; i < 4; i++) await press("Tab");
+  for (let i = 0; i < 10 && !await blocker.evaluate(el => el === document.activeElement); i++) await press("Tab");
   assert.equal(await blocker.evaluate(el => el === document.activeElement), true);
   await press("Enter");
   await page.locator(".reader-title-iid", { hasText: "#126" }).waitFor();
   assert.equal(await page.evaluate(() => document.activeElement.closest("#reader")?.id), "reader");
   await press("h");
-  await page.waitForSelector('[data-reader-tab="prompt"][aria-selected="true"]');
+  await page.waitForSelector('[data-reader-tab="prompt"][aria-pressed="true"]');
+  await page.waitForSelector('.prompt-text');
   await press("Escape");
   await page.locator(".reader-title-iid", { hasText: "#141" }).waitFor();
   await page.waitForSelector("#reader :focus");
@@ -67,8 +68,10 @@ test("keyboard preview of a blocker keeps H and Escape in the reader", async t =
 
 test("browser back and forward restore path trigger, active node and zoom", async t => {
   const page = await open(t);
-  const lead = page.getByRole("button", { name: /查看路径/ });
+  await page.click(".project-overview > summary");
+  const lead = page.locator(".board-focus");
   await lead.click();
+  await page.getByRole("button", { name: "项目全景" }).click();
   const node = page.locator('.star-node[data-iid="142"]');
   await node.waitFor();
   await page.mouse.move(375, 450);
@@ -85,7 +88,7 @@ test("browser back and forward restore path trigger, active node and zoom", asyn
   assert.equal(await camera(), before);
   await page.keyboard.press("Enter");
   await page.waitForSelector("#reader[open] .reader-title-iid");
-  await page.click("#readerReturnList");
+  await page.getByRole("button", {name:"关闭阅读",exact:true}).click();
   assert.equal(await node.evaluate(el => el === document.activeElement), true);
   assert.equal(await camera(), before);
   await page.reload();
@@ -120,7 +123,9 @@ test("equivalent filters retain mounted rows while changed filters and explicit 
 
 test("when the selected node is off screen, history keeps the pan and focuses the keyboard controls", async t => {
   const page = await open(t);
-  await page.getByRole("button", { name: /查看路径/ }).click();
+  await page.click(".project-overview > summary");
+  await page.click(".board-focus");
+  await page.getByRole("button", { name: "项目全景" }).click();
   const node = page.locator('.star-node[data-iid="142"]');
   await node.waitFor();
   for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowRight");
@@ -139,6 +144,7 @@ test("when the selected node is off screen, history keeps the pan and focuses th
 test("saving a draft refreshes the open issue and explicit sync reaches the project", async t => {
   const page = await open(t, "&show=141");
   const title = await page.innerText("#reader[open] .reader-title-text");
+  await page.getByRole("tab", { name: /^讨论/ }).click();
   await page.fill("#newCommentBody", title);
   const board = page.waitForResponse("**/projects/1001/billboard?*");
   const issue = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/projects/1001/issues/141"));

@@ -461,9 +461,12 @@ export interface QueryEnvelope<T> {
 export type DecisionView = "ready" | "impact" | "human" | "recent" | "cycle" | "uncertain" | "blocked";
 
 export interface SharedIssueFilterInput {
+  aiReady?: boolean;
+  risk?: boolean;
   focus?: number;
   rows?: "first" | "flat" | number[];
   compact?: boolean;
+  analysis?: boolean;
   type?: string;
   map?: string;
   blocked?: string;
@@ -497,6 +500,7 @@ export interface NormalizedSharedFilter {
 
 export interface BillboardNodeDto {
   decision?: {
+    relationsIncomplete?: boolean;
     impact: number;
     cycle: boolean;
     uncertain: boolean;
@@ -574,10 +578,48 @@ export interface BillboardQueryData {
   diagnostics: RelationConflictDiagnostic[];
 }
 
-export interface StarMapNodeDto {
+export interface PortfolioSnapshot extends Pick<BillboardQueryData,
+  "nodes" | "matchingIids" | "rootIids" | "availableTags" | "availableWorkflows" | "totalCount"> {
+  projectId: string;
+  path: string;
+  name: string;
+  platform: Platform;
+  overview: NonNullable<BillboardQueryData["overview"]>;
+  available: boolean;
+  truncated: boolean;
+  aiReady: number;
+  atRisk: number;
+  syncedAt: string | null;
+  revision: number;
+  commitSerial: number;
+  resourceState: ResourceState;
+}
+
+export interface PortfolioResponse {
+  contractVersion: "v2";
+  backendId: string;
+  platform: Platform;
+  identityId: string;
+  accessContext: AccessContextRef;
+  serviceEpoch: number;
+  projects: PortfolioSnapshot[];
+}
+
+export interface IssueDecisionFields {
+  ready?: boolean;
+  human?: boolean;
+  uncertain?: boolean;
+  cycle?: boolean;
+  impact?: number;
+  progress?: NonNullable<BillboardNodeDto["decision"]>["progress"];
+  conflicts?: RelationConflictDiagnostic[];
+  unknownBlockers?: UnresolvedLocator[];
+  relationsIncomplete?: boolean;
+}
+
+export interface StarMapNodeDto extends IssueDecisionFields {
   map: number | null;
   relationsIncomplete: boolean;
-  progress?: NonNullable<BillboardNodeDto["decision"]>["progress"];
   iid: number;
   title: string;
   status: PrimaryIssueStatus;
@@ -590,7 +632,6 @@ export interface StarMapNodeDto {
   openBlockerIids: number[];
   openBlockingIids: number[];
   unknownBlockerCount: number;
-  unknownBlockers?: UnresolvedLocator[];
 }
 
 export interface StarMapEdgeDto {
@@ -629,6 +670,14 @@ export interface ProjectStarMapData extends Pick<BillboardQueryData,
     noOpenPrerequisite: boolean;
   };
   matchingCount: number;
+  /** Supplement nodes and edges already present in the main and context projections. */
+  analysis?: {
+    partial: boolean;
+    focusIid?: number;
+    matchingIids: number[];
+    nodes: StarMapNodeDto[];
+    edges: StarMapEdgeDto[];
+  };
   contextNodes?: StarMapNodeDto[];
   contextEdges?: StarMapEdgeDto[];
   filters: NormalizedSharedFilter;
@@ -640,7 +689,7 @@ export interface ProjectStarMapData extends Pick<BillboardQueryData,
   diagnostics: RelationConflictDiagnostic[];
 }
 
-export interface IssueNavPeerDto {
+export interface IssueNavPeerDto extends IssueDecisionFields {
   iid: number;
   title: string;
   status: PrimaryIssueStatus;
@@ -728,7 +777,7 @@ export interface IssueReaderQueryData {
     unknown: { iid: number; direction: "blocks" | "blocked by"; locator: UnresolvedLocator }[];
     cycle: boolean;
   };
-  issue: {
+  issue: IssueDecisionFields & {
     projectId: string;
     iid: number;
     title: string;

@@ -134,11 +134,12 @@ function queryString(params: Record<string, unknown>): string {
   return s ? `?${s}` : "";
 }
 
-function sharedFilterQuery(params: SharedIssueFilterInput = {}): string {
+function sharedFilterQuery(params: SharedIssueFilterInput & { analysis?:boolean } = {}): string {
   return queryString({
     focus: params.focus,
     rows: params.rows,
     compact: params.compact,
+    analysis: params.analysis,
     type: params.type,
     blocked: params.blocked,
     map: params.map,

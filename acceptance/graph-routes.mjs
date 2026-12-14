@@ -12,7 +12,7 @@ async function open(t, project, fixture) {
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 375, height: 850 }, serviceWorkers: "block" });
   page.setDefaultTimeout(5000);
-  await page.goto((project === 2390 ? review.glBase : review.ghBase) + "/?project=" + project);
+  await page.goto((project === 2390 ? review.glBase : review.ghBase) + "/?project=" + project + "&view=billboard");
   await page.waitForSelector("body[data-app-ready]");
   return page;
 }
@@ -62,9 +62,14 @@ for (const [project, iid, expected, fixture] of [
   test("Path #" + iid + " separates shared tracks, arrows and cards at seven widths", async t => {
     const page = await open(t, project, fixture);
     if (fixture || iid === 124) {
-      await page.click('[data-view="graph"]');
+      await page.getByRole("button", { name:"星图", exact:true }).click();
+      await page.getByRole("button", { name:"项目全景" }).click();
       await page.fill("#query", "#" + iid);
-    } else await page.locator(".board-focus").first().click();
+    } else {
+      await page.locator(".project-overview > summary").click();
+      await page.locator(".board-focus").first().click();
+      await page.getByRole("button", { name:"项目全景" }).click();
+    }
     await page.waitForSelector('.atlas-issue.is-focus[data-iid="' + iid + '"]');
     const failures = [];
     for (const width of [375, 480, 640, 760, 820, 999, 1440]) {
@@ -90,7 +95,8 @@ for (const [project, iid, expected, fixture] of [
 test("At 375px, locate and compare the full titles on a branch without changing path", { skip: !hasPrivateGitLab }, async t => {
   const page = await open(t, 2390);
   const input = loadIssueFixture("recorded-gitlab-aes-agent-20261129");
-  await page.click('[data-view="graph"]');
+  await page.getByRole("button", { name:"星图", exact:true }).click();
+  await page.getByRole("button", { name:"项目全景" }).click();
   await page.fill("#query", "#124");
   await page.waitForSelector('.atlas-issue.is-focus[data-iid="124"]');
   await page.getByRole("button", { name: "定位 #115", exact: true }).press("Enter");

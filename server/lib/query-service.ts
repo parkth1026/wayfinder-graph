@@ -6,7 +6,9 @@ import type {
   BillboardQueryData,
   CommentItemDto,
   IssueReaderQueryData,
+  NormalizedSharedFilter,
   Platform,
+  PortfolioSnapshot,
   ProjectRecord,
   ProjectStarMapData,
   QueryEnvelope,
@@ -21,6 +23,7 @@ import {
   createIssueSelector,
   deriveCapabilityMatrix,
   DomainValidationError,
+  issueDecisionFields,
   queryBillboard,
   queryDependencies,
   queryIssueNavigation,
@@ -34,13 +37,15 @@ import type { ProjectStore } from "./store.ts";
 import { normalizeLegacyNotes } from "./partition-store.ts";
 
 // Issue numbers are local to a project. Imported rows can carry a stale URL from a different project.
-export function projectIssueUrl(project: ProjectRecord | null, iid: number): string {
+export function projectIssueUrl(project: ProjectRecord | null, iid: number, recorded?: string): string {
   if (!project?.webUrl || !project.path || !Number.isSafeInteger(iid) || iid < 1) return "";
   try {
     const base = new URL(project.webUrl);
     const path = base.pathname.replace(/\/+$/, "");
     if (!/^https?:$/.test(base.protocol) || base.username || base.password ||
         !decodeURIComponent(path).toLowerCase().endsWith("/" + project.path.toLowerCase())) return "";
+    if (project.platform === "gitlab" && recorded === base.origin + path + "/-/work_items/" + iid)
+      return recorded;
     const segment = project.platform === "github" ? "/issues/" : "/-/issues/";
     return base.origin + path + segment + iid;
   } catch {
@@ -254,7 +259,10 @@ export function fromProjectStore(
 
     const ext = classifyExternalLinks(platform, entry.externalLinks ?? []);
     const nativeParent = entry.nativeParent ?? inferredNativeParent.get(entry.iid) ?? null;
-    const webUrl = projectIssueUrl(project, entry.iid);
+    const webUrl = projectIssueUrl(project, entry.iid, entry.webUrl);
+    const line = entry.blockers?.length ? entry.description?.match(/^Blocked by[^\r\n]*/m)?.[0] : undefined;
+    const mentioned = new Set(Array.from(line?.matchAll(/#(\d+)/g) ?? [], hit => Number(hit[1])));
+    const evidence = (id: number) => `#${entry.iid} 正文 ${mentioned.has(id) ? line : "Blocked by #" + id}`;
 
     return {
       iid: entry.iid,
@@ -279,7 +287,7 @@ export function fromProjectStore(
         .map((blockerIid) => ({
           blockerIid,
           source: "body-blocked-by" as const,
-          evidence: `#${entry.iid} 正文 Blocked by #${blockerIid}`,
+          evidence: evidence(blockerIid),
         })),
       unknownBlockers: [
         ...ext.unknownBlockers,
@@ -291,7 +299,7 @@ export function fromProjectStore(
             projectLocator: project?.path ?? store.projectId,
             displayNumber: blockerIid,
             reason: "not-loaded" as const,
-            evidence: `#${entry.iid} 正文 Blocked by #${blockerIid}（未收录 / 状态未知）`,
+            evidence: evidence(blockerIid) + "（未收录 / 状态未知）",
           })),
       ],
       unknownBlocks: [...ext.unknownBlocks, ...unknownBlocksFromTypedLinks],
@@ -425,6 +433,41 @@ export function projectQueries(store: ProjectStore, project: ProjectRecord | nul
   return result;
 }
 
+export function portfolioResourceState(store: ProjectStore, project: ProjectRecord): ResourceState {
+  const resourceState = deriveSnapshotResourceState(store);
+  const verified = project.membership && project.issueAccess === "readable" && store.syncCount > 0;
+  const available = verified && resourceState.permissionState === "verified" && resourceState.coverage === "complete";
+  if (!available) {
+    resourceState.available = false;
+    if (!verified) {
+      resourceState.permissionState = "unverified";
+      resourceState.coverage = "none";
+      resourceState.deferredReason = project.issueAccess !== "readable" ? "需重新核验仓库读取权限" : "等待首次同步完成";
+    }
+  }
+  return resourceState;
+}
+
+export function portfolioSnapshot(
+  store: ProjectStore, project: ProjectRecord, access: AccessContextRef, filters: NormalizedSharedFilter,
+): PortfolioSnapshot {
+  const resourceState = portfolioResourceState(store, project);
+  const { available } = resourceState;
+  const projection = available ? projectQueries(store, project, access.platform, access) : null;
+  const graph = projection?.graph ?? buildDomainGraph({ platform: access.platform, repo: project.path, issues: [], edges: [] });
+  const select = projection?.select ?? createIssueSelector(graph);
+  const { aiReady, atRisk } = select(filters);
+  const { nodes, visibleIids, matchingIids, rootIids, availableTags, availableWorkflows, totalCount, overview } =
+    queryBillboard(graph, filters, select, { portfolio: true });
+  return {
+    projectId: store.projectId, path: project.path, name: project.path.split("/").at(-1) || project.name,
+    platform: access.platform, available, truncated: nodes.length < visibleIids.length, aiReady, atRisk,
+    nodes, matchingIids, rootIids, availableTags, availableWorkflows, totalCount, overview: overview!,
+    revision: store.revision, commitSerial: store.commitSerial, syncedAt: store.lastSuccessAt,
+    resourceState,
+  };
+}
+
 export function executeBillboardQuery(params: {
   store: ProjectStore;
   project: ProjectRecord | null;
@@ -462,7 +505,8 @@ export function executeProjectStarMapQuery(params: {
   const { graph, select } = projectQueries(params.store, params.project, params.platform, params.accessContext);
   const data = { ...queryProjectStarMap(graph, params.rawQuery, select), projectId: params.store.projectId };
   const resourceState = deriveSnapshotResourceState(params.store);
-  const resourceKey = `project:${params.store.projectId}:star-map:${JSON.stringify([data.filters, data.focusIid, !!data.groups])}`;
+  const resourceKey = `project:${params.store.projectId}:star-map:${JSON.stringify([data.filters, data.focusIid, !!data.groups])}`
+    + (data.analysis ? ":analysis" : "");
 
   return {
     contractVersion: "v2",
@@ -490,9 +534,10 @@ export function executeIssueReaderQuery(params: {
   const entry = params.store.issue(params.iid);
   if (!entry) return null;
 
-  const { graph } = projectQueries(params.store, params.project, params.platform, params.accessContext);
+  const { graph, select } = projectQueries(params.store, params.project, params.platform, params.accessContext);
   const resolved = graph.issuesById.get(params.iid)!;
-  const navigation = queryIssueNavigation(graph, params.iid, { tag: params.navTag ?? null })!;
+  const { decisions } = select({});
+  const navigation = queryIssueNavigation(graph, params.iid, { tag: params.navTag ?? null }, decisions)!;
   const baseState = deriveSnapshotResourceState(params.store);
 
   const notesFresh = entry.notes !== null && entry.notesFetchedAtKey === entry.updatedAt;
@@ -558,6 +603,7 @@ export function executeIssueReaderQuery(params: {
     data: {
       projectId: params.store.projectId,
       issue: {
+        ...issueDecisionFields(resolved, decisions.get(params.iid)!),
         projectId: params.store.projectId,
         iid: resolved.input.iid,
         title: resolved.input.title,

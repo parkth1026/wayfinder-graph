@@ -11,6 +11,12 @@ const results = [], errors = [], screenshots = [];
 try {
   for (const width of [760, 375, 480, 640, 820, 999, 1440]) {
     const context = await browser.newContext({ viewport: { width, height: 850 } });
+    await context.route("**/*", route => {
+      const { origin } = new URL(route.request().url());
+      if (origin === workspace.ghBase || origin === workspace.glBase) return route.continue();
+      errors.push("阻止外部请求 " + origin);
+      return route.abort();
+    });
     const page = await context.newPage();
     context.on("page", p => p.on("pageerror", err => errors.push(err.message)));
     page.on("pageerror", err => errors.push(err.message));
@@ -19,7 +25,7 @@ try {
       const bad = await page.evaluate(selectors => {
         const bad = document.documentElement.scrollWidth > innerWidth ? ["document"] : [];
         for (const selector of selectors) {
-          const el = document.querySelector(selector);
+          const el = [...document.querySelectorAll(selector)].find(item => item.getClientRects().length);
           const rect = el?.getBoundingClientRect();
           if (!rect || rect.width < 1 || rect.height < 1 || rect.left < -1 || rect.right > innerWidth + 1 ||
               rect.top < -1 || rect.bottom > innerHeight + 1) bad.push(selector);
@@ -32,7 +38,7 @@ try {
       assert.deepEqual(bad, [], file);
     };
     const start = performance.now();
-    await page.goto(workspace.ghBase + "/?project=1001");
+    await page.goto(workspace.ghBase + "/?project=1001&view=billboard");
     await page.waitForSelector("body[data-app-ready] .record");
     const ready = Math.round(performance.now() - start);
     assert.equal(await page.locator(".record").count(), 15);
@@ -45,7 +51,8 @@ try {
     const search = Math.round(performance.now() - begin);
     assert.equal(await page.locator('.record[data-ancestor-context=true][data-iid="100"]').count(), 1);
     await check("search", ['[data-row-open="141"]']);
-    await page.click("[data-view=graph]");
+    await page.locator("[data-view=graph]:visible").click();
+    await page.locator(".wfgraph [data-map]").click();
     const node = '.star-node[data-iid="141"]';
     await page.waitForSelector(node);
     for (const [from, to] of [[142,126],[126,141]]) {
@@ -58,16 +65,18 @@ try {
     await check("reader", ["#readerClose", "#readerTitle", "#readerTabs"]);
     results.push({ width, ready, search });
     if (width === 760) {
-      await page.getByText("交接给 Agent", { exact: true }).first().click();
+      await page.locator("#readerPrompt").click();
       await page.waitForSelector(".prompt-text");
       assert.match(await page.inputValue(".prompt-text"), /目标：#141/);
       await check("handoff", [".prompt-text"]);
       await page.click("#readerClose");
       const reopened = await context.newPage();
       await reopened.goto(workspace.ghBase);
-      await reopened.waitForSelector(node, { timeout: 6000 });
-      assert.equal(await reopened.inputValue("#query"), "#141");
+      await reopened.getByRole("heading", { name: "工作概览" }).waitFor({ timeout: 6000 });
       await reopened.close();
+      await page.reload();
+      await page.waitForSelector(node, { timeout: 6000 });
+      assert.equal(await page.inputValue("#query"), "#141");
       await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
       await context.setOffline(true);
       await page.waitForFunction(() => document.querySelector("#syncButton").innerText.includes("离线快照"), null, { timeout: 1000 });
@@ -80,7 +89,7 @@ try {
       await check("offline", ["#updateBar"]);
       await context.setOffline(false);
       await page.waitForSelector(node);
-      await page.goto(workspace.ghBase + "/?project=1002");
+      await page.goto(workspace.ghBase + "/?project=1002&view=billboard");
       await page.waitForSelector(".record");
       assert.equal(await page.inputValue("#query"), "");
       await check("conflicts", ["#query"]);
@@ -88,16 +97,18 @@ try {
       const wrong = "https://github.com/parkth1026/parking-agents/issues/171";
       const correct = "https://github.com/parkth1026/workflow-lab/issues/171";
       await page.fill("#query", wrong);
-      await page.waitForFunction(() => document.querySelector("#resultSummary").textContent.includes("命中 0 / 3"));
+      await page.waitForFunction(() => /\b0\s*\/\s*3\b/.test(document.querySelector("#resultSummary").textContent));
+      assert.equal(await page.locator(".record").count(), 0);
       await page.fill("#query", correct + "#issuecomment-1");
       await page.click('[data-row-open="171"]');
+      await page.locator('#readerMeta button.origin').click();
       await page.waitForSelector("#gitlabOriginal[href]");
       assert.equal(await page.getAttribute("#gitlabOriginal", "href"), correct);
+      await check("source", ["#gitlabOriginal"]);
       await page.click('[data-reader-tab="prompt"]');
       const handoff = await page.inputValue(".prompt-text");
       assert.ok(handoff.includes("来源：" + correct) && !handoff.includes("来源：" + wrong));
-      await check("source", ["#gitlabOriginal"]);
-      await page.goto(workspace.glBase + "/?project=2390");
+      await page.goto(workspace.glBase + "/?project=2390&view=billboard");
       await page.waitForSelector(".record");
       await check("gitlab", ["#query"]);
     }

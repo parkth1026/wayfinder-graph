@@ -828,10 +828,10 @@ export class ConnectionManager {
     try {
       url = new URL(origin);
     } catch {
-      return hubError(400, "INVALID_ORIGIN", "需要 http(s) 实例地址，如 https://git.51vr.local");
+      return hubError(400, "INVALID_ORIGIN", "需要 http(s) 实例地址，如 https://gitlab.example.com");
     }
     if (url.protocol !== "http:" && url.protocol !== "https:")
-      return hubError(400, "INVALID_ORIGIN", "需要 http(s) 实例地址，如 https://git.51vr.local");
+      return hubError(400, "INVALID_ORIGIN", "需要 http(s) 实例地址，如 https://gitlab.example.com");
     const host = url.host;
     const slots = await listCredentialSlots();
     if (!slots.ok)
@@ -902,13 +902,13 @@ export class ConnectionManager {
     } catch {
       return {
         ok: false,
-        error: hubError(400, "INVALID_ORIGIN", "需要 http(s) 实例地址，如 https://git.51vr.local"),
+        error: hubError(400, "INVALID_ORIGIN", "需要 http(s) 实例地址，如 https://gitlab.example.com"),
       };
     }
     if (url.protocol !== "http:" && url.protocol !== "https:")
       return {
         ok: false,
-        error: hubError(400, "INVALID_ORIGIN", "需要 http(s) 实例地址，如 https://git.51vr.local"),
+        error: hubError(400, "INVALID_ORIGIN", "需要 http(s) 实例地址，如 https://gitlab.example.com"),
       };
     const host = url.host;
     const platform: "gitlab" | "github" =

@@ -7,38 +7,17 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
+    <div id="workframe">
+    <aside class="atlas" id="worknav" aria-label="工作空间"></aside>
     <main class="app" id="app">
-      <header class="sourcebar row">
-        <div class="brand-mark" title="Wayfinder Graph">
-            <svg width="27" height="27" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-              <rect width="32" height="32" rx="9" fill="#1546ac"/>
-              <path stroke="white" stroke-width="2" d="m8 10 6 13 10-14M14 23l10-3"/>
-              <g fill="white"><circle cx="8" cy="10" r="2.8"/><circle cx="24" cy="9" r="2.8"/><circle cx="24" cy="20" r="2.5"/></g>
-              <path d="m14 17 5 6-5 5-5-5Z" fill="#ffca55"/>
-            </svg>
-            <strong>Wayfinder</strong>
-        </div>
-        <button type="button" id="repository" class="repo quiet" aria-label="选择项目"></button>
-        <span id="identity" class="identity grow"></span>
-        <button type="button" data-slot="button" id="syncButton" class="quiet small"></button>
-      </header>
+      <header class="atlas" id="workhead"></header>
+      <div id="scopeNotice" role="status"></div>
 
       <section id="projectFilters" class="toolbar" aria-label="项目共享筛选栏">
         <h1 id="pageTitle" class="sr-only">Issues</h1>
         <div id="boardIntro"></div>
-        <div class="filter-bar-row">
-          <nav class="views" aria-label="项目一级视图">
-            <button type="button" data-view="billboard">列表 <span>Billboard</span></button>
-            <button type="button" data-view="graph">星图 <span>Graph</span></button>
-          </nav>
-          <label class="query-field grow">
-            <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8">
-              <circle cx="8" cy="8" r="5.75"/><path d="m12 12 5 5"/>
-            </svg>
-            <input data-slot="input" class="query" id="query" type="search" aria-label="查找 Issue"
-              placeholder="搜索标题、正文、编号或链接" title="/ 查找事项，↓ 进入结果，Enter 阅读，Esc 返回"/>
-            <kbd>/</kbd>
-          </label>
+        <div id="sharedControls" class="filter-bar-row">
+          <h2 id="sectionTitle">事项</h2>
           <div class="status-segmented" role="group" aria-label="主状态筛选">
             <button type="button" data-slot="button" data-filter-status="open">未关闭</button>
             <button type="button" data-slot="button" data-filter-status="closed">已关闭</button>
@@ -67,7 +46,9 @@
             筛选
           </button>
         </div>
+        <div id="presetTags" class="project-presets" role="group" aria-label="Wayfinder 快捷标签"></div>
         <div class="result-line row">
+          <button type="button" id="graphFilters" aria-expanded="false" aria-controls="sharedControls presetTags">展开共享筛选</button>
           <span id="resultSummary"></span>
           <label id="workflowFilterWrap" class="workflow-filter-wrap" hidden>
             <span class="sr-only">工作流状态</span>
@@ -77,7 +58,7 @@
           </label>
 
           <div id="chips" class="chips"></div>
-          <button type="button" id="clearFiltersBtn" data-clear-filters="true" class="quiet small">清除条件</button>
+          <button type="button" id="clearFiltersBtn" data-clear-filters="true" class="quiet small">清除筛选</button>
         </div>
       </section>
 
@@ -85,68 +66,54 @@
       <section id="updateBar" class="update hidden" aria-live="polite"></section>
 
       <div id="workspaceSplit" class="workspace-split">
+        <nav id="readIndex" class="atlas" aria-label="阅读结果"></nav>
         <section id="mainContent" class="content" tabindex="-1"></section>
 
         <dialog id="reader" aria-labelledby="readerTitle">
           <header class="reader-header">
-            <div class="reader-topbar">
-              <div class="row reader-nav-actions">
-                <button type="button" data-slot="button" id="readerReturnList" class="small">
-                  ← Issue 列表
-                </button>
-                <button type="button" data-slot="button" id="readerBack" class="small" hidden>
-                  ← 返回
-                </button>
-                <div class="reader-context">
-                  <strong id="readerProject"></strong>
-                  <span id="trail" class="read-trail muted"></span>
-                </div>
-              </div>
-              <div class="row reader-window-actions">
-                <button type="button" data-slot="button" id="readerFullPage" class="small">
-                  完整页面
-                </button>
-                <button type="button" data-slot="button" id="copyLink" class="quiet small">
-                  复制链接
-                </button>
-                <button
-                  type="button"
-                  data-slot="button"
-                  id="readerClose"
-                  data-close="reader"
-                  class="reader-close-btn"
-                  aria-label="关闭阅读预览"
-                >
-                  ×
-                </button>
-              </div>
+            <div class="rbar">
+              <button type="button" id="readerHome" class="toHome">概览</button>
+              <button type="button" id="readerReturnList" class="backResult">返回列表</button>
+              <button type="button" id="readerBack" class="parentLink" hidden>返回</button>
+              <div class="readerId"><span id="readerProject"></span><span id="trail"></span></div>
+              <div id="readerSequence" class="sequence"></div>
+              <span class="spacer"></span>
+              <button type="button" id="readerPrompt" data-reader-tab="prompt" aria-keyshortcuts="H" title="交接预览 (H)" aria-label="交接预览">交接预览</button>
+              <button type="button" id="readerCopy" class="quickCopy">复制交接</button>
+              <button type="button" id="readerFullPage" class="focusToggle">专注阅读</button>
+              <button type="button" id="readerClose" data-close="reader" aria-label="关闭阅读预览">×</button>
             </div>
-            <h2 id="readerTitle"></h2>
-            <div id="readerMeta" class="reader-meta-bar"></div>
-            <div class="row between">
-              <div id="readerTabs" class="reader-tabs" role="tablist" aria-label="阅读器视图"></div>
-              <div id="readerUpdate" class="notice row hidden" role="status"></div>
-            </div>
+            <div id="readerLock" class="notice" hidden></div>
+            <div id="readerUpdate" class="notice row hidden" role="status"></div>
             <div id="readerConnectivity" role="status" hidden></div>
           </header>
-
-          <div class="dialog-body" id="readerScroll">
-            <div id="readerBody" class="reader-body"></div>
-          </div>
-
-          <footer class="reader-footer row between">
-            <div class="row">
-              <a id="gitlabOriginal" target="_blank" rel="noreferrer" class="small">打开平台原页</a>
+          <div class="dialog-body readscroll" id="readerScroll" tabindex="0" aria-label="阅读内容">
+            <div class="readpage">
+              <div class="rhead">
+                <h2 id="readerTitle"></h2>
+                <div id="readerMeta" class="identity"></div>
+                <div id="readerOrigin" hidden><a id="gitlabOriginal" target="_blank" rel="noopener noreferrer">打开平台原页</a></div>
+                <div id="readerWarnings"></div>
+              </div>
+              <div class="document">
+                <div id="readerTabs" class="rtabs" role="tablist" aria-label="阅读器视图"></div>
+                <div id="readerBody" class="reader-body" role="tabpanel"></div>
+              </div>
+              <div class="reader-footer">
+                <button type="button" id="copyLink">复制链接</button>
+              </div>
             </div>
-            <span id="readerStatus" class="small muted" role="status"></span>
-          </footer>
+          </div>
+          <span id="readerStatus" role="status"></span>
         </dialog>
       </div>
 
       <footer class="footer" id="footer">
         <div class="board-tools" id="boardTools"></div>
-        <div id="presetTags" class="project-presets" role="group" aria-label="Wayfinder 快捷标签"></div>
         <div class="utilities row">
+          <button type="button" id="repository" class="repo quiet" aria-label="选择项目"></button>
+          <span id="identity" class="identity grow"></span>
+          <button type="button" data-slot="button" id="syncButton" class="quiet small"></button>
           <button id="actionsButton" class="quiet small" aria-label="快捷操作" title="快捷操作 (Ctrl K)"><kbd>Ctrl K</kbd></button>
           <button id="connectionButton" class="quiet small" title="切换连接">连接</button>
           <button id="settingsButton" class="quiet small">显示</button>
@@ -154,6 +121,8 @@
         </div>
       </footer>
     </main>
+    </div>
+    <dialog id="workDialog" aria-labelledby="workDialogTitle" class="atlas"></dialog>
 
     <dialog id="createIssueDialog" aria-labelledby="createIssueTitle">
       <header class="row between">

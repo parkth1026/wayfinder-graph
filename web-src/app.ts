@@ -19,6 +19,7 @@ import {
 import { clearWriteIntents } from "./write-intent.js";
 import { wireCreate } from "./create.js";
 import { wireQuickActions } from "./shell.js";
+import { Workroom, type Repository } from "./workroom.js";
 import { connectEvents, disconnectEvents } from "./events.js";
 import type { RevisionEvent } from "./events.js";
 import { billboard as listView } from "./billboard.js";
@@ -68,7 +69,6 @@ const STORAGE_KEY = connectionId
   ? `graph-window-state-v2:${connectionId}`
   : "graph-window-state-v2";
 const DISCOVERY_DEBOUNCE_MS = 250;
-const LIVE_LEGACY_PROJECT_PATH = "neon/TWE/aes-agent";
 
 let state = defaultState();
 
@@ -103,11 +103,129 @@ const ctx: AppContext = {
   persistHistory: persistHistorySnapshot,
   rememberPosition,
   navigate,
+  goHome: () => workspaceAction("home"),
+  selectedProject: (key,projectId) => !ctx.offlineSnapshot && !ctx.offline && work.isJoined(key,projectId),
+  scopeOrder: () => work.selected?.data?.matchingIids ?? [],
+  readSequence: () => work.readSequence(),
+  goList: () => {
+    if (state.returnToSearch) {
+      const depth=state.returnDepth;
+      return history.go(depth && depth<history.length ? depth-history.length : -1);
+    }
+    returnToWorkspaceFromReader(ctx);
+    if (state.section !== "project" || state.view === "graph") workspaceAction("list");
+  },
   openReader: (iid: number, options?: ReaderOpenOptions) => void openReader(ctx, iid, options),
   refreshWorkspace: () => refreshData(),
   restoreOriginFocus,
   reportError,
 };
+
+const work = new Workroom(ctx, {
+  navigate: workspaceAction,
+  report: message => { byId("scopeNotice").textContent=message; },
+});
+
+function workspaceAction(action:string, repo?:Repository, iid?:number): void {
+  if (ctx.offlineSnapshot) return;
+  if(action==="home" && !repo) {
+    const source=work.overviewEntry;
+    if(source==="all") action="all";
+    else if(source) return location.assign(source);
+  }
+  if(action==="all" || (repo && !iid)) work.clearOrigin();
+  const resume=action==="resume" && repo && iid ? work.resume(repo,iid) : undefined;
+  if(action==="resume") action="item";
+  if (repo?.foreign || (repo && action==="item" && state.returnToSearch && String(repo.projectId)!==String(state.projectId))) {
+    rememberPosition();
+    if(state.reader && !state.returnToSearch) history.replaceState({...state,reader:null},"");
+    else persistHistorySnapshot();
+    const url = new URL(repo.baseUrl, location.origin);
+    url.searchParams.set("project",String(repo.projectId));
+    if (action === "item" && iid) {
+      url.searchParams.set("issue",String(iid));
+      work.prepareReturn(url,repo);
+    } else if (action === "graph" || action === "sim") {
+      url.searchParams.set("view","graph");
+      if (iid) url.searchParams.set(action === "sim" ? "simulate" : "focus",String(iid));
+      if (iid && state.allProjects) work.prepareReturn(url,repo);
+    } else if (action === "list") url.searchParams.set("view","billboard");
+    location.assign(url);
+    return;
+  }
+  if (action==="graph" && !repo && (work.multiple || !state.projectId)) return void work.showScope(false,"graph");
+  if ((action==="list" || action==="graph") && !repo && !state.reader && state.section==="project") {
+    const target=action==="graph"?"graph":"billboard";
+    if(state.view!==target) navigate(target);
+    return;
+  }
+  rememberPosition();
+  const leaving=snapshotState();
+  const previousAll=state.allProjects;
+  const target=repo?.projectId ?? (action==="all" ? ctx.projects.find(p=>p.membership)?.id ?? null : state.projectId);
+  const changed=String(target)!==String(state.projectId);
+  if(changed) resetForProject(target);
+  if(state.reader) {
+    state.reader=null;
+    syncReaderDialogPresentation(ctx);
+  }
+  const isCard=action==="item";
+  if(isCard && changed && previousAll) {
+    state.filters=leaving.filters;
+    state.query=leaving.query;
+    state.scroll=leaving.scroll;
+    state.section=leaving.section;
+  }
+  state.allProjects=action==="all" || (isCard || !repo ? previousAll : false);
+  if(action==="graph" || action==="sim") {
+    work.rememberGraphScope(!!iid && !!previousAll);
+    state.allProjects=false;
+  }
+  state.returnToSearch=false;
+  if(!isCard) {
+    state.section=action==="home" || action==="all"?"home":action==="recent"?"recent":"project";
+    state.view=action==="graph" || action==="sim"?"graph":"billboard";
+    state.query="";
+    state.filters=defaultFilters();
+    state.flat=undefined;
+    state.risk=action==="risk";
+    state.listLimit=PAGE;
+    state.starSelection=action==="sim" && iid?[iid]:[];
+    state.starAnalysis=true;
+    if(iid && state.view==="graph") graphView.locate(state,iid);
+    if(action==="goals" || state.risk) state.filters.type="map";
+    if(action==="blocked" || action==="human") state.filters.action=action;
+    if(action==="ai") {
+      state.filters.action="ready";
+      state.filters.tags=["ready-for-agent"];
+    }
+  }
+  if(isCard && iid && !changed) {
+    const mode=state.section==="project"?"preview":"full";
+    if(mode==="full") historyPush(leaving);
+    ctx.openReader(iid,{mode,resume});
+    if(mode==="full") {
+      const url=new URL(location.href);
+      url.searchParams.set("project",String(state.projectId));
+      url.searchParams.set("issue",String(iid));
+      history.replaceState(snapshotState(),"",url);
+    }
+    return;
+  }
+  if(isCard && iid) {
+    state.pendingReaderOpen=iid;
+    state.pendingReaderMode=previousAll && state.section==="project"?"preview":"full";
+  }
+  historyPush(leaving);
+  render();
+  const epoch=ctx.projectEpoch;
+  void (async()=>{
+    if((changed||previousAll) && !state.allProjects) await ensureProjectSynced();
+    if(epoch!==ctx.projectEpoch) return;
+    await refreshData();
+    if(changed && epoch===ctx.projectEpoch) armSync();
+  })();
+}
 
 function persistHistorySnapshot(): void {
   try {
@@ -129,6 +247,7 @@ function save(): void {
   try {
     const key = positionKey(ctx.backendInfo);
     if (!key || ctx.offlineSnapshot) return;
+    if(state.reader) work.record(state.reader.id);
     const position = JSON.stringify(state, (name, value) => name === "bodySnapshot" ? null : value);
     sessionStorage.setItem(STORAGE_KEY, key);
     sessionStorage.setItem(key, position);
@@ -144,6 +263,11 @@ function restoreState(): void {
   try {
     const key = positionKey(ctx.backendInfo);
     if (!key) return;
+    const navigation=performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+    if(navigation?.type==="back_forward" && history.state?.accessKey===key) {
+      state=restoreWorkspace(history.state);
+      return;
+    }
     const raw = sessionStorage.getItem(key) ??
       (!location.search ? localStorage.getItem(key) : null);
     if (!raw) return;
@@ -180,7 +304,7 @@ function historyPush(leavingSnapshot: AppState | null, trigger?: string): void {
   try {
     const url = new URL(location.href);
     url.search = "";
-    if (state.projectId != null) {
+    if (state.projectId != null && !state.allProjects) {
       url.searchParams.set("project", String(currentProject()?.id ?? state.projectId));
       if (state.view === "graph") {
         url.searchParams.set("view", "graph");
@@ -189,6 +313,8 @@ function historyPush(leavingSnapshot: AppState | null, trigger?: string): void {
         url.searchParams.set("issue", String(state.reader.id));
       }
     }
+    if(state.section==="project") url.searchParams.set("view",state.view);
+    if(state.section==="recent") url.searchParams.set("view","recent");
     state.routeQuery = url.search;
     history.replaceState({ ...(leavingSnapshot ?? snapshotState()), trigger }, "");
     history.pushState(snapshotState(), "", url);
@@ -215,7 +341,7 @@ function applyRoute(): void {
     if (String(project.id) !== String(state.projectId)) {
       resetForProject(project.id);
     }
-  } else if (state.projectId == null && ctx.projects.length === 1) {
+  } else if (state.projectId == null && ctx.projects.length) {
     // 单项目后端默认直接打开唯一项目，减少无谓空白点击
     resetForProject(ctx.projects[0].id);
   }
@@ -223,9 +349,38 @@ function applyRoute(): void {
   const explicitView = route.get("view");
   const sort = route.get("sort");
   const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+  const resume = navigation?.type==="reload" || navigation?.type==="back_forward";
+  if (!resume || !state.section) {
+    state.allProjects=!projectRef;
+    state.section=explicitView==="recent"?"recent":explicitView || sort || route.has("show") || route.has("issue")?"project":"home";
+    state.reader=null;
+    state.returnToSearch=false;
+    if (state.section==="home") {
+      state.view="billboard";
+      state.query="";
+      state.filters=defaultFilters();
+    }
+  }
+  if (work.consumeReturn()) {
+    state.returnToSearch=true;
+    state.section="project";
+    state.view="billboard";
+    state.allProjects=false;
+    state.risk=false;
+    if(!work.ownerWindow) {
+      state.query="";
+      state.filters=defaultFilters();
+    }
+  }
   if (sort) updateFilter(state.filters, "sort", sort);
   if (explicitView) {
     state.view = normalizeView(explicitView);
+    const focus=Number(route.get("focus")||route.get("simulate"));
+    if(state.view==="graph" && Number.isSafeInteger(focus) && focus>0) {
+      graphView.locate(state,focus);
+      state.starSelection=route.has("simulate")?[focus]:[];
+      state.starAnalysis=true;
+    }
     const restorePreview = navigation?.type === "reload" && state.reader?.mode === "preview";
     if (!restorePreview && !route.has("issue") && !route.has("show")) {
       state.reader = null;
@@ -239,7 +394,7 @@ function applyRoute(): void {
     state.selected = fullIssueIid;
     if (navigation?.type === "reload" && state.reader?.mode === "full" && state.reader.id === fullIssueIid) return;
     state.pendingReaderOpen = fullIssueIid;
-    state.pendingReaderMode = "full";
+    state.pendingReaderMode = state.returnToSearch && route.get("reading")!=="focus" ? "preview" : "full";
   } else if (Number.isInteger(previewShowIid) && previewShowIid > 0) {
     state.selected = previewShowIid;
     state.pendingReaderOpen = previewShowIid;
@@ -249,7 +404,12 @@ function applyRoute(): void {
 
 function handleLegacyLive(route: URLSearchParams): void {
   const iid = Number(route.get("map") ?? route.get("issue"));
-  const target = ctx.projects.find((p) => p.path === LIVE_LEGACY_PROJECT_PATH);
+  const requestedPath = route.get("repo") ?? route.get("projectPath") ?? "";
+  const target = requestedPath
+    ? ctx.projects.find((p) => p.path === requestedPath)
+    : ctx.projects.length === 1
+      ? ctx.projects[0]
+      : undefined;
   if (target) {
     state.projectId = target.id;
     state.view = "graph";
@@ -262,18 +422,25 @@ function handleLegacyLive(route: URLSearchParams): void {
   const body = byId<HTMLDivElement>("legacyBody");
   body.replaceChildren();
   const p = document.createElement("p");
-  p.textContent = `该链接来自原型的 live 模式，指向 ${ctx.backendInfo?.source?.baseUrl ?? ""}/${LIVE_LEGACY_PROJECT_PATH}；当前后端尚未加入该项目。`;
+  p.textContent = requestedPath
+    ? `该旧版链接指向 ${ctx.backendInfo?.source?.baseUrl ?? ""}/${requestedPath}；当前后端尚未加入该项目。`
+    : "该旧版原型 live 链接未指定仓库路径；请选择或添加目标项目后继续查看。";
   body.append(p);
   const add = document.createElement("button");
   add.type = "button";
   add.className = "primary";
-  add.textContent = "加入并打开";
+  add.textContent = requestedPath ? "加入并打开" : "选择或添加项目";
   add.onclick = async () => {
+    if (!requestedPath) {
+      byId<HTMLDialogElement>("legacyDialog").close();
+      openRepositoryDialog();
+      return;
+    }
     try {
       const base = ctx.backendInfo?.source.baseUrl.replace(/\/$/, "") ?? "";
-      await api.addProject(`${base}/${LIVE_LEGACY_PROJECT_PATH}`);
+      await api.addProject(`${base}/${requestedPath}`);
       await loadProjects();
-      const added = ctx.projects.find((proj) => proj.path === LIVE_LEGACY_PROJECT_PATH);
+      const added = ctx.projects.find((proj) => proj.path === requestedPath);
       byId<HTMLDialogElement>("legacyDialog").close();
       if (added) {
         resetForProject(added.id);
@@ -310,6 +477,7 @@ function clearAllSharedFilters(): void {
   if (!hasAnyNonDefaultFilter(state) && !state.flat && !state.query) return;
   state.query = "";
   state.flat = undefined;
+  state.risk = false;
   state.filters = defaultFilters();
   onFilterMutated();
 }
@@ -337,19 +505,28 @@ function clearListActions(): void {
 }
 
 function showPendingQuery(): void {
+  work.unmount();
   clearListActions();
   byId("resultSummary").textContent = "正在查询…";
   byId("mainContent").replaceChildren();
 }
 
 function onFilterMutated(debounce = false): void {
+  if(state.filters.type!=="map") state.risk=false;
+  if (state.section!=="project") {
+    state.section="project";
+    state.view="billboard";
+    const url=new URL(location.href);
+    url.searchParams.set("view","billboard");
+    history.replaceState(state,"",url);
+  }
   invalidateQuery();
   if (state.projectId != null) showPendingQuery();
   state.filterExpandOverrides = {};
   state.starFocusIid = null;
   state.starMode = undefined;
   if (state.projectId != null) {
-    state.scroll[`${state.projectId}:${state.view}`] = 0;
+    state.scroll[scrollKey()] = 0;
   }
   state.listLimit = PAGE;
   persistHistorySnapshot();
@@ -370,7 +547,7 @@ function filterKey(filters = state.filters): string {
 }
 
 async function refreshData(reason: "refresh" | "navigate" | "restore" = "refresh"): Promise<void> {
-  if (!state.projectId) {
+  if (!state.projectId && !state.allProjects) {
     renderNoProject();
     return;
   }
@@ -382,6 +559,35 @@ async function refreshData(reason: "refresh" | "navigate" | "restore" = "refresh
 
   try {
     const sharedParams = buildSharedFilterParams(state);
+    work.unmount();
+    if(state.section==="home" || state.section==="recent" || ((state.risk || work.multiple) && state.view==="billboard")) {
+      const listing=state.section==="project";
+      clearListActions();
+      ctx.data=null;
+      await work.load(signal, listing?{...sharedParams,risk:state.risk}:undefined);
+      if(signal.aborted) return;
+      const root=byId("mainContent");
+      if (!work.visible.length && !ctx.projects.length) return renderNoProject();
+      if(state.section==="home") work.renderHome(root);
+      else {
+        const tags=[...new Set(work.visible.flatMap(p=>p.data?.availableTags??[]))].sort();
+        const workflows=[...new Set(work.visible.flatMap(p=>p.data?.availableWorkflows??[]))];
+        mountDynamicFilterControls({availableTags:tags,availableWorkflows:workflows,hasNativeWorkflow:!!workflows.length,
+          presetWayfinderTags:tags.filter(t=>t.startsWith("wayfinder:"))});
+        work.renderResults(root,state.section==="recent");
+      }
+      render();
+      renderSyncButton();
+      root.scrollTop=state.scroll[scrollKey()]??0;
+      focusResult();
+      if(state.pendingReaderOpen) {
+        const iid=state.pendingReaderOpen;
+        state.pendingReaderOpen=null;
+        await openReader(ctx,iid,{mode:state.pendingReaderMode??"full"});
+      } else if (state.reader && reason==="restore") await renderReader(ctx);
+      return;
+    }
+    if(projectId==null) return renderNoProject();
     const queryKey = filterKey();
     const reusable = reason === "navigate" && ctx.data?.queryKey === queryKey && !ctx.pendingChanges
       ? ctx.data : null;
@@ -391,10 +597,16 @@ async function refreshData(reason: "refresh" | "navigate" | "restore" = "refresh
     let billboard = reusable?.billboard;
     if (graph && (!starMap || starMap.data.focusIid !== (focus ?? null))) {
       const compact = state.starMode !== "issues" && state.starMode !== "path";
-      starMap = await api.starMap(projectId, { ...sharedParams, focus, compact }, signal);
+      [starMap] = await Promise.all([
+        api.starMap(projectId, { ...sharedParams, focus, compact,analysis:true }, signal),
+        work.restoreSequence(signal)
+      ]);
     } else if (!graph && !billboard) {
       const flat = flatList(state);
-      billboard = await api.billboard(projectId, { ...sharedParams, rows: flat ? "flat" : "first" }, signal);
+      [billboard] = await Promise.all([
+        api.billboard(projectId, { ...sharedParams, rows: flat ? "flat" : "first" }, signal),
+        state.returnToSearch ? work.restoreSequence(signal) : undefined
+      ]);
     }
     if (myEpoch !== ctx.epoch) return;
     if (billboard && starMap && !sameSnapshot(billboard, starMap)) {
@@ -456,7 +668,9 @@ function mountDynamicFilterControls(data: Pick<BillboardQueryData,
   lead.textContent = "快捷";
   presetRoot.append(lead);
 
-  for (const tag of data.presetWayfinderTags) {
+  const presets=[...new Set(["wayfinder:map","wayfinder:task","wayfinder:grilling","ready-for-agent","ready-for-human",
+    ...state.filters.tags])].filter(tag=>data.availableTags.includes(tag));
+  for (const tag of presets) {
     const spec = classifyTagVisual(tag, true);
     const btn = document.createElement("button");
     btn.type = "button";
@@ -468,7 +682,7 @@ function mountDynamicFilterControls(data: Pick<BillboardQueryData,
     if (spec.className.includes("wf-kind-custom")) {
       btn.style.setProperty("--wf-custom-color", spec.accentHex);
     }
-    btn.textContent = spec.displayText;
+    btn.textContent = tag;
     btn.onclick = () => {
       if (state.filters.tags.includes(tag)) {
         state.filters.tags = state.filters.tags.filter((t) => t !== tag);
@@ -480,6 +694,14 @@ function mountDynamicFilterControls(data: Pick<BillboardQueryData,
     };
     presetRoot.append(btn);
   }
+  const matchAll=state.filters.tagMatch==="all";
+  const toggle=createButton(matchAll?"满足全部":"满足任一",()=>{
+    state.filters.tagMatch=matchAll?"any":"all";
+    onFilterMutated();
+  });
+  toggle.title=matchAll?"切换为满足任一所选标签":"切换为满足全部所选标签";
+  toggle.setAttribute("aria-label",toggle.title);
+  presetRoot.append(toggle);
 
   // 2. 内联标签下拉面板（包含 OR/AND 切换与 5 类分诊标签色卡）
   const inlineList = byId<HTMLDivElement>("inlineTagList");
@@ -587,6 +809,9 @@ async function loadBoardRange(ids: number[]): Promise<BillboardNodeDto[] | undef
 
 // ── 头部、摘要与芯片渲染 ──
 function render(): void {
+  work.renderNavigation();
+  document.body.dataset.section=state.section??"project";
+  byId("sectionTitle").textContent=state.view==="graph"?"星图":"事项";
   document.documentElement.style.setProperty("--scale", String(state.scale));
   document.body.dataset.projectId = state.projectId == null ? "" : String(state.projectId);
   document.body.dataset.view = state.view;
@@ -612,10 +837,11 @@ function render(): void {
   }
 
   const queryInput = byId<HTMLInputElement>("query");
+  queryInput.placeholder=state.view==="graph"?"筛选事项 · 标题、正文或标签":"标题、正文、编号或链接";
   if (queryInput.value !== state.query) queryInput.value = state.query;
 
   document.querySelectorAll<HTMLButtonElement>("button[data-view]").forEach((b) => {
-    b.setAttribute("aria-pressed", String(b.dataset.view === state.view));
+    b.setAttribute("aria-pressed", String(b.dataset.view === (state.section==="project"?state.view:state.section)));
   });
 
   document.querySelectorAll<HTMLButtonElement>("[data-filter-status]").forEach((b) => {
@@ -656,7 +882,7 @@ function renderSummary(): void {
   const flat = flatList(state);
   const ctxNote = state.view === "billboard" && contextExtra > 0 && !flat ? ` · 另有 ${contextExtra} 个祖先` : "";
   const stale = ctx.offline ? " · 离线快照" : "";
-  summary.textContent = `命中 ${hitCount} / ${bb.totalCount} 条${ctxNote}${stale}`;
+  summary.textContent = `${hitCount} / ${bb.totalCount} 项${ctxNote}${stale}`;
 }
 
 function renderChips(): void {
@@ -688,7 +914,7 @@ function renderChips(): void {
     onFilterMutated();
   }, "chip"));
 
-  if (state.filters.state !== "open") {
+  if (state.filters.state !== "open" && state.view==="graph") {
     const label = state.filters.state === "closed" ? "状态：已关闭" : "状态：全部";
     target.append(
       createButton(
@@ -972,6 +1198,7 @@ function isAccessDenied(e: ContextError): boolean {
 }
 
 function revokeProject(error: ContextError, publish = true): void {
+  work.clear(true);
   const project = currentProject();
   if (!project) return;
   const identityRevoked = error.status === 401 ||
@@ -1049,6 +1276,11 @@ function renderSyncButton(): void {
     b.title = ["本地时间 " + new Date(ctx.syncedAt).toLocaleString(), scheduleHint, "点击立即同步"].filter(Boolean).join(" · ");
   } else {
     b.textContent = "同步";
+  }
+  const scope=currentProject()?.path;
+  if(scope) {
+    b.title=scope+" · "+(b.title||"手动同步");
+    b.setAttribute("aria-label",scope+" · "+b.textContent);
   }
 }
 
@@ -1138,10 +1370,13 @@ function openChangesDialog(): void {
 }
 
 // ── 一级视图导航与项目切换 ──
+function scrollKey():string {
+  return [state.allProjects?"all":state.projectId,state.section==="project"?state.view:state.section].join(":");
+}
 function rememberPosition(): void {
   const content = maybeById<HTMLElement>("mainContent");
   if (content && state.projectId != null) {
-    state.scroll[`${state.projectId}:${state.view}`] = content.scrollTop;
+    state.scroll[scrollKey()] = content.scrollTop;
   }
   save();
 }
@@ -1150,6 +1385,8 @@ function navigate(view: CanonicalView, id?: number, trigger?: string): void {
   rememberPosition();
   const leaving = snapshotState();
   state.view = view;
+  state.section="project";
+  if(view==="graph") state.allProjects=false;
   if (view === "graph" && id != null) graphView.locate(state, id);
   if (state.reader?.mode === "full" || (view === "graph" && id != null)) {
     state.reader = null;
@@ -1165,6 +1402,7 @@ function navigate(view: CanonicalView, id?: number, trigger?: string): void {
 let leaveCreateForm: (revoked?: "project" | "identity") => void;
 
 function resetForProject(projectId: ProjectRef | null, revoked?: "project" | "identity"): void {
+  work.clear(!!revoked);
   leaveCreateForm(revoked);
   clearListActions();
   ctx.projectEpoch += 1;
@@ -1202,7 +1440,10 @@ function resetForProject(projectId: ProjectRef | null, revoked?: "project" | "id
 async function switchProject(projectId: ProjectRef): Promise<void> {
   rememberPosition();
   const leaving = snapshotState();
+  work.clearOrigin();
   resetForProject(projectId);
+  state.section=leaving.section??"home";
+  state.view=leaving.view;
   const epoch = ctx.projectEpoch;
   historyPush(leaving);
   render();
@@ -1249,6 +1490,11 @@ async function previewFilters(): Promise<void> {
   }
   preview.textContent = "正在核对命中…";
   try {
+    if (work.multiple || state.risk) {
+      const count=await work.previewCount(buildSharedFilterParams(state,draftFilters));
+      if(request===previewEpoch) preview.textContent="应用后命中 "+count+" 条；当前主视图尚未改变。";
+      return;
+    }
     const { data } = await api.billboard(state.projectId, { ...buildSharedFilterParams(state, draftFilters), rows: "first" });
     if (request === previewEpoch) {
       preview.textContent = `应用后命中 ${data.matchingIids.length} 条；当前主视图尚未改变。`;
@@ -1261,7 +1507,7 @@ async function previewFilters(): Promise<void> {
 function mountFiltersModal(): void {
   if (!draftFilters) return;
   const bb = ctx.data?.billboard?.data ?? ctx.data?.starMap?.data;
-  const owners = bb?.overview?.owners ?? [];
+  const owners = bb?.overview?.owners ?? [...new Set(work.visible.flatMap(p=>p.data?.overview.owners??[]))];
   const mapSelect = byId<HTMLSelectElement>("fMap");
   mapSelect.replaceChildren(new Option("全部目标", "all"), new Option("无所属 Map", "none"));
   for (const map of bb?.overview?.maps ?? []) mapSelect.add(new Option(`#${map.iid} ${map.title}`, String(map.iid)));
@@ -1597,13 +1843,6 @@ function wireEvents(): void {
     b.onclick = () => byId<HTMLDialogElement>(b.dataset.close ?? "").close();
   });
 
-  document.querySelectorAll<HTMLButtonElement>("button[data-view]").forEach((b) => {
-    b.onclick = () => {
-      const nextView = normalizeView(b.dataset.view);
-      if (nextView !== state.view || state.reader?.mode === "full") navigate(nextView);
-    };
-  });
-
   document.querySelectorAll<HTMLButtonElement>("[data-filter-status]").forEach((b) => {
     b.onclick = () => {
       const next = b.dataset.filterStatus;
@@ -1641,6 +1880,12 @@ function wireEvents(): void {
     clearAllSharedFilters();
   };
 
+  const shared=byId<HTMLButtonElement>("graphFilters");
+  shared.onclick=()=>{
+    const open=shared.getAttribute("aria-expanded")!=="true";
+    shared.setAttribute("aria-expanded",String(open));
+    shared.textContent=open?"收起共享筛选":"展开共享筛选";
+  };
   const popover = byId<HTMLDetailsElement>("tagPopoverDetails");
   document.addEventListener("pointerdown", event => {
     if (popover.open && !popover.contains(event.target as Node)) popover.open = false;
@@ -1650,6 +1895,20 @@ function wireEvents(): void {
   });
   const search = byId<HTMLInputElement>("query");
   search.addEventListener("keydown", event => {
+    if (!event.isComposing && event.key==="Enter") {
+      event.preventDefault();
+      const result=byId("mainContent").querySelector<HTMLElement>(".record:not(.is-ancestor-context) [data-row-open]");
+      if(result) result.click();
+      else if(state.query.trim()) {
+        const query=state.query;
+        void refreshData().then(()=>{
+          if(query===state.query && document.activeElement===search && !state.reader) {
+            byId("mainContent").querySelector<HTMLElement>(".record:not(.is-ancestor-context) [data-row-open]")?.click();
+          }
+        });
+      }
+      return;
+    }
     if (event.isComposing || event.key !== "ArrowDown") return;
     event.preventDefault();
     enterResults = true;
@@ -1660,13 +1919,14 @@ function wireEvents(): void {
     enterResults = false;
     const changed = state.query.trim() !== search.value.trim();
     state.query = search.value;
+    if (state.filters.state==="open" && /^(?:#?\d+$|https?:\/\/)/i.test(state.query.trim())) state.filters.state="all";
     if (changed) onFilterMutated(true);
   });
 
   // 阅读器返回栈、完整页面升级与 Esc 单层退栈控制
   byId<HTMLButtonElement>("readerBack").onclick = () => void popOrCloseReader(ctx);
   byId<HTMLButtonElement>("readerClose").onclick = () => void popOrCloseReader(ctx);
-  byId<HTMLButtonElement>("readerReturnList").onclick = () => returnToWorkspaceFromReader(ctx);
+  byId<HTMLButtonElement>("readerReturnList").onclick = ctx.goList;
   byId<HTMLButtonElement>("readerFullPage").onclick = () => void upgradePreviewToFullPage(ctx);
 
   const readerDialog = byId<HTMLDialogElement>("reader");
@@ -1734,6 +1994,12 @@ function wireEvents(): void {
     },
     { passive: true },
   );
+  const rememberReader = () => {
+    const reader=state.reader;
+    if(reader?.tab==="body") requestAnimationFrame(()=>{if(reader===state.reader) work.record(reader.id)});
+  };
+  byId("readerScroll").addEventListener("scroll",rememberReader,{passive:true});
+  window.addEventListener("scroll",rememberReader,{passive:true});
 
   leaveCreateForm = wireCreate(ctx, openRepositoryDialog, currentProject);
 
@@ -1809,7 +2075,7 @@ function wireEvents(): void {
     "scroll",
     () => {
       if (state.projectId != null) {
-        state.scroll[`${state.projectId}:${state.view}`] =
+        state.scroll[scrollKey()] =
           byId<HTMLElement>("mainContent").scrollTop;
       }
     },
@@ -1948,6 +2214,8 @@ function renderOfflineSnapshot(): boolean {
   listView.render(billboardHost, cached.data);
   // Only the unfiltered open list is cached. No network-backed action can target a stale identity.
   byId<HTMLElement>("projectFilters").inert = true;
+  byId<HTMLElement>("workhead").inert = true;
+  byId<HTMLElement>("worknav").inert = true;
   byId<HTMLElement>("footer").inert = true;
   byId<HTMLButtonElement>("syncButton").disabled = true;
   byId<HTMLElement>("mainContent").inert = true;
@@ -1987,6 +2255,7 @@ function watchHub(): void {
 }
 
 async function boot(): Promise<void> {
+  work.renderNavigation();
   ctx.dom.mainContent = byId<HTMLElement>("mainContent");
   byId("resultSummary").setAttribute("role", "status");
   wireEvents();
@@ -2031,6 +2300,8 @@ async function boot(): Promise<void> {
     delete document.body.dataset.offlineSnapshot;
     clearListActions();
     byId<HTMLElement>("projectFilters").inert = false;
+    byId<HTMLElement>("workhead").inert = false;
+    byId<HTMLElement>("worknav").inert = false;
     byId<HTMLElement>("footer").inert = false;
     byId<HTMLButtonElement>("syncButton").disabled = false;
     byId<HTMLElement>("mainContent").inert = false;
@@ -2066,9 +2337,9 @@ async function boot(): Promise<void> {
     return;
   }
 
-  if (state.projectId != null) {
+  if (state.projectId != null || state.allProjects) {
     const epoch = ctx.projectEpoch;
-    await ensureProjectSynced();
+    if(!state.allProjects) await ensureProjectSynced();
     if (epoch !== ctx.projectEpoch) return;
     await refreshData("restore");
   } else {
