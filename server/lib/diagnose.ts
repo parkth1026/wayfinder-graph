@@ -3,15 +3,17 @@
 // 不依赖后端进程：后端起不来时启动器 --diagnose 同样能生成。
 import { spawnSync } from "node:child_process";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { PRODUCT_NAME, PRODUCT_VERSION } from "./product.ts";
 import { countRedactedMarkers, redact } from "./logger.ts";
 
@@ -91,6 +93,8 @@ export function generateDiagnosticsPackage(options: DiagnoseOptions): DiagnoseRe
   const registryFile = options.registryFile ?? join(dataRoot, "backends.json");
   const stamp = diagnosticsStamp();
   const staging = join(dataRoot, "runtime", `diag-staging-${stamp}`);
+  const zipName = `${PRODUCT_NAME}-diag-${stamp}.zip`;
+  const tempZip = join(dirname(staging), zipName);
   let redactionCount = 0;
   const collected: string[] = [];
   try {
@@ -216,13 +220,14 @@ export function generateDiagnosticsPackage(options: DiagnoseOptions): DiagnoseRe
     collected.push("数据目录清单");
 
     // 打包：tar -a（Windows 内置 bsdtar，按扩展名选 zip；发行构建同源）
+    // cwd 切到 staging，命令行参数全部使用纯 ASCII 相对路径，避免英文 Windows (CP1252) 下
+    // bsdtar 的 ANSI argv 将非 ASCII 路径字符转为 '?' 导致 chdir 失败。
     const outputDir = options.outputDir ?? join(dataRoot, "diagnostics");
     mkdirSync(outputDir, { recursive: true });
-    const zipName = `${PRODUCT_NAME}-diag-${stamp}.zip`;
     const zipPath = join(outputDir, zipName);
-    // bsdtar 把盘符冒号当远程主机：cwd 切到输出目录、-f 用纯文件名（与发行构建同一处置）。
-    const tar = spawnSync("tar", ["-a", "-c", "-f", zipName, "-C", staging, "."], {
-      cwd: outputDir,
+    rmSync(tempZip, { force: true });
+    const tar = spawnSync("tar", ["-a", "-c", "-f", `../${zipName}`, "."], {
+      cwd: staging,
       encoding: "utf8",
     });
     if (tar.status !== 0)
@@ -233,6 +238,13 @@ export function generateDiagnosticsPackage(options: DiagnoseOptions): DiagnoseRe
         collected,
         error: `打包失败：${tar.stderr}`,
       };
+    rmSync(zipPath, { force: true });
+    try {
+      renameSync(tempZip, zipPath);
+    } catch {
+      cpSync(tempZip, zipPath);
+      rmSync(tempZip, { force: true });
+    }
     return { ok: true, zipPath, zipBytes: statSync(zipPath).size, redactionCount, collected };
   } catch (error) {
     return {
@@ -244,5 +256,6 @@ export function generateDiagnosticsPackage(options: DiagnoseOptions): DiagnoseRe
     };
   } finally {
     rmSync(staging, { recursive: true, force: true });
+    rmSync(tempZip, { force: true });
   }
 }
