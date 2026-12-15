@@ -10,6 +10,7 @@ import process from "node:process";
 import os from "node:os";
 import { PRODUCT_NAME, PRODUCT_VERSION } from "../server/lib/product.ts";
 import { FileLogger } from "../server/lib/logger.ts";
+import { errorMessage, errorStack, readCliStringOption } from "../server/lib/parse.ts";
 import { writeHubRuntime } from "../server/lib/registry.ts";
 import { HubServer } from "./lib/server.ts";
 
@@ -43,17 +44,21 @@ function defaultDataRoot(): string {
   return join(base, "AES", PRODUCT_NAME);
 }
 
-const dataRoot = resolve((args["data-root"] as string) ?? defaultDataRoot());
+const dataRootOpt = readCliStringOption(args, "data-root");
+if (dataRootOpt.kind === "missing-value") {
+  console.error("参数错误：--data-root 需要提供目录路径");
+  process.exit(2);
+}
+const dataRoot = resolve(dataRootOpt.kind === "present" ? dataRootOpt.value : defaultDataRoot());
 mkdirSync(dataRoot, { recursive: true });
-// hub 日志与后端日志同目录（数据根 logs\\），文件名前缀区分。
 const logger = new FileLogger(join(dataRoot, "logs"), "hub");
 const log = (level: "info" | "warn" | "error", message: string, extra?: unknown) =>
   logger[level]("hub", message, extra);
 
 process.on("uncaughtException", (error) => {
-  log("error", "uncaught exception: " + ((error as Error)?.stack ?? String(error)));
+  log("error", "uncaught exception: " + errorStack(error));
   console.error(
-    `hub 异常退出：${(error as Error)?.message ?? error}；日志见 ${logger.fileFor(new Date())}`,
+    `hub 异常退出：${errorMessage(error)}；日志见 ${logger.fileFor(new Date())}`,
   );
   process.exit(1);
 });
@@ -97,8 +102,9 @@ let result: { port: number; reused: boolean };
 try {
   result = await hub.bind(report);
 } catch (error) {
-  log("error", `bind failed: ${(error as Error)?.message ?? error}`);
-  console.error(`hub 启动失败：${(error as Error)?.message ?? error}`);
+  const msg = errorMessage(error);
+  log("error", `bind failed: ${msg}`);
+  console.error(`hub 启动失败：${msg}`);
   process.exit(1);
 }
 const { port, reused } = result;

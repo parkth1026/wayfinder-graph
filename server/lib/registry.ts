@@ -8,7 +8,7 @@ import type { AccessContextRef, Platform } from "../../shared/types.ts";
 export interface RegistryEntry {
   candidateKey: string;
   backendId: string;
-  platform: string;
+  platform: Platform;
   host: string;
   account: string;
   identityId: string;

@@ -2,6 +2,8 @@ import { createHash, createHmac } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { readHubRuntime } from "./registry.ts";
 import { errors } from "./errors.ts";
+import { isPermitId, isPlainObject } from "./parse.ts";
+import type { PermitId } from "../../shared/types.ts";
 import type { AdmissionOutcomeReport, QuotaBucketKind } from "../../hub/lib/admission-authority.ts";
 
 export type ControlRequest = {
@@ -9,14 +11,84 @@ export type ControlRequest = {
   issued: number;
 } & (
   | { action: "acquire"; bucket: QuotaBucketKind; endpoint: string; authGeneration: number }
-  | { action: "complete"; permitId: string; outcome: AdmissionOutcomeReport }
+  | { action: "complete"; permitId: PermitId; outcome: AdmissionOutcomeReport }
 );
 
 export interface ControlResponse {
-  permitId?: string;
+  permitId?: PermitId;
   reason?: string;
   retryAfterMs?: number;
   accepted?: boolean;
+}
+
+function isQuotaBucketKind(value: unknown): value is QuotaBucketKind {
+  return value === "core" || value === "graphql" || value === "search";
+}
+
+function isOptionalBoolean(value: unknown): value is boolean | undefined {
+  return value === undefined || typeof value === "boolean";
+}
+
+function isOptionalNullableFiniteNumber(value: unknown): value is number | null | undefined {
+  return (
+    value === undefined ||
+    value === null ||
+    (typeof value === "number" && Number.isFinite(value))
+  );
+}
+
+function isAdmissionOutcomeHeaders(
+  value: unknown,
+): value is NonNullable<AdmissionOutcomeReport["headers"]> {
+  if (!isPlainObject(value)) return false;
+  return (
+    (value.retryAfter === undefined ||
+      value.retryAfter === null ||
+      typeof value.retryAfter === "string") &&
+    isOptionalNullableFiniteNumber(value.retryAfterMs) &&
+    isOptionalNullableFiniteNumber(value.pollIntervalSec) &&
+    isOptionalNullableFiniteNumber(value.rateLimitLimit) &&
+    isOptionalNullableFiniteNumber(value.rateLimitRemaining) &&
+    isOptionalNullableFiniteNumber(value.rateLimitResetEpochSec)
+  );
+}
+
+function isAdmissionOutcomeReport(value: unknown): value is AdmissionOutcomeReport {
+  if (!isPlainObject(value)) return false;
+  if (value.status !== null && (typeof value.status !== "number" || !Number.isFinite(value.status))) {
+    return false;
+  }
+  return (
+    isOptionalBoolean(value.notModified) &&
+    isOptionalBoolean(value.uncertain) &&
+    isOptionalBoolean(value.timedOut) &&
+    isOptionalBoolean(value.isSecondaryRateLimit) &&
+    (value.headers === undefined || isAdmissionOutcomeHeaders(value.headers))
+  );
+}
+
+export function isControlRequest(value: unknown): value is ControlRequest {
+  if (
+    !isPlainObject(value) ||
+    typeof value.connectionId !== "string" ||
+    value.connectionId.length === 0 ||
+    typeof value.issued !== "number" ||
+    !Number.isFinite(value.issued)
+  ) {
+    return false;
+  }
+  if (value.action === "acquire") {
+    return (
+      isQuotaBucketKind(value.bucket) &&
+      typeof value.endpoint === "string" &&
+      typeof value.authGeneration === "number" &&
+      Number.isFinite(value.authGeneration)
+    );
+  }
+  if (value.action === "complete") {
+    return isPermitId(value.permitId) && isAdmissionOutcomeReport(value.outcome);
+  }
+  return false;
 }
 
 export function controlSignature(key: string, payload: unknown): string {

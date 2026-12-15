@@ -9,8 +9,9 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { AccessContextRef, Platform } from "../../shared/types.ts";
+import type { AccessContextRef, PermitId, Platform } from "../../shared/types.ts";
 import { parseRetryAfterHeaderMs } from "../../server/lib/cli-transport.ts";
+import { parsePermitId } from "../../server/lib/parse.ts";
 
 export type QuotaBucketKind = "core" | "graphql" | "search";
 
@@ -71,7 +72,7 @@ export interface AdmissionAcquireRequest {
 }
 
 export interface AdmissionPermit {
-  permitId: string;
+  permitId: PermitId;
   authorityEpoch: number;
   principalKey: string;
   hostKey: string;
@@ -189,7 +190,7 @@ export class AdmissionAuthority {
   hosts: Map<string, PersistedHostState>;
   endpoints: Map<string, PersistedPollEndpointState>;
   inflightByPrincipal: Map<string, number>;
-  activePermits: Map<string, ActivePermitRecord>;
+  activePermits: Map<PermitId, ActivePermitRecord>;
 
   constructor(options: AdmissionAuthorityOptions) {
     this.dataRoot = options.dataRoot;
@@ -361,7 +362,7 @@ export class AdmissionAuthority {
     this.inflightByPrincipal.set(principalKey, currentInflight + 1);
 
     const permit: AdmissionPermit = {
-      permitId: `adm_${this.authorityEpoch}_${randomBytes(6).toString("hex")}`,
+      permitId: parsePermitId(`adm_${this.authorityEpoch}_${randomBytes(6).toString("hex")}`),
       authorityEpoch: this.authorityEpoch,
       principalKey,
       hostKey,

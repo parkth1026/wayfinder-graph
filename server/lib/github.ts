@@ -1,8 +1,4 @@
-// GitHub REST 只读客户端：参与集合发现、Issue/评论读取（排除 PR）、原生关系（parent/sub-issues/dependencies）。
-// 仓库以数值 repositoryId 寻址（/repositories/{id}/...），改名/转移不破坏身份；
-// token 仅经 Authorization 头发送，错误信息不携带请求头。条件请求（ETag/If-None-Match）按 URL 持久化验证器。
-import { errors } from "./errors.ts";
-import type { ApiError } from "./errors.ts";
+import { errors, ApiError } from "./errors.ts";
 import type { CommonIssue, RawGitHubIssue } from "./model.ts";
 import { USER_AGENT } from "./product.ts";
 import { upstreamFetch } from "./outlet.ts";
@@ -100,15 +96,20 @@ function classifyGitHub(
   return errors.upstreamUnavailable(`GitHub 返回 ${status}`);
 }
 
-async function githubFetch(
-  apiBase: string,
-  token: string,
-  url: string,
-  { signal }: GitHubFetchOptions = {},
-  ctx: { operation?: string; what?: string; page?: number } = {},
-  conditional = false,
-): Promise<{ notModified: boolean; response: Response | null }> {
-  void apiBase;
+type GitHubFetchOutcome =
+  | { notModified: true; response: Response | null }
+  | { notModified: false; response: Response };
+
+async function githubFetch(params: {
+  apiBase: string;
+  token: string;
+  url: string;
+  options?: GitHubFetchOptions;
+  ctx?: { operation?: string; what?: string; page?: number };
+  conditional?: boolean;
+}): Promise<GitHubFetchOutcome> {
+  const { token, url, options = {}, ctx = {}, conditional = false } = params;
+  const { signal } = options;
   let result: { notModified: boolean; response: Response | null };
   try {
     result = await upstreamFetch(
@@ -132,7 +133,7 @@ async function githubFetch(
     }
     if ((cause as { outletTimeout?: boolean })?.outletTimeout)
       throw errors.upstreamUnavailable("请求被限流器延迟过久");
-    if ((cause as Error | undefined)?.name === "AbortError") throw cause;
+    if (cause instanceof Error && cause.name === "AbortError") throw cause;
     const err = errors.upstreamUnavailable(
       (cause as NodeJS.ErrnoException | undefined)?.code === "ENOTFOUND"
         ? "域名无法解析"
@@ -141,31 +142,41 @@ async function githubFetch(
     err.cause = cause;
     throw err;
   }
+  if (result.notModified) {
+    return { notModified: true, response: result.response };
+  }
   const response = result.response;
-  // 304 带回响应对象（为了读响应头），它不是失败。
-  if (!result.notModified && response && !response.ok) {
+  if (!response) {
+    throw errors.upstreamUnavailable("网络不可达");
+  }
+  if (!response.ok) {
     if (response.status === 429) throw errors.rateLimited(retryAtFrom(response.headers));
     const body = await response.text().catch(() => "");
     throw classifyGitHub(response.status, response.headers, body, ctx);
   }
-  return { notModified: result.notModified, response };
+  return { notModified: false, response };
 }
 
-async function githubJson<T>(
-  apiBase: string,
-  token: string,
-  path: string,
-  options: GitHubFetchOptions | undefined,
-  ctx?: { operation?: string; what?: string; page?: number },
-  conditional = false,
-): Promise<{ notModified: boolean; json?: T; headers?: Headers }> {
+type GitHubJsonOutcome<T> =
+  | { notModified: true }
+  | { notModified: false; json: T; headers: Headers };
+
+async function githubJson<T>(params: {
+  apiBase: string;
+  token: string;
+  path: string;
+  options?: GitHubFetchOptions;
+  ctx?: { operation?: string; what?: string; page?: number };
+  conditional?: boolean;
+}): Promise<GitHubJsonOutcome<T>> {
+  const { apiBase, token, path, options, ctx, conditional = false } = params;
   const url = path.startsWith("http") ? path : `${apiBase}${path}`;
-  const result = await githubFetch(apiBase, token, url, options ?? {}, ctx, conditional);
+  const result = await githubFetch({ apiBase, token, url, options, ctx, conditional });
   if (result.notModified) return { notModified: true };
   return {
     notModified: false,
-    json: (await result.response!.json()) as T,
-    headers: result.response!.headers,
+    json: (await result.response.json()) as T,
+    headers: result.response.headers,
   };
 }
 
@@ -186,14 +197,13 @@ async function paginate<T>(
   const seen = new Set([resource.href]);
   let lastPage: number | null = null;
   for (let page = 1; page <= MAX_PAGES; page += 1) {
-    const result = await githubJson<T[]>(
+    const result = await githubJson<T[]>({
       apiBase,
       token,
-      url,
-      undefined,
-      { ...ctx, page },
-      conditional && page === 1,
-    );
+      path: url,
+      ctx: { ...ctx, page },
+      conditional: conditional && page === 1,
+    });
     if (result.notModified) return { notModified: true, pages: page };
     const list = result.json;
     if (!Array.isArray(list)) throw errors.upstreamUnavailable("GitHub 返回了非数组分页负载");
@@ -301,11 +311,14 @@ export async function getRepo(
   const path = /^\d+$/.test(String(idOrPath))
     ? `repositories/${idOrPath}`
     : `repos/${String(idOrPath).replace(/^\/+/, "")}`;
-  const result = await githubJson<GitHubRepo>(apiBase, token, path, undefined, {
-    operation: "repo-detail",
-    what: "仓库",
+  const result = await githubJson<GitHubRepo>({
+    apiBase,
+    token,
+    path,
+    ctx: { operation: "repo-detail", what: "仓库" },
   });
-  return result.json!;
+  if (result.notModified) throw errors.upstreamUnavailable("仓库详情意外返回 304");
+  return result.json;
 }
 
 export async function getIssue(
@@ -314,14 +327,14 @@ export async function getIssue(
   repoId: string | number,
   number_: number,
 ): Promise<CommonIssue> {
-  const result = await githubJson<RawGitHubIssue>(
+  const result = await githubJson<RawGitHubIssue>({
     apiBase,
     token,
-    `repositories/${repoId}/issues/${number_}`,
-    undefined,
-    { operation: "issue-detail", what: "Issue" },
-  );
-  const common = toCommonIssue(result.json!);
+    path: `repositories/${repoId}/issues/${number_}`,
+    ctx: { operation: "issue-detail", what: "Issue" },
+  });
+  if (result.notModified) throw errors.upstreamUnavailable("Issue 详情意外返回 304");
+  const common = toCommonIssue(result.json);
   if (!common) throw errors.notFound(`#${number_} 是 Pull Request，不在 Issue 读取范围`);
   return common;
 }
@@ -426,17 +439,16 @@ export async function getRelations(
     repoUrl: string;
   } | null = null;
   try {
-    const result = await githubJson<RawRelationItem>(
+    const result = await githubJson<RawRelationItem>({
       apiBase,
       token,
-      `repositories/${repoId}/issues/${number_}/parent`,
-      undefined,
-      { operation: "issue-parent" },
-    );
-    if (result.json && Number.isSafeInteger(result.json.number) && !result.json.pull_request)
+      path: `repositories/${repoId}/issues/${number_}/parent`,
+      ctx: { operation: "issue-parent" },
+    });
+    if (!result.notModified && Number.isSafeInteger(result.json.number) && !result.json.pull_request)
       parent = relationItem(result.json);
   } catch (error) {
-    if ((error as ApiError)?.code !== "NOT_FOUND") throw error; // 无父Issue 返回 404，是正常信号
+    if (!(error instanceof ApiError) || error.code !== "NOT_FOUND") throw error; // 无父Issue 返回 404，是正常信号
   }
   const children: number[] = [];
   const externalChildren: (ReturnType<typeof relationItem> & { kind: string })[] = [];
@@ -515,14 +527,14 @@ export interface GitHubUser {
 }
 
 export async function getCurrentUser(apiBase: string, token: string): Promise<GitHubUser> {
-  const result = await githubJson<{ id: number; login: string; name?: string | null }>(
+  const result = await githubJson<{ id: number; login: string; name?: string | null }>({
     apiBase,
     token,
-    "user",
-    undefined,
-    { operation: "current-user" },
-  );
-  const raw = result.json!;
+    path: "user",
+    ctx: { operation: "current-user" },
+  });
+  if (result.notModified) throw errors.upstreamUnavailable("当前用户意外返回 304");
+  const raw = result.json;
   return { id: raw.id, username: raw.login, name: raw.name ?? raw.login };
 }
 

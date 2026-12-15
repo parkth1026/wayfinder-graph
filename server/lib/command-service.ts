@@ -14,10 +14,12 @@ import type {
   CommandPayloadMap,
   CommandSubmissionInput,
   OperationActionKind,
+  OperationLifecycleState,
   OperationRecord,
   OperationsListResponse,
   Platform,
   RemoteRef,
+  TypedCommandVariant,
 } from "../../shared/types.ts";
 import {
   type CapabilityContextInput,
@@ -26,8 +28,9 @@ import {
   parseBodyPartOf,
 } from "../domain/kernel.ts";
 import { ApiError } from "./errors.ts";
+import { isPlainObject } from "./parse.ts";
 
-const SUPPORTED_ACTIONS: Record<string, true> = {
+const SUPPORTED_ACTIONS = {
   "create-issue": true,
   "edit-issue": true,
   "close-issue": true,
@@ -37,7 +40,46 @@ const SUPPORTED_ACTIONS: Record<string, true> = {
   "edit-comment": true,
   "delete-comment": true,
   "update-relations": true,
-};
+} satisfies Record<OperationActionKind, true>;
+
+function createOperationRecord(
+  meta: Pick<
+    OperationRecord,
+    "clientRequestId" | "operationId" | "accessContext" | "target" | "action" | "baseVersion" | "createdAt"
+  >,
+  lifecycle: OperationLifecycleState,
+): OperationRecord {
+  const { kind: _kind, ...state } = lifecycle;
+  return {
+    ...meta,
+    ...state,
+    updatedAt: meta.createdAt,
+  };
+}
+
+function applyOperationLifecycle(
+  record: OperationRecord,
+  lifecycle: OperationLifecycleState,
+  updatedAt: string,
+): void {
+  const { kind: _kind, ...state } = lifecycle;
+  Object.assign(record, state);
+  record.updatedAt = updatedAt;
+}
+
+function isOperationActionKind(action: unknown): action is OperationActionKind {
+  return typeof action === "string" && Object.hasOwn(SUPPORTED_ACTIONS, action);
+}
+
+function toTypedCommandVariant(
+  action: OperationActionKind,
+  payload: CommandPayloadMap[OperationActionKind],
+): TypedCommandVariant {
+  if (!isOperationActionKind(action)) {
+    throw new ApiError(400, "BAD_REQUEST", `未知 Command 动作：${String(action)}`, null, false);
+  }
+  return { action, payload } as TypedCommandVariant;
+}
 
 const TIER_HTTP_STATUS: Record<CapabilityTierStatus, number> = {
   supported: 200,
@@ -151,15 +193,23 @@ export type ResolvedRemoteCommand =
     }
   | {
       kind: "update-relations";
-      platform: Platform;
+      platform: "github";
       projectKey: string;
       iid: number;
-      routingMode: "native" | "body-convention-and-relates";
-      updatedBody?: string;
+      routingMode: "native";
       nativeParentIid?: number | null;
       nativeBlockedByIids?: number[];
       nativeRelatesToIids?: number[];
-      gitlabRelatesToLinks?: GitLabRelatesToLinkSpec[];
+    }
+  | {
+      kind: "update-relations";
+      platform: "gitlab";
+      projectKey: string;
+      iid: number;
+      routingMode: "body-convention-and-relates";
+      updatedBody?: string;
+      nativeBlockedByIids?: number[];
+      gitlabRelatesToLinks: GitLabRelatesToLinkSpec[];
     };
 
 export interface RemoteCommandResult {
@@ -199,13 +249,21 @@ export type ProjectionCallback = (
   result: RemoteCommandResult | void,
 ) => Promise<number | void> | number | void;
 
-export interface UnknownVerificationOutcome {
-  authUnavailable?: boolean;
-  status: "succeeded" | "not-applied" | "inconclusive";
-  resolvedTarget?: RemoteRef;
-  item?: RemoteCommandResult["item"];
-  reason?: string;
-}
+export type UnknownVerificationOutcome =
+  | {
+      status: "succeeded";
+      resolvedTarget?: RemoteRef;
+      item?: RemoteCommandResult["item"];
+    }
+  | {
+      status: "not-applied";
+      reason?: string;
+    }
+  | {
+      status: "inconclusive";
+      authUnavailable?: boolean;
+      reason?: string;
+    };
 
 export type UnknownOperationVerifier = (
   operation: OperationRecord,
@@ -555,35 +613,42 @@ export class CommandService {
 
   private buildTargetRef(
     ctx: AccessContextRef,
-    action: OperationActionKind,
-    payload: CommandPayloadMap[OperationActionKind],
+    cmd: TypedCommandVariant,
   ): OperationRecord["target"] {
-    if (action === "create-issue") {
-      return { projectKey: this.projectKey, kind: "new-issue" };
+    switch (cmd.action) {
+      case "create-issue":
+        return { projectKey: this.projectKey, kind: "new-issue" };
+      case "edit-comment":
+      case "delete-comment":
+        return {
+          platform: ctx.platform,
+          host: ctx.host,
+          projectKey: this.projectKey,
+          kind: "comment",
+          stableId: `${cmd.payload.iid}:${cmd.payload.commentId}`,
+          displayNumber: cmd.payload.iid,
+        };
+      case "edit-issue":
+      case "close-issue":
+      case "reopen-issue":
+      case "delete-issue":
+      case "create-comment":
+      case "update-relations":
+        return {
+          platform: ctx.platform,
+          host: ctx.host,
+          projectKey: this.projectKey,
+          kind: "issue",
+          stableId: String(cmd.payload.iid),
+          displayNumber: cmd.payload.iid,
+        };
+      default: {
+        const _exhaustive: never = cmd;
+        return _exhaustive;
+      }
     }
-    if (action === "edit-comment" || action === "delete-comment") {
-      const p = payload as CommandPayloadMap["edit-comment"];
-      return {
-        platform: ctx.platform,
-        host: ctx.host,
-        projectKey: this.projectKey,
-        kind: "comment",
-        stableId: `${p.iid}:${p.commentId}`,
-        displayNumber: p.iid,
-      };
-    }
-    const p = payload as { iid: number };
-    return {
-      platform: ctx.platform,
-      host: ctx.host,
-      projectKey: this.projectKey,
-      kind: "issue",
-      stableId: String(p.iid),
-      displayNumber: p.iid,
-    };
   }
 
-  /** 检查同目标是否存在 `blocksTargetWrites === true` (`remoteOutcome === "unknown"`) 的屏障。 */
   private assertNoTargetWriteBarrier(target: OperationRecord["target"], excludeOperationId?: string): void {
     if (target.kind === "new-issue") return;
 
@@ -604,15 +669,10 @@ export class CommandService {
   }
 
   private validatePayloadAndCapabilities(
-    action: OperationActionKind,
-    payload: CommandPayloadMap[OperationActionKind],
+    cmd: TypedCommandVariant,
     capabilities: CapabilityMatrix,
     extra?: SubmitCommandExtraOptions,
   ): void {
-    if (!SUPPORTED_ACTIONS[action]) {
-      throw new ApiError(400, "BAD_REQUEST", `未知 Command 动作：${String(action)}`, null, false);
-    }
-
     if (extra?.workflowStatus !== undefined && extra.workflowStatus !== null) {
       if (capabilities.nativeWorkflow.status !== "supported") {
         throw new ApiError(
@@ -625,8 +685,10 @@ export class CommandService {
       }
     }
 
-    const rawRecord = payload as unknown as Record<string, unknown>;
-    if ("workflowStatus" in rawRecord && rawRecord.workflowStatus !== undefined && rawRecord.workflowStatus !== null) {
+    if (!isPlainObject(cmd.payload)) {
+      throw new ApiError(400, "BAD_REQUEST", "Command payload 必须为对象", null, false);
+    }
+    if ("workflowStatus" in cmd.payload && cmd.payload.workflowStatus !== undefined && cmd.payload.workflowStatus !== null) {
       if (capabilities.nativeWorkflow.status !== "supported") {
         throw new ApiError(
           TIER_HTTP_STATUS[capabilities.nativeWorkflow.status] ?? 422,
@@ -638,9 +700,9 @@ export class CommandService {
       }
     }
 
-    switch (action) {
+    switch (cmd.action) {
       case "create-issue": {
-        const p = payload as CommandPayloadMap["create-issue"];
+        const p = cmd.payload;
         if (typeof p.title !== "string" || p.title.trim().length === 0) {
           throw new ApiError(400, "BAD_REQUEST", "创建 Issue 标题不能为空", null, false);
         }
@@ -666,7 +728,7 @@ export class CommandService {
         break;
       }
       case "edit-issue": {
-        const p = payload as CommandPayloadMap["edit-issue"];
+        const p = cmd.payload;
         if (!Number.isSafeInteger(p.iid) || p.iid <= 0) {
           throw new ApiError(400, "BAD_REQUEST", "iid 必须为正整数", null, false);
         }
@@ -683,7 +745,7 @@ export class CommandService {
       }
       case "close-issue":
       case "reopen-issue": {
-        const p = payload as CommandPayloadMap["close-issue"];
+        const p = cmd.payload;
         if (!Number.isSafeInteger(p.iid) || p.iid <= 0) {
           throw new ApiError(400, "BAD_REQUEST", "iid 必须为正整数", null, false);
         }
@@ -693,12 +755,11 @@ export class CommandService {
         break;
       }
       case "delete-issue": {
-        // 严禁把 delete-issue 伪装降级为 close-issue！必须显式确认永久删除且四层矩阵 deleteIssue === "supported"
-        const p = payload as { iid: number; confirmPermanentDelete?: unknown };
+        const p = cmd.payload;
         if (!Number.isSafeInteger(p.iid) || p.iid <= 0) {
           throw new ApiError(400, "BAD_REQUEST", "iid 必须为正整数", null, false);
         }
-        if (p.confirmPermanentDelete !== true) {
+        if ((p.confirmPermanentDelete as unknown) !== true) {
           throw new ApiError(
             422,
             "DELETE_CONFIRMATION_REQUIRED",
@@ -713,7 +774,7 @@ export class CommandService {
         break;
       }
       case "create-comment": {
-        const p = payload as CommandPayloadMap["create-comment"];
+        const p = cmd.payload;
         if (!Number.isSafeInteger(p.iid) || p.iid <= 0) {
           throw new ApiError(400, "BAD_REQUEST", "iid 必须为正整数", null, false);
         }
@@ -725,7 +786,7 @@ export class CommandService {
         break;
       }
       case "edit-comment": {
-        const p = payload as CommandPayloadMap["edit-comment"];
+        const p = cmd.payload;
         if (!Number.isSafeInteger(p.iid) || p.iid <= 0) {
           throw new ApiError(400, "BAD_REQUEST", "iid 必须为正整数", null, false);
         }
@@ -750,7 +811,7 @@ export class CommandService {
         break;
       }
       case "delete-comment": {
-        const p = payload as CommandPayloadMap["delete-comment"];
+        const p = cmd.payload;
         if (!Number.isSafeInteger(p.iid) || p.iid <= 0) {
           throw new ApiError(400, "BAD_REQUEST", "iid 必须为正整数", null, false);
         }
@@ -772,7 +833,7 @@ export class CommandService {
         break;
       }
       case "update-relations": {
-        const p = payload as CommandPayloadMap["update-relations"];
+        const p = cmd.payload;
         if (!Number.isSafeInteger(p.iid) || p.iid <= 0) {
           throw new ApiError(400, "BAD_REQUEST", "iid 必须为正整数", null, false);
         }
@@ -834,148 +895,159 @@ export class CommandService {
         }
         break;
       }
+      default: {
+        const _exhaustive: never = cmd;
+        void _exhaustive;
+      }
     }
   }
 
-  /** 检测同字段并发修改冲突：远端/当前快照既不等于 expected 基线也不等于草稿目标值时，保留草稿并返回冲突差异。 */
   private async detectConcurrentConflicts(
-    action: OperationActionKind,
-    payload: CommandPayloadMap[OperationActionKind],
+    cmd: TypedCommandVariant,
     baseVersion: string | null,
   ): Promise<{ diffs: CommandConflictDiff[]; currentIssue: TargetIssueSnapshot | null }> {
     if (!this.targetStateReader) {
       return { diffs: [], currentIssue: null };
     }
 
-    if (action === "edit-issue") {
-      const p = payload as CommandPayloadMap["edit-issue"];
-      const current = await this.targetStateReader.getIssue(this.projectKey, p.iid);
-      if (!current) return { diffs: [], currentIssue: null };
-      const diffs: CommandConflictDiff[] = [];
-
-      if (p.title !== undefined && p.expectedTitle !== undefined) {
-        if (current.title !== p.expectedTitle && current.title !== p.title) {
-          diffs.push({
-            field: "title",
-            baseValue: p.expectedTitle,
-            draftValue: p.title,
-            remoteValue: current.title,
-          });
-        }
-      }
-      if (p.body !== undefined && p.expectedBody !== undefined) {
-        if (current.body !== p.expectedBody && current.body !== p.body) {
-          diffs.push({
-            field: "body",
-            baseValue: p.expectedBody,
-            draftValue: p.body,
-            remoteValue: current.body,
-          });
-        }
-      }
-      if (
-        diffs.length === 0 &&
-        baseVersion !== null &&
-        current.version !== undefined &&
-        current.version !== null &&
-        current.version !== baseVersion
-      ) {
-        if (p.title !== undefined && p.expectedTitle === undefined && current.title !== p.title) {
-          diffs.push({
-            field: "title",
-            baseValue: baseVersion,
-            draftValue: p.title,
-            remoteValue: current.title,
-          });
-        }
-        if (p.body !== undefined && p.expectedBody === undefined && current.body !== p.body) {
-          diffs.push({
-            field: "body",
-            baseValue: baseVersion,
-            draftValue: p.body,
-            remoteValue: current.body,
-          });
-        }
-      }
-      return { diffs, currentIssue: current };
-    }
-
-    if (action === "edit-comment" || action === "delete-comment") {
-      const p = payload as CommandPayloadMap["edit-comment"];
-      const currentComment = await this.targetStateReader.getComment(this.projectKey, p.iid, p.commentId);
-      if (currentComment?.legacyUnmapped) {
-        throw new ApiError(
-          409,
-          "LEGACY_UNMAPPED_COMMENT",
-          "历史缓存评论缺少远端稳定 ID，需先刷新获取真实评论 ID 后才能编辑或删除",
-          null,
-          false,
-        );
-      }
-      if (action === "edit-comment" && currentComment) {
+    switch (cmd.action) {
+      case "edit-issue": {
+        const p = cmd.payload;
+        const current = await this.targetStateReader.getIssue(this.projectKey, p.iid);
+        if (!current) return { diffs: [], currentIssue: null };
         const diffs: CommandConflictDiff[] = [];
-        if (p.expectedBody !== undefined) {
-          if (currentComment.body !== p.expectedBody && currentComment.body !== p.body) {
+
+        if (p.title !== undefined && p.expectedTitle !== undefined) {
+          if (current.title !== p.expectedTitle && current.title !== p.title) {
+            diffs.push({
+              field: "title",
+              baseValue: p.expectedTitle,
+              draftValue: p.title,
+              remoteValue: current.title,
+            });
+          }
+        }
+        if (p.body !== undefined && p.expectedBody !== undefined) {
+          if (current.body !== p.expectedBody && current.body !== p.body) {
             diffs.push({
               field: "body",
               baseValue: p.expectedBody,
               draftValue: p.body,
+              remoteValue: current.body,
+            });
+          }
+        }
+        if (
+          diffs.length === 0 &&
+          baseVersion !== null &&
+          current.version !== undefined &&
+          current.version !== null &&
+          current.version !== baseVersion
+        ) {
+          if (p.title !== undefined && p.expectedTitle === undefined && current.title !== p.title) {
+            diffs.push({
+              field: "title",
+              baseValue: baseVersion,
+              draftValue: p.title,
+              remoteValue: current.title,
+            });
+          }
+          if (p.body !== undefined && p.expectedBody === undefined && current.body !== p.body) {
+            diffs.push({
+              field: "body",
+              baseValue: baseVersion,
+              draftValue: p.body,
+              remoteValue: current.body,
+            });
+          }
+        }
+        return { diffs, currentIssue: current };
+      }
+      case "edit-comment":
+      case "delete-comment": {
+        const p = cmd.payload;
+        const currentComment = await this.targetStateReader.getComment(this.projectKey, p.iid, p.commentId);
+        if (currentComment?.legacyUnmapped) {
+          throw new ApiError(
+            409,
+            "LEGACY_UNMAPPED_COMMENT",
+            "历史缓存评论缺少远端稳定 ID，需先刷新获取真实评论 ID 后才能编辑或删除",
+            null,
+            false,
+          );
+        }
+        if (cmd.action === "edit-comment" && currentComment) {
+          const ep = cmd.payload;
+          const diffs: CommandConflictDiff[] = [];
+          if (ep.expectedBody !== undefined) {
+            if (currentComment.body !== ep.expectedBody && currentComment.body !== ep.body) {
+              diffs.push({
+                field: "body",
+                baseValue: ep.expectedBody,
+                draftValue: ep.body,
+                remoteValue: currentComment.body,
+              });
+            }
+          } else if (
+            baseVersion !== null &&
+            currentComment.version !== undefined &&
+            currentComment.version !== null &&
+            currentComment.version !== baseVersion &&
+            currentComment.body !== ep.body
+          ) {
+            diffs.push({
+              field: "body",
+              baseValue: baseVersion,
+              draftValue: ep.body,
               remoteValue: currentComment.body,
             });
           }
-        } else if (
-          baseVersion !== null &&
-          currentComment.version !== undefined &&
-          currentComment.version !== null &&
-          currentComment.version !== baseVersion &&
-          currentComment.body !== p.body
-        ) {
-          diffs.push({
-            field: "body",
-            baseValue: baseVersion,
-            draftValue: p.body,
-            remoteValue: currentComment.body,
-          });
+          return { diffs, currentIssue: null };
         }
-        return { diffs, currentIssue: null };
+        return { diffs: [], currentIssue: null };
       }
-      return { diffs: [], currentIssue: null };
-    }
+      case "update-relations": {
+        const p = cmd.payload;
+        const current = await this.targetStateReader.getIssue(this.projectKey, p.iid);
+        if (!current) return { diffs: [], currentIssue: null };
+        const diffs: CommandConflictDiff[] = [];
 
-    if (action === "update-relations") {
-      const p = payload as CommandPayloadMap["update-relations"];
-      const current = await this.targetStateReader.getIssue(this.projectKey, p.iid);
-      if (!current) return { diffs: [], currentIssue: null };
-      const diffs: CommandConflictDiff[] = [];
+        const capCtx = this.getCapabilityContext();
+        const touchesBody =
+          capCtx.platform === "gitlab" &&
+          (p.parentIid !== undefined || (capCtx.gitlabFreeTier !== false && p.blockedByIids !== undefined));
 
-      const capCtx = this.getCapabilityContext();
-      const touchesBody =
-        capCtx.platform === "gitlab" &&
-        (p.parentIid !== undefined || (capCtx.gitlabFreeTier !== false && p.blockedByIids !== undefined));
-
-      if (p.expectedBody !== undefined && (touchesBody || p.expectedBody !== current.body)) {
-        const draftBody = formatCanonicalRelationBody(p.expectedBody, {
-          parentIid: p.parentIid,
-          blockedByIids: p.blockedByIids,
-        });
-        if (current.body !== p.expectedBody && current.body !== draftBody) {
-          diffs.push({
-            field: "body",
-            baseValue: p.expectedBody,
-            draftValue: draftBody,
-            remoteValue: current.body,
+        if (p.expectedBody !== undefined && (touchesBody || p.expectedBody !== current.body)) {
+          const draftBody = formatCanonicalRelationBody(p.expectedBody, {
+            parentIid: p.parentIid,
+            blockedByIids: p.blockedByIids,
           });
+          if (current.body !== p.expectedBody && current.body !== draftBody) {
+            diffs.push({
+              field: "body",
+              baseValue: p.expectedBody,
+              draftValue: draftBody,
+              remoteValue: current.body,
+            });
+          }
         }
+        return { diffs, currentIssue: current };
       }
-      return { diffs, currentIssue: current };
+      case "create-issue":
+      case "close-issue":
+      case "reopen-issue":
+      case "delete-issue":
+      case "create-comment":
+        return { diffs: [], currentIssue: null };
+      default: {
+        const _exhaustive: never = cmd;
+        return _exhaustive;
+      }
     }
-
-    return { diffs: [], currentIssue: null };
   }
 
   private buildResolvedRemoteCommand(
-    action: OperationActionKind,
-    payload: CommandPayloadMap[OperationActionKind],
+    cmd: TypedCommandVariant,
     currentIssue: TargetIssueSnapshot | null,
   ): ResolvedRemoteCommand {
     const capCtx = this.getCapabilityContext();
@@ -983,9 +1055,9 @@ export class CommandService {
     const freeTier = platform === "gitlab" && capCtx.gitlabFreeTier !== false;
     const resolvedTargetProjectId = this.targetProjectId ?? this.projectKey;
 
-    switch (action) {
+    switch (cmd.action) {
       case "create-issue": {
-        const p = payload as CommandPayloadMap["create-issue"];
+        const p = cmd.payload;
         const blocked = normalizePositiveIids(p.blockedByIids, "blockedByIids");
         if (platform === "gitlab") {
           const bodyWithConventions = p.parentIid == null && !blocked.length ? p.body : formatCanonicalRelationBody(p.body, {
@@ -1038,7 +1110,7 @@ export class CommandService {
         };
       }
       case "edit-issue": {
-        const p = payload as CommandPayloadMap["edit-issue"];
+        const p = cmd.payload;
         return {
           kind: "edit-issue",
           platform,
@@ -1048,57 +1120,45 @@ export class CommandService {
           body: p.body,
         };
       }
-      case "close-issue": {
-        const p = payload as CommandPayloadMap["close-issue"];
-        return { kind: "close-issue", platform, projectKey: this.projectKey, iid: p.iid };
-      }
-      case "reopen-issue": {
-        const p = payload as CommandPayloadMap["reopen-issue"];
-        return { kind: "reopen-issue", platform, projectKey: this.projectKey, iid: p.iid };
-      }
-      case "delete-issue": {
-        const p = payload as CommandPayloadMap["delete-issue"];
+      case "close-issue":
+        return { kind: "close-issue", platform, projectKey: this.projectKey, iid: cmd.payload.iid };
+      case "reopen-issue":
+        return { kind: "reopen-issue", platform, projectKey: this.projectKey, iid: cmd.payload.iid };
+      case "delete-issue":
         return {
           kind: "delete-issue",
           platform,
           projectKey: this.projectKey,
-          iid: p.iid,
+          iid: cmd.payload.iid,
           confirmPermanentDelete: true,
         };
-      }
-      case "create-comment": {
-        const p = payload as CommandPayloadMap["create-comment"];
+      case "create-comment":
         return {
           kind: "create-comment",
           platform,
           projectKey: this.projectKey,
-          iid: p.iid,
-          body: p.body,
+          iid: cmd.payload.iid,
+          body: cmd.payload.body,
         };
-      }
-      case "edit-comment": {
-        const p = payload as CommandPayloadMap["edit-comment"];
+      case "edit-comment":
         return {
           kind: "edit-comment",
           platform,
           projectKey: this.projectKey,
-          iid: p.iid,
-          commentId: p.commentId,
-          body: p.body,
+          iid: cmd.payload.iid,
+          commentId: cmd.payload.commentId,
+          body: cmd.payload.body,
         };
-      }
-      case "delete-comment": {
-        const p = payload as CommandPayloadMap["delete-comment"];
+      case "delete-comment":
         return {
           kind: "delete-comment",
           platform,
           projectKey: this.projectKey,
-          iid: p.iid,
-          commentId: p.commentId,
+          iid: cmd.payload.iid,
+          commentId: cmd.payload.commentId,
         };
-      }
       case "update-relations": {
-        const p = payload as CommandPayloadMap["update-relations"];
+        const p = cmd.payload;
         const blocked = p.blockedByIids !== undefined ? normalizePositiveIids(p.blockedByIids, "blockedByIids") : undefined;
         const relates = p.relatesToIids !== undefined ? normalizePositiveIids(p.relatesToIids, "relatesToIids") : undefined;
 
@@ -1162,6 +1222,10 @@ export class CommandService {
           gitlabRelatesToLinks,
         };
       }
+      default: {
+        const _exhaustive: never = cmd;
+        return _exhaustive;
+      }
     }
   }
 
@@ -1194,7 +1258,7 @@ export class CommandService {
       }
       if (existing.payloadHash !== payloadHash &&
           (!(input.action === "create-issue" || input.action === "create-comment") ||
-           !this.sameCreation(existing, this.buildResolvedRemoteCommand(input.action, input.payload, null)))) {
+           !this.sameCreation(existing, this.buildResolvedRemoteCommand(toTypedCommandVariant(input.action, input.payload), null)))) {
         throw new ApiError(
           409,
           "REQUEST_ID_PAYLOAD_MISMATCH",
@@ -1213,35 +1277,37 @@ export class CommandService {
       };
     }
 
-    // 2. 四层平台能力矩阵门禁与载荷合法性校验
+    const typedCmd = toTypedCommandVariant(input.action, input.payload);
     const saveAsDraft = input.saveAsDraftOnly === true || this.isOfflineFn();
     const capabilities = this.evaluateCapabilities(saveAsDraft);
-    this.validatePayloadAndCapabilities(input.action, input.payload, capabilities, extra);
+    this.validatePayloadAndCapabilities(typedCmd, capabilities, extra);
 
-    // 3. 目标级 unknown 写屏障检查（同目标拦截，无关目标放行）
-    const target = this.buildTargetRef(ctx, input.action, input.payload);
+    const target = this.buildTargetRef(ctx, typedCmd);
     this.assertNoTargetWriteBarrier(target);
 
     const createdAt = this.nowFn().toISOString();
 
-    // 4. 离线或显式仅存草稿：不自动发送，落盘为 draft
     if (saveAsDraft) {
-      const record: OperationRecord = {
-        clientRequestId: input.clientRequestId,
-        operationId: `op_${randomUUID()}`,
-        accessContext: structuredClone(ctx),
-        target,
-        action: input.action,
-        baseVersion: input.baseVersion ?? null,
-        dispatchState: "draft",
-        remoteOutcome: "pending",
-        projectionState: "pending",
-        verificationState: "not-needed",
-        blocksTargetWrites: false,
-        createdAt,
-        updatedAt: createdAt,
-        error: null,
-      };
+      const record = createOperationRecord(
+        {
+          clientRequestId: input.clientRequestId,
+          operationId: `op_${randomUUID()}`,
+          accessContext: structuredClone(ctx),
+          target,
+          action: input.action,
+          baseVersion: input.baseVersion ?? null,
+          createdAt,
+        },
+        {
+          kind: "draft",
+          dispatchState: "draft",
+          remoteOutcome: "pending",
+          projectionState: "pending",
+          verificationState: "not-needed",
+          blocksTargetWrites: false,
+          error: null,
+        },
+      );
       const entry: PersistedOperationEntry = {
         record,
         payloadHash,
@@ -1257,34 +1323,36 @@ export class CommandService {
       };
     }
 
-    // 5. 同字段并发修改冲突检查：冲突时绝不静默覆盖，保存为 draft 并返回差异对照
     const { diffs, currentIssue } = await this.detectConcurrentConflicts(
-      input.action,
-      input.payload,
+      typedCmd,
       input.baseVersion ?? null,
     );
     if (diffs.length > 0) {
-      const record: OperationRecord = {
-        clientRequestId: input.clientRequestId,
-        operationId: `op_${randomUUID()}`,
-        accessContext: structuredClone(ctx),
-        target,
-        action: input.action,
-        baseVersion: input.baseVersion ?? null,
-        dispatchState: "draft",
-        remoteOutcome: "pending",
-        projectionState: "pending",
-        verificationState: "not-needed",
-        blocksTargetWrites: false,
-        createdAt,
-        updatedAt: createdAt,
-        error: {
-          code: "CONCURRENT_EDIT_CONFLICT",
-          message: "检测到远端同字段并发变更，已保留本地草稿供差异对比裁决",
-          retryable: false,
-          action: null,
+      const record = createOperationRecord(
+        {
+          clientRequestId: input.clientRequestId,
+          operationId: `op_${randomUUID()}`,
+          accessContext: structuredClone(ctx),
+          target,
+          action: input.action,
+          baseVersion: input.baseVersion ?? null,
+          createdAt,
         },
-      };
+        {
+          kind: "draft",
+          dispatchState: "draft",
+          remoteOutcome: "pending",
+          projectionState: "pending",
+          verificationState: "not-needed",
+          blocksTargetWrites: false,
+          error: {
+            code: "CONCURRENT_EDIT_CONFLICT",
+            message: "检测到远端同字段并发变更，已保留本地草稿供差异对比裁决",
+            retryable: false,
+            action: null,
+          },
+        },
+      );
       const entry: PersistedOperationEntry = {
         record,
         payloadHash,
@@ -1305,25 +1373,28 @@ export class CommandService {
     // Recheck after the asynchronous conflict probe, before inserting the dispatch record.
     if (this.entries.some(matchesRequest)) return this.submitCommand(input, extra);
     this.assertNoTargetWriteBarrier(target);
-    // 6. 构建平台路由写回指令，并在任何远端调用之前先原子落盘 `dispatched + pending`！
-    const resolvedCommand = this.buildResolvedRemoteCommand(input.action, input.payload, currentIssue);
+    const resolvedCommand = this.buildResolvedRemoteCommand(typedCmd, currentIssue);
     this.guardDuplicateCreation(resolvedCommand, ctx);
-    const record: OperationRecord = {
-      clientRequestId: input.clientRequestId,
-      operationId: `op_${randomUUID()}`,
-      accessContext: structuredClone(ctx),
-      target,
-      action: input.action,
-      baseVersion: input.baseVersion ?? null,
-      dispatchState: "dispatched",
-      remoteOutcome: "pending",
-      projectionState: "pending",
-      verificationState: "not-needed",
-      blocksTargetWrites: true,
-      createdAt,
-      updatedAt: createdAt,
-      error: null,
-    };
+    const record = createOperationRecord(
+      {
+        clientRequestId: input.clientRequestId,
+        operationId: `op_${randomUUID()}`,
+        accessContext: structuredClone(ctx),
+        target,
+        action: input.action,
+        baseVersion: input.baseVersion ?? null,
+        createdAt,
+      },
+      {
+        kind: "dispatched-pending",
+        dispatchState: "dispatched",
+        remoteOutcome: "pending",
+        projectionState: "pending",
+        verificationState: "not-needed",
+        blocksTargetWrites: true,
+        error: null,
+      },
+    );
     const entry: PersistedOperationEntry = {
       record,
       payloadHash,
@@ -1396,15 +1467,15 @@ export class CommandService {
       entry.record.baseVersion = overrides.baseVersion;
     }
 
+    const draftCmd = toTypedCommandVariant(entry.record.action, entry.payload);
     const capabilities = this.evaluateCapabilities();
-    this.validatePayloadAndCapabilities(entry.record.action, entry.payload, capabilities);
+    this.validatePayloadAndCapabilities(draftCmd, capabilities);
 
-    entry.record.target = this.buildTargetRef(currentCtx, entry.record.action, entry.payload);
+    entry.record.target = this.buildTargetRef(currentCtx, draftCmd);
     this.assertNoTargetWriteBarrier(entry.record.target, entry.record.operationId);
 
     const { diffs, currentIssue } = await this.detectConcurrentConflicts(
-      entry.record.action,
-      entry.payload,
+      draftCmd,
       entry.record.baseVersion,
     );
     if (diffs.length > 0) {
@@ -1428,7 +1499,7 @@ export class CommandService {
     if (entry.record.dispatchState !== "draft")
       throw new ApiError(409, "OPERATION_NOT_DRAFT", "该草稿已提交");
     this.assertNoTargetWriteBarrier(entry.record.target, entry.record.operationId);
-    const resolvedCommand = this.buildResolvedRemoteCommand(entry.record.action, entry.payload, currentIssue);
+    const resolvedCommand = this.buildResolvedRemoteCommand(draftCmd, currentIssue);
     this.guardDuplicateCreation(resolvedCommand, currentCtx);
     entry.conflictDiffs = undefined;
     entry.resolvedCommand = resolvedCommand;
@@ -1455,7 +1526,7 @@ export class CommandService {
         ? { ...value, body: value.body.replace(/\r\n/g, "\n") } : value;
     const candidate = intent(cmd);
     return (entry.resolvedCommand !== null && isDeepStrictEqual(intent(entry.resolvedCommand), candidate)) ||
-      isDeepStrictEqual(intent(this.buildResolvedRemoteCommand(cmd.kind, entry.payload, null)), candidate);
+      isDeepStrictEqual(intent(this.buildResolvedRemoteCommand(toTypedCommandVariant(cmd.kind, entry.payload), null)), candidate);
   }
 
   private guardDuplicateCreation(cmd: ResolvedRemoteCommand, ctx: AccessContextRef): void {
@@ -1507,20 +1578,27 @@ export class CommandService {
     } catch (err) {
       if (isUncertainError(err) || entry.record.remoteOutcome === "succeeded") {
         if (err instanceof UncertainDeliveryError && err.receipt) entry.record.target = err.receipt;
-        entry.record.remoteOutcome = "unknown";
-        entry.record.projectionState = "pending";
-        entry.record.verificationState = "verifying";
-        entry.record.blocksTargetWrites = true;
-        entry.record.updatedAt = this.nowFn().toISOString();
-        entry.record.error = {
-          code: "OUTCOME_UNKNOWN",
-          message:
-            err instanceof Error
-              ? err.message
-              : "远端写回超时或连接中断，结果未知，同目标写入已锁定等待核验",
-          retryable: false,
-          action: null,
-        };
+        applyOperationLifecycle(
+          entry.record,
+          {
+            kind: "dispatched-unknown",
+            dispatchState: "dispatched",
+            remoteOutcome: "unknown",
+            projectionState: "pending",
+            verificationState: "verifying",
+            blocksTargetWrites: true,
+            error: {
+              code: "OUTCOME_UNKNOWN",
+              message:
+                err instanceof Error
+                  ? err.message
+                  : "远端写回超时或连接中断，结果未知，同目标写入已锁定等待核验",
+              retryable: false,
+              action: null,
+            },
+          },
+          this.nowFn().toISOString(),
+        );
         this.persist();
         return {
           operation: structuredClone(entry.record),
@@ -1529,14 +1607,19 @@ export class CommandService {
         };
       }
 
-      // 明确远端拒绝（请求确定未生效）：保留草稿/载荷以供用户修改后新键重试，不锁死目标屏障
-      entry.record.remoteOutcome = "failed";
-      entry.record.projectionState = "skipped";
-      entry.record.verificationState = "not-needed";
-      entry.record.blocksTargetWrites = false;
-      entry.record.updatedAt = this.nowFn().toISOString();
-      entry.record.error = toErrorPayload(err);
-      if (this.restrictCapabilities) entry.record.dispatchState = "draft";
+      applyOperationLifecycle(
+        entry.record,
+        {
+          kind: "dispatched-failed",
+          dispatchState: this.restrictCapabilities ? "draft" : "dispatched",
+          remoteOutcome: "failed",
+          projectionState: "skipped",
+          verificationState: "not-needed",
+          blocksTargetWrites: false,
+          error: toErrorPayload(err),
+        },
+        this.nowFn().toISOString(),
+      );
       this.persist();
 
       if (err instanceof ApiError) {
@@ -1600,89 +1683,100 @@ export class CommandService {
 
     if (entry.record.remoteOutcome !== "unknown")
       return { operation: structuredClone(entry.record), deduplicated: true, revision: this.getRevisionFn() };
-    if (outcome.authUnavailable === true) {
-      entry.record.verificationState = "verification-blocked";
-      entry.record.blocksTargetWrites = true;
-      entry.record.updatedAt = this.nowFn().toISOString();
-      entry.record.error = {
-        code: "VERIFICATION_AUTH_BLOCKED",
-        message:
-          outcome.reason ??
-          "发起该写回的原授权上下文已失权或移除，禁止借其他账号核验，需恢复原授权后继续",
-        retryable: false,
-        action: null,
-      };
-      this.persist();
-      return {
-        operation: structuredClone(entry.record),
-        deduplicated: false,
-        revision: this.getRevisionFn(),
-      };
-    }
 
-    if (outcome.status === "succeeded") {
-      const confirmed = structuredClone(entry.record);
-      if (outcome.resolvedTarget) confirmed.target = structuredClone(outcome.resolvedTarget);
-      confirmed.remoteOutcome = "succeeded";
-      confirmed.verificationState = "verified";
-      confirmed.blocksTargetWrites = false;
-      confirmed.error = null;
-      try {
-        const rev = this.onProject && entry.resolvedCommand
-          ? await this.onProject(confirmed, entry.resolvedCommand,
-              outcome.resolvedTarget ? { target: outcome.resolvedTarget, item: outcome.item, verified: true } : undefined)
-          : undefined;
-        this.localRevision = typeof rev === "number" ? rev : this.localRevision + 1;
-        confirmed.projectionState = "applied";
-        entry.record = confirmed;
-      } catch {
-        entry.record.error = {
-          code: "PROJECTION_PENDING",
-          message: "远端已回读，本地更新失败。请刷新项目后重新核验，勿重复提交。",
-          action: null,
-          retryable: true,
+    switch (outcome.status) {
+      case "inconclusive": {
+        if (outcome.authUnavailable === true) {
+          entry.record.verificationState = "verification-blocked";
+          entry.record.blocksTargetWrites = true;
+          entry.record.updatedAt = this.nowFn().toISOString();
+          entry.record.error = {
+            code: "VERIFICATION_AUTH_BLOCKED",
+            message:
+              outcome.reason ??
+              "发起该写回的原授权上下文已失权或移除，禁止借其他账号核验，需恢复原授权后继续",
+            retryable: false,
+            action: null,
+          };
+          this.persist();
+          return {
+            operation: structuredClone(entry.record),
+            deduplicated: false,
+            revision: this.getRevisionFn(),
+          };
+        }
+        entry.record.remoteOutcome = "unknown";
+        entry.record.verificationState = "verifying";
+        entry.record.blocksTargetWrites = true;
+        entry.record.updatedAt = this.nowFn().toISOString();
+        this.persist();
+        return {
+          operation: structuredClone(entry.record),
+          deduplicated: false,
+          revision: this.getRevisionFn(),
         };
       }
+      case "succeeded": {
+        const confirmed = structuredClone(entry.record);
+        if (outcome.resolvedTarget) confirmed.target = structuredClone(outcome.resolvedTarget);
+        confirmed.remoteOutcome = "succeeded";
+        confirmed.verificationState = "verified";
+        confirmed.blocksTargetWrites = false;
+        confirmed.error = null;
+        try {
+          const rev =
+            this.onProject && entry.resolvedCommand
+              ? await this.onProject(
+                  confirmed,
+                  entry.resolvedCommand,
+                  outcome.resolvedTarget
+                    ? { target: outcome.resolvedTarget, item: outcome.item, verified: true }
+                    : undefined,
+                )
+              : undefined;
+          this.localRevision = typeof rev === "number" ? rev : this.localRevision + 1;
+          confirmed.projectionState = "applied";
+          entry.record = confirmed;
+        } catch {
+          entry.record.error = {
+            code: "PROJECTION_PENDING",
+            message: "远端已回读，本地更新失败。请刷新项目后重新核验，勿重复提交。",
+            action: null,
+            retryable: true,
+          };
+        }
 
-      entry.record.updatedAt = this.nowFn().toISOString();
-      this.persist();
-      return {
-        operation: structuredClone(entry.record),
-        deduplicated: false,
-        revision: this.getRevisionFn(),
-      };
+        entry.record.updatedAt = this.nowFn().toISOString();
+        this.persist();
+        return {
+          operation: structuredClone(entry.record),
+          deduplicated: false,
+          revision: this.getRevisionFn(),
+        };
+      }
+      case "not-applied": {
+        entry.record.remoteOutcome = "failed";
+        entry.record.projectionState = "skipped";
+        entry.record.verificationState = "verified";
+        entry.record.blocksTargetWrites = false;
+        entry.record.updatedAt = this.nowFn().toISOString();
+        entry.record.error = {
+          code: "VERIFIED_NOT_APPLIED",
+          message: outcome.reason ?? "经远端权威核验，前置未知写回未生效，已解除目标写入屏障并保留原载荷",
+          retryable: true,
+          action: null,
+        };
+        this.persist();
+        return {
+          operation: structuredClone(entry.record),
+          deduplicated: false,
+          revision: this.getRevisionFn(),
+        };
+      }
+      default: {
+        const _exhaustive: never = outcome;
+        return _exhaustive;
+      }
     }
-
-    if (outcome.status === "not-applied") {
-      entry.record.remoteOutcome = "failed";
-      entry.record.projectionState = "skipped";
-      entry.record.verificationState = "verified";
-      entry.record.blocksTargetWrites = false;
-      entry.record.updatedAt = this.nowFn().toISOString();
-      entry.record.error = {
-        code: "VERIFIED_NOT_APPLIED",
-        message: outcome.reason ?? "经远端权威核验，前置未知写回未生效，已解除目标写入屏障并保留原载荷",
-        retryable: true,
-        action: null,
-      };
-      this.persist();
-      return {
-        operation: structuredClone(entry.record),
-        deduplicated: false,
-        revision: this.getRevisionFn(),
-      };
-    }
-
-    // inconclusive: 严禁盲目重发，继续保持 unknown 与同目标写屏障
-    entry.record.remoteOutcome = "unknown";
-    entry.record.verificationState = "verifying";
-    entry.record.blocksTargetWrites = true;
-    entry.record.updatedAt = this.nowFn().toISOString();
-    this.persist();
-    return {
-      operation: structuredClone(entry.record),
-      deduplicated: false,
-      revision: this.getRevisionFn(),
-    };
   }
 }

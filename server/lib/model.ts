@@ -1,15 +1,17 @@
-// Wayfinder 语义派生：类型来自 wayfinder:* 标签；归属/阻塞来自正文约定行；relates 来自原生 links。
-// 规则推导只描述来源状态，不宣称实际执行或验收成功。
+import type { ApiErrorPayload, WayfinderTicketKind } from "../../shared/types.ts";
 
-import type { ApiErrorPayload } from "../../shared/types.ts";
+const WAYFINDER_KINDS: ReadonlySet<Exclude<WayfinderTicketKind, "issue">> = new Set([
+  "map",
+  "research",
+  "prototype",
+  "grilling",
+  "task",
+]);
 
-const WAYFINDER_KINDS = new Set(["map", "research", "prototype", "grilling", "task"]);
-
-/** 快照内的 Issue 条目：双平台归一后的内部形状（store 持久化主体）。 */
 export interface IssueEntry {
   iid: number;
   title: string;
-  state: "opened" | "closed" | string;
+  state: "opened" | "closed";
   workflowStatus?: string | null;
   labels: string[];
   assignee: string;
@@ -104,11 +106,13 @@ export interface CommonIssue extends RawGitLabIssue {
   };
 }
 
-export function kindOfLabels(labels: string[]): string {
+export function kindOfLabels(labels: string[]): WayfinderTicketKind {
   for (const label of labels) {
     if (!label.startsWith("wayfinder:")) continue;
     const kind = label.slice("wayfinder:".length);
-    if (WAYFINDER_KINDS.has(kind)) return kind;
+    for (const candidate of WAYFINDER_KINDS) {
+      if (candidate === kind) return candidate;
+    }
   }
   return "issue";
 }

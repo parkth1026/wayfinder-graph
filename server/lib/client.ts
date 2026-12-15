@@ -31,6 +31,7 @@ import {
 } from "./github.ts";
 import type { GitHubRepo, GitHubRelations, GitHubUser } from "./github.ts";
 import { deriveLinks } from "./model.ts";
+import { isDiscoveryItem } from "./parse.ts";
 import type { CommonIssue, RawLink } from "./model.ts";
 import { errors } from "./errors.ts";
 import type { Platform, DiscoveryItem } from "../../shared/types.ts";
@@ -150,15 +151,8 @@ class DiscoveryCache {
     this.identityOf = identityOf;
   }
 
-  /** item 形状校验：字段类型齐全才算合法（旧形状/损坏文件按无缓存重建）。 */
   private static validItem(item: unknown): item is DiscoveryItem {
-    if (typeof item !== "object" || item == null) return false;
-    const p = item as Partial<DiscoveryItem>;
-    return (
-      (typeof p.id === "string" || typeof p.id === "number") &&
-      typeof p.pathWithNamespace === "string" &&
-      typeof p.name === "string"
-    );
+    return isDiscoveryItem(item);
   }
 
   private load(): void {
@@ -178,7 +172,7 @@ class DiscoveryCache {
           Array.isArray(raw.items) &&
           raw.items.every(DiscoveryCache.validItem)
         ) {
-          this.items = raw.items as DiscoveryItem[];
+          this.items = raw.items;
           this.fetchedAt = raw.fetchedAt ?? null;
           this.identityId = raw.identityId ?? null;
         }

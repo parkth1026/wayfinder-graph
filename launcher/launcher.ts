@@ -24,8 +24,16 @@ import process from "node:process";
 import os from "node:os";
 import type { CredentialSlot } from "../server/lib/credentials.ts";
 import { PRODUCT_NAME, PRODUCT_VERSION, USER_AGENT } from "../server/lib/product.ts";
+import {
+  errorMessage,
+  errorStack,
+  isPlainObject,
+  isPlatform,
+  parseJsonUnknown,
+  readCliStringOption,
+} from "../server/lib/parse.ts";
 import { pidAlive } from "../server/lib/runtime.ts";
-import type { Platform } from "../shared/types.ts";
+import type { AuthStatus, BackendInfo, HubHealthResponse, Platform } from "../shared/types.ts";
 import {
   readRegistry as readRegistryShared,
   writeRegistrySync,
@@ -93,7 +101,12 @@ function ensureWritableDir(dir: string): void {
   }
 }
 
-const dataRoot = resolve((args["data-root"] as string) ?? defaultDataRoot());
+const dataRootOpt = readCliStringOption(args, "data-root");
+if (dataRootOpt.kind === "missing-value") {
+  console.error("参数错误：--data-root 需要提供目录路径");
+  process.exit(2);
+}
+const dataRoot = resolve(dataRootOpt.kind === "present" ? dataRootOpt.value : defaultDataRoot());
 if (!args.verify) ensureWritableDir(dataRoot);
 const identitiesDir = join(dataRoot, "identities");
 
@@ -175,13 +188,15 @@ interface VerifiedIdentity {
   name: string | null;
 }
 
-type VerifyStatus = "verified" | "rejected" | "unreachable";
+type VerifyIdentityOutcome =
+  | { status: "verified"; identity: VerifiedIdentity }
+  | { status: "rejected" }
+  | { status: "unreachable" };
 
-/** 平台 API 身份验证（token 只进请求头；结果不回显 token）。 */
 async function verifyGitLabIdentity(
   apiBase: string,
   token: string,
-): Promise<{ status: VerifyStatus; identity?: VerifiedIdentity }> {
+): Promise<VerifyIdentityOutcome> {
   const response = await fetch(`${apiBase}user`, {
     headers: { "PRIVATE-TOKEN": token, Accept: "application/json", "User-Agent": USER_AGENT },
     signal: AbortSignal.timeout(10000),
@@ -190,21 +205,29 @@ async function verifyGitLabIdentity(
   if (!response) return { status: "unreachable" };
   if (response.status === 401) return { status: "rejected" };
   if (!response.ok) return { status: "unreachable" };
-  const user = (await response.json().catch(() => null)) as {
-    id?: number;
-    username?: string;
-    name?: string | null;
-  } | null;
-  if (!user?.id) return { status: "unreachable" };
+  const userRaw: unknown = await response.json().catch(() => null);
+  if (
+    !isPlainObject(userRaw) ||
+    (typeof userRaw.id !== "number" && typeof userRaw.id !== "string") ||
+    !userRaw.id ||
+    typeof userRaw.username !== "string" ||
+    !userRaw.username
+  ) {
+    return { status: "unreachable" };
+  }
   return {
     status: "verified",
-    identity: { id: user.id, username: user.username!, name: user.name ?? null },
+    identity: {
+      id: userRaw.id,
+      username: userRaw.username,
+      name: typeof userRaw.name === "string" ? userRaw.name : null,
+    },
   };
 }
 
 async function verifyGitHubIdentity(
   token: string,
-): Promise<{ status: VerifyStatus; identity?: VerifiedIdentity }> {
+): Promise<VerifyIdentityOutcome> {
   const response = await fetch("https://api.github.com/user", {
     headers: {
       Authorization: `Bearer ${token}`,
@@ -218,41 +241,50 @@ async function verifyGitHubIdentity(
   if (!response) return { status: "unreachable" };
   if (response.status === 401) return { status: "rejected" };
   if (!response.ok) return { status: "unreachable" };
-  const user = (await response.json().catch(() => null)) as {
-    id?: number;
-    login?: string;
-    name?: string | null;
-  } | null;
-  if (!user?.id) return { status: "unreachable" };
+  const userRaw: unknown = await response.json().catch(() => null);
+  if (
+    !isPlainObject(userRaw) ||
+    (typeof userRaw.id !== "number" && typeof userRaw.id !== "string") ||
+    !userRaw.id ||
+    typeof userRaw.login !== "string" ||
+    !userRaw.login
+  ) {
+    return { status: "unreachable" };
+  }
   return {
     status: "verified",
-    identity: { id: user.id, username: user.login!, name: user.name ?? null },
+    identity: {
+      id: userRaw.id,
+      username: userRaw.login,
+      name: typeof userRaw.name === "string" ? userRaw.name : null,
+    },
   };
 }
 
-type CandidateStatus = "verified" | "rejected" | "unreachable" | "error" | "unsupported-ghes";
-
-interface Candidate {
-  sourceKind: string;
-  host: string;
-  account?: string | null;
-  target: string;
-  userName?: string | null;
+interface CandidateBase extends CredentialSlot {
   platform: Platform;
-  status: CandidateStatus;
-  /** 身份来自过期缓存（选择器展示用），选中后需重新验证。 */
-  stale?: boolean;
-  reason?: string;
-  identity?: VerifiedIdentity | null;
-  protocol?: string;
-  baseUrl?: string;
-  apiBase?: string;
-  scopeNote?: string;
   label: string;
 }
 
-/** 读槽并验证一个候选（打 1 次 /user）；成功写入验证缓存，被拒清掉缓存。
- * 凭据模块按需加载：默认双击路径（起 hub/复用）用不到它，G1 关键路径少拉一个模块图谱。 */
+export interface VerifiedCandidate extends CandidateBase {
+  status: "verified";
+  stale?: boolean;
+  identity: VerifiedIdentity;
+  protocol: "http" | "https";
+  baseUrl: string;
+  apiBase: string;
+  scopeNote: string;
+}
+
+type Candidate =
+  | VerifiedCandidate
+  | (CandidateBase & { status: "rejected" })
+  | (CandidateBase & { status: "unreachable" })
+  | (CandidateBase & { status: "error"; reason?: string })
+  | (CandidateBase & { status: "unsupported-ghes" });
+
+type CandidateStatus = Candidate["status"];
+
 async function credentialsModule() {
   return import("../server/lib/credentials.ts");
 }
@@ -277,25 +309,32 @@ async function verifySlotNow(slot: CredentialSlot): Promise<Candidate> {
         verification = await verifyGitLabIdentity(origin.apiBase, read.token);
       } else if (reprobed) rememberOrigin(slot.host, reprobed);
     }
-    if (verification.status === "verified" && verification.identity) {
+    if (verification.status === "verified") {
       rememberSlotVerification(slot.target, {
         identity: verification.identity,
         apiBase: origin.apiBase,
         baseUrl: origin.baseUrl,
         verifiedAt: Date.now(),
       });
-    } else if (verification.status === "rejected") {
+      return {
+        ...slot,
+        platform: "gitlab",
+        status: "verified",
+        identity: verification.identity,
+        protocol: origin.baseUrl.startsWith("https") ? "https" : "http",
+        baseUrl: origin.baseUrl,
+        apiBase: origin.apiBase,
+        scopeNote: "可读取成员项目",
+        label: slot.host,
+      };
+    }
+    if (verification.status === "rejected") {
       forgetSlotVerification(slot.target);
     }
     return {
       ...slot,
       platform: "gitlab",
       status: verification.status,
-      identity: verification.identity ?? null,
-      protocol: origin.baseUrl.startsWith("https") ? "https" : "http",
-      baseUrl: origin.baseUrl,
-      apiBase: origin.apiBase,
-      scopeNote: "可读取成员项目",
       label: slot.host,
     };
   }
@@ -311,23 +350,30 @@ async function verifySlotNow(slot: CredentialSlot): Promise<Candidate> {
       label: "github.com",
     };
   const verification = await verifyGitHubIdentity(read.token);
-  if (verification.status === "verified" && verification.identity) {
+  if (verification.status === "verified") {
     rememberSlotVerification(slot.target, {
       identity: verification.identity,
       verifiedAt: Date.now(),
     });
-  } else if (verification.status === "rejected") {
+    return {
+      ...slot,
+      platform: "github",
+      status: "verified",
+      identity: verification.identity,
+      protocol: "https",
+      baseUrl: "https://github.com",
+      apiBase: "https://api.github.com/",
+      scopeNote: "自有/协作/组织参与仓库",
+      label: "github.com",
+    };
+  }
+  if (verification.status === "rejected") {
     forgetSlotVerification(slot.target);
   }
   return {
     ...slot,
     platform: "github",
     status: verification.status,
-    identity: verification.identity ?? null,
-    protocol: "https",
-    baseUrl: "https://github.com",
-    apiBase: "https://api.github.com/",
-    scopeNote: "自有/协作/组织参与仓库",
     label: "github.com",
   };
 }
@@ -591,13 +637,12 @@ async function waitHealthy(child: ChildProcess, port: number, timeoutMs = 30000)
   );
 }
 
-interface BackendAuthInfo {
-  identity?: { id?: number | string; username?: string } | null;
+type BackendAuthInfo = Partial<Pick<BackendInfo, "identity">> & {
   auth?: {
-    status?: string;
-    error?: { code?: string; message?: string; action?: { label?: string } | null } | null;
+    status?: AuthStatus;
+    error?: Partial<NonNullable<BackendInfo["auth"]["error"]>> | null;
   };
-}
+};
 
 function openBrowser(url: string): void {
   if (process.platform === "win32") {
@@ -729,15 +774,15 @@ function lastUsedOf(target: LaunchTarget): LastUsed {
   };
 }
 
-function targetOf(candidate: Candidate): LaunchTarget {
+function targetOf(candidate: VerifiedCandidate): LaunchTarget {
   return {
     platform: candidate.platform,
     host: candidate.host,
-    account: candidate.account ?? "",
+    account: candidate.account,
     slotTarget: candidate.target,
-    identityId: String(candidate.identity!.id),
-    identityUsername: candidate.identity!.username,
-    baseUrl: candidate.baseUrl!,
+    identityId: String(candidate.identity.id),
+    identityUsername: candidate.identity.username,
+    baseUrl: candidate.baseUrl,
     apiBase: candidate.apiBase,
   };
 }
@@ -751,7 +796,7 @@ function renderCandidates(candidates: Candidate[]): { lines: string[]; verifiedC
       index += 1;
       const isLast = lastUsed?.slotTarget === candidate.target ? "   [上次使用]" : "";
       lines.push(
-        `[${index}] ${candidate.label}   ${candidate.identity?.username ?? "?"} (id ${candidate.identity?.id ?? "?"})   ${candidate.stale ? "上次验证过（选中后重新验证）" : "身份已验证"}${isLast}`,
+        `[${index}] ${candidate.label}   ${candidate.identity.username} (id ${candidate.identity.id})   ${candidate.stale ? "上次验证过（选中后重新验证）" : "身份已验证"}${isLast}`,
       );
       lines.push(
         `    ${candidate.protocol} · Windows 凭据（${candidate.platform === "github" ? "gh" : "glab"}${candidate.account ? ` · 账号槽 ${candidate.account}` : ""}） · ${candidate.scopeNote}`,
@@ -759,18 +804,33 @@ function renderCandidates(candidates: Candidate[]): { lines: string[]; verifiedC
     }
   }
   for (const candidate of candidates) {
-    if (candidate.status === "rejected") {
-      lines.push(
-        `[!] ${candidate.label}${candidate.account ? `（账号槽 ${candidate.account}）` : ""}     凭据已失效`,
-      );
-    } else if (candidate.status === "unreachable") {
-      lines.push(
-        `[!] ${candidate.label}${candidate.account ? `（账号槽 ${candidate.account}）` : ""}     无法连接（网络或实例不可达）`,
-      );
-    } else if (candidate.status === "unsupported-ghes") {
-      lines.push(
-        `[!] ${candidate.label}${candidate.account ? `（账号槽 ${candidate.account}）` : ""}     gh 格式凭据，但本期仅支持 github.com（GHES 不在范围）`,
-      );
+    switch (candidate.status) {
+      case "verified":
+        break;
+      case "rejected":
+        lines.push(
+          `[!] ${candidate.label}${candidate.account ? `（账号槽 ${candidate.account}）` : ""}     凭据已失效`,
+        );
+        break;
+      case "unreachable":
+        lines.push(
+          `[!] ${candidate.label}${candidate.account ? `（账号槽 ${candidate.account}）` : ""}     无法连接（网络或实例不可达）`,
+        );
+        break;
+      case "unsupported-ghes":
+        lines.push(
+          `[!] ${candidate.label}${candidate.account ? `（账号槽 ${candidate.account}）` : ""}     gh 格式凭据，但本期仅支持 github.com（GHES 不在范围）`,
+        );
+        break;
+      case "error":
+        lines.push(
+          `[!] ${candidate.label}${candidate.account ? `（账号槽 ${candidate.account}）` : ""}     读取凭据失败${candidate.reason ? `（${candidate.reason}）` : ""}`,
+        );
+        break;
+      default: {
+        const _exhaustive: never = candidate;
+        void _exhaustive;
+      }
     }
   }
   return { lines, verifiedCount: index };
@@ -841,12 +901,21 @@ function migrateFromPackageData(sourceDataDir: string, label: string): boolean {
       if (!existsSync(backendJson)) continue;
       let newDir: string;
       try {
-        const config = JSON.parse(readFileSync(backendJson, "utf8"));
-        const platform = config.source.platform;
-        const host = new URL(config.source.baseUrl).host;
-        const identityId = config.auth.expectedIdentity.id;
-        if (!["github", "gitlab"].includes(platform) || !host || identityId == null)
+        const config = parseJsonUnknown(readFileSync(backendJson, "utf8"));
+        if (!isPlainObject(config) || !isPlainObject(config.source) || !isPlainObject(config.auth)) {
           throw new Error("缺少身份");
+        }
+        const platform = config.source.platform;
+        const baseUrl = config.source.baseUrl;
+        const expected = config.auth.expectedIdentity;
+        if (!isPlatform(platform) || typeof baseUrl !== "string" || !isPlainObject(expected)) {
+          throw new Error("缺少身份");
+        }
+        const host = new URL(baseUrl).host;
+        const identityId = expected.id;
+        if (!host || (typeof identityId !== "string" && typeof identityId !== "number")) {
+          throw new Error("缺少身份");
+        }
         newDir = dataDirFor(platform, host, identityId);
       } catch {
         throw new Error(`无法读取 ${name}/backend.json 的平台与身份。请检查配置后重试。`);
@@ -854,7 +923,7 @@ function migrateFromPackageData(sourceDataDir: string, label: string): boolean {
       const projects = join(oldDir, "projects.json");
       if (existsSync(projects)) {
         try {
-          JSON.parse(readFileSync(projects, "utf8"));
+          parseJsonUnknown(readFileSync(projects, "utf8"));
         } catch {
           throw new Error(`无法读取 ${name}/projects.json。请检查配置后重试。`);
         }
@@ -1112,28 +1181,29 @@ async function pickerFlow(): Promise<void> {
       }
     }
 
-    const verified = candidates.filter((c) => c.status === "verified");
-    let candidate = verified[selection - 1];
-    if (!candidate) {
+    const verified = candidates.filter((c): c is VerifiedCandidate => c.status === "verified");
+    const picked = verified[selection - 1];
+    if (!picked) {
       console.log(`序号超出范围（1..${verifiedCount}），留在选择步骤。`);
       if (args.candidate != null) await finish(2);
       continue;
     }
-    if (candidate.stale) {
-      // 展示用的是过期验证结果：选中后才重新验证这一个槽（选择器不为每个槽打 /user）。
-      candidate = await verifySlotNow(candidate as unknown as CredentialSlot);
-      if (candidate.status !== "verified") {
+    let activeCandidate: VerifiedCandidate = picked;
+    if (activeCandidate.stale) {
+      const rechecked = await verifySlotNow(activeCandidate);
+      if (rechecked.status !== "verified") {
         console.log(
-          `${candidate.label}${candidate.account ? `（账号槽 ${candidate.account}）` : ""} 重新验证未通过（${candidate.status}），请更新凭据后按 R 重检，或选择其他身份。`,
+          `${rechecked.label}${rechecked.account ? `（账号槽 ${rechecked.account}）` : ""} 重新验证未通过（${rechecked.status}），请更新凭据后按 R 重检，或选择其他身份。`,
         );
         ({ candidates } = await discoverCandidates());
         if (args.candidate != null) await finish(1);
         continue;
       }
+      activeCandidate = rechecked;
     }
 
     console.log(`${PRODUCT_NAME} ${PRODUCT_VERSION}`);
-    await launchTarget(targetOf(candidate), { verifiedHere: true });
+    await launchTarget(targetOf(activeCandidate), { verifiedHere: true });
     return;
   }
 }
@@ -1142,20 +1212,33 @@ async function main(): Promise<void> {
   if (args.verify) {
     const { createHash } = await import("node:crypto");
     try {
-      const manifest = JSON.parse(readFileSync(join(PACKAGE_ROOT, "MANIFEST.json"), "utf8"));
-      if (manifest.nodeRuntime !== process.version || !Array.isArray(manifest.files) ||
-          !manifest.files.length || manifest.productName !== PRODUCT_NAME)
+      const manifest = parseJsonUnknown(readFileSync(join(PACKAGE_ROOT, "MANIFEST.json"), "utf8"));
+      if (
+        !isPlainObject(manifest) ||
+        manifest.nodeRuntime !== process.version ||
+        !Array.isArray(manifest.files) ||
+        !manifest.files.length ||
+        manifest.productName !== PRODUCT_NAME
+      ) {
         throw new Error("运行时或清单不匹配");
-      for (const { path, sha256, bytes } of manifest.files) {
-        if (typeof path !== "string" || !path.split("/").every(part => /^[\w-][\w.-]*$/.test(part)))
+      }
+      for (const item of manifest.files) {
+        if (!isPlainObject(item)) throw new Error("清单条目无效");
+        const { path, sha256, bytes } = item;
+        if (typeof path !== "string" || !path.split("/").every((part) => /^[\w-][\w.-]*$/.test(part)))
           throw new Error("清单路径无效");
         const contents = readFileSync(join(PACKAGE_ROOT, path));
-        if (contents.length !== bytes || createHash("sha256").update(contents).digest("hex") !== sha256)
+        if (
+          typeof bytes !== "number" ||
+          typeof sha256 !== "string" ||
+          contents.length !== bytes ||
+          createHash("sha256").update(contents).digest("hex") !== sha256
+        )
           throw new Error(path);
       }
       console.log(`${PRODUCT_NAME} ${PRODUCT_VERSION} · SHA-256 OK · ${manifest.files.length} 个文件`);
     } catch (error) {
-      console.error(`发行包校验失败：${(error as Error).message}。请核对 ZIP 哈希后重新完整解压。`);
+      console.error(`发行包校验失败：${errorMessage(error)}。请核对 ZIP 哈希后重新完整解压。`);
       await finish(2);
     }
     await finish(0);
@@ -1215,12 +1298,16 @@ async function main(): Promise<void> {
     try {
       migrateFromPackageData(packageData, "本包内旧 data 目录");
     } catch (error) {
-      console.error(`旧数据自动导入失败：${(error as Error).message}`);
+      console.error(`旧数据自动导入失败：${errorMessage(error)}`);
     }
   }
-  // D8a：--import-from 显式导入旧包。
-  if (typeof args["import-from"] === "string") {
-    const from = resolve(args["import-from"] as string);
+  const importFromOpt = readCliStringOption(args, "import-from");
+  if (importFromOpt.kind === "missing-value") {
+    console.error("参数错误：--import-from 需要提供目录路径");
+    await finish(2);
+  }
+  if (importFromOpt.kind === "present") {
+    const from = resolve(importFromOpt.value);
     if (!existsSync(from)) {
       console.error(`--import-from 路径不存在：${from}`);
       await finish(2);
@@ -1354,7 +1441,7 @@ const invokedDirectly = process.argv[1]
   : false;
 if (invokedDirectly) {
   main().catch(async (error) => {
-    console.error(`启动器失败：${(error as Error)?.stack ?? error}`);
+    console.error(`启动器失败：${errorStack(error)}`);
     await finish(1);
   });
 }

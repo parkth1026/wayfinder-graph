@@ -32,10 +32,19 @@ import { SyncScheduler } from "./scheduler.ts";
 import { generateDiagnosticsPackage } from "./diagnose.ts";
 import type { FileLogger } from "./logger.ts";
 import { registerRuntimeRedaction } from "./logger.ts";
+import { errorMessage, errorStack, isPlainObject, isPlatform, parseJsonObject } from "./parse.ts";
+import { readRegistry } from "./registry.ts";
 import { EtagStore, withUpstreamContext, currentUpstreamContext, upstreamStats, withUpstreamScope } from "./outlet.ts";
 import { LinksReconciler, staleIidsOf } from "./reconcile.ts";
 import { statSync } from "node:fs";
-import type { Identity, Platform, ProjectRecord, SyncChanges, ApiErrorPayload } from "../../shared/types.ts";
+import type {
+  ApiErrorPayload,
+  ConnectionEntry,
+  Identity,
+  Platform,
+  ProjectRecord,
+  SyncChanges,
+} from "../../shared/types.ts";
 import {
   buildAccessContextRef,
   executeBillboardQuery,
@@ -100,7 +109,12 @@ function readBody(request: IncomingMessage): Promise<Record<string, unknown>> {
     request.on("end", () => {
       if (!chunks.length) return resolveBody({});
       try {
-        resolveBody(JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>);
+        const parsed = parseJsonObject(Buffer.concat(chunks).toString("utf8"));
+        if (!parsed) {
+          reject(new ApiError(400, "BAD_REQUEST", "请求体必须是 JSON 对象"));
+          return;
+        }
+        resolveBody(parsed);
       } catch {
         reject(new ApiError(400, "BAD_REQUEST", "请求体不是合法 JSON"));
       }
@@ -447,144 +461,162 @@ export class Backend {
           const item = result?.item;
           const nowIso = item?.updatedAt ?? item?.createdAt ?? new Date().toISOString();
           const author = item?.author ?? this.identity?.username ?? "local-user";
-          if (cmd.kind === "create-issue") {
-            const newIid = result?.target?.displayNumber;
-            if (!newIid) throw new Error("缺少远端单号");
-            store.data.issues[newIid] = {
-              iid: newIid,
-              title: item?.title ?? cmd.title,
-              state: item?.state ?? "opened",
-              labels: [...cmd.labels],
-              assignee: cmd.assignees[0] ?? "",
-              updatedAt: nowIso,
-              createdAt: item?.createdAt ?? nowIso,
-              description: item?.body ?? cmd.body,
-              webUrl: result?.target?.webUrl ?? "",
-              mapIid: cmd.nativeParentIid ?? parseBodyPartOf(item?.body ?? cmd.body),
-              blockers:
-                cmd.nativeBlockedByIids.length > 0
-                  ? [...cmd.nativeBlockedByIids]
-                  : parseBodyBlockedBy(item?.body ?? cmd.body),
-              nativeParent: cmd.nativeParentIid,
-              nativeChildren: [],
-              nativeLinks: cmd.nativeBlockedByIids.map((b) => ({
-                iid: b,
-                linkType: "is_blocked_by",
-              })),
-              externalLinks: [],
-              linksFetchedAtKey: nowIso,
-              notesCount: 0,
-              notes: [],
-              notesFetchedAtKey: nowIso,
-            };
-            for (const rel of cmd.gitlabRelatesToLinks) {
-              const a = Math.min(newIid, rel.targetIssueIid);
-              const b = Math.max(newIid, rel.targetIssueIid);
-              if (a !== b && !store.hasRelates(a, b)) store.data.relates.push([a, b]);
-            }
-          } else if (cmd.kind === "edit-issue") {
-            const cur = store.issue(cmd.iid);
-            if (cur) {
-              if (cmd.title !== undefined) cur.title = cmd.title;
-              if (cmd.body !== undefined) {
-                cur.description = cmd.body;
-                cur.mapIid = parseBodyPartOf(cmd.body);
-                cur.blockers = parseBodyBlockedBy(cmd.body);
+          switch (cmd.kind) {
+            case "create-issue": {
+              const newIid = result?.target?.displayNumber;
+              if (!newIid) throw new Error("缺少远端单号");
+              store.data.issues[newIid] = {
+                iid: newIid,
+                title: item?.title ?? cmd.title,
+                state: item?.state ?? "opened",
+                labels: [...cmd.labels],
+                assignee: cmd.assignees[0] ?? "",
+                updatedAt: nowIso,
+                createdAt: item?.createdAt ?? nowIso,
+                description: item?.body ?? cmd.body,
+                webUrl: result?.target?.webUrl ?? "",
+                mapIid: cmd.nativeParentIid ?? parseBodyPartOf(item?.body ?? cmd.body),
+                blockers:
+                  cmd.nativeBlockedByIids.length > 0
+                    ? [...cmd.nativeBlockedByIids]
+                    : parseBodyBlockedBy(item?.body ?? cmd.body),
+                nativeParent: cmd.nativeParentIid,
+                nativeChildren: [],
+                nativeLinks: cmd.nativeBlockedByIids.map((b) => ({
+                  iid: b,
+                  linkType: "is_blocked_by",
+                })),
+                externalLinks: [],
+                linksFetchedAtKey: nowIso,
+                notesCount: 0,
+                notes: [],
+                notesFetchedAtKey: nowIso,
+              };
+              for (const rel of cmd.gitlabRelatesToLinks) {
+                store.addRelatesPair(newIid, rel.targetIssueIid);
               }
-              cur.updatedAt = nowIso;
+              break;
             }
-          } else if (cmd.kind === "close-issue") {
-            const cur = store.issue(cmd.iid);
-            if (cur) {
-              cur.state = "closed";
-              cur.updatedAt = nowIso;
+            case "edit-issue": {
+              const cur = store.issue(cmd.iid);
+              if (cur) {
+                if (cmd.title !== undefined) cur.title = cmd.title;
+                if (cmd.body !== undefined) {
+                  cur.description = cmd.body;
+                  cur.mapIid = parseBodyPartOf(cmd.body);
+                  cur.blockers = parseBodyBlockedBy(cmd.body);
+                }
+                cur.updatedAt = nowIso;
+              }
+              break;
             }
-          } else if (cmd.kind === "reopen-issue") {
-            const cur = store.issue(cmd.iid);
-            if (cur) {
-              cur.state = "opened";
-              cur.updatedAt = nowIso;
+            case "close-issue": {
+              const cur = store.issue(cmd.iid);
+              if (cur) {
+                cur.state = "closed";
+                cur.updatedAt = nowIso;
+              }
+              break;
             }
-          } else if (cmd.kind === "delete-issue") {
-            delete store.data.issues[cmd.iid];
-            store.data.relates = store.data.relates.filter(([a, b]) => a !== cmd.iid && b !== cmd.iid);
-          } else if (cmd.kind === "create-comment") {
-            const cur = store.issue(cmd.iid);
-            if (!cur) throw errors.notFound("评论对应的事项不在当前快照");
-            cur.notes ??= [];
-            const rawStable = result?.target?.stableId ?? "";
-            const commentId = rawStable.includes(":")
-              ? rawStable.split(":").slice(1).join(":")
-              : rawStable;
-            if (!commentId) throw new Error("缺少远端评论编号");
-            if (!cur.notes.some(note => note.id === commentId)) cur.notes.push({
-              id: commentId,
-              legacyUnmapped: false,
-              author,
-              createdAt: item?.createdAt ?? nowIso,
-              updatedAt: nowIso,
-              body: item?.body ?? cmd.body,
-            });
-            cur.notesCount = Math.max(cur.notesCount, cur.notes.length);
-          } else if (cmd.kind === "edit-comment") {
-            const cur = store.issue(cmd.iid);
-            if (cur?.notes) {
-              const hit = cur.notes.find((n) => n.id === cmd.commentId);
-              if (hit) {
-                hit.body = cmd.body;
-                hit.updatedAt = nowIso;
+            case "reopen-issue": {
+              const cur = store.issue(cmd.iid);
+              if (cur) {
+                cur.state = "opened";
+                cur.updatedAt = nowIso;
+              }
+              break;
+            }
+            case "delete-issue": {
+              delete store.data.issues[cmd.iid];
+              store.data.relates = store.data.relates.filter(([a, b]) => a !== cmd.iid && b !== cmd.iid);
+              break;
+            }
+            case "create-comment": {
+              const cur = store.issue(cmd.iid);
+              if (!cur) throw errors.notFound("评论对应的事项不在当前快照");
+              cur.notes ??= [];
+              const rawStable = result?.target?.stableId ?? "";
+              const commentId = rawStable.includes(":")
+                ? rawStable.split(":").slice(1).join(":")
+                : rawStable;
+              if (!commentId) throw new Error("缺少远端评论编号");
+              if (!cur.notes.some((note) => note.id === commentId))
+                cur.notes.push({
+                  id: commentId,
+                  legacyUnmapped: false,
+                  author,
+                  createdAt: item?.createdAt ?? nowIso,
+                  updatedAt: nowIso,
+                  body: item?.body ?? cmd.body,
+                });
+              cur.notesCount = Math.max(cur.notesCount, cur.notes.length);
+              break;
+            }
+            case "edit-comment": {
+              const cur = store.issue(cmd.iid);
+              if (cur?.notes) {
+                const hit = cur.notes.find((n) => n.id === cmd.commentId);
+                if (hit) {
+                  hit.body = cmd.body;
+                  hit.updatedAt = nowIso;
+                  cur.updatedAt = nowIso;
+                  cur.notesFetchedAtKey = nowIso;
+                }
+              }
+              break;
+            }
+            case "delete-comment": {
+              const cur = store.issue(cmd.iid);
+              if (cur?.notes) {
+                cur.notes = cur.notes.filter((n) => n.id !== cmd.commentId);
+                cur.notesCount = cur.notes.length;
                 cur.updatedAt = nowIso;
                 cur.notesFetchedAtKey = nowIso;
               }
+              break;
             }
-          } else if (cmd.kind === "delete-comment") {
-            const cur = store.issue(cmd.iid);
-            if (cur?.notes) {
-              cur.notes = cur.notes.filter((n) => n.id !== cmd.commentId);
-              cur.notesCount = cur.notes.length;
-              cur.updatedAt = nowIso;
-              cur.notesFetchedAtKey = nowIso;
-            }
-          } else if (cmd.kind === "update-relations") {
-            const cur = store.issue(cmd.iid);
-            if (cur) {
-              if (cmd.updatedBody !== undefined) {
-                cur.description = cmd.updatedBody;
-                cur.mapIid = parseBodyPartOf(cmd.updatedBody);
-                cur.blockers = parseBodyBlockedBy(cmd.updatedBody);
-              }
-              if (cmd.routingMode === "native") {
-                if (cmd.nativeParentIid !== undefined) cur.nativeParent = cmd.nativeParentIid;
-                if (cmd.nativeBlockedByIids !== undefined) {
-                  cur.nativeLinks = [
-                    ...(cur.nativeLinks ?? []).filter(
-                      (l) => l.linkType !== "is_blocked_by" && l.linkType !== "blocked_by",
-                    ),
-                    ...cmd.nativeBlockedByIids.map((b) => ({
-                      iid: b,
-                      linkType: "is_blocked_by",
-                    })),
-                  ];
-                }
-                if (cmd.nativeRelatesToIids !== undefined) {
-                  store.data.relates = store.data.relates.filter(
-                    ([a, b]) => a !== cmd.iid && b !== cmd.iid,
-                  );
-                  for (const peer of cmd.nativeRelatesToIids) {
-                    const a = Math.min(cmd.iid, peer);
-                    const b = Math.max(cmd.iid, peer);
-                    if (a !== b && !store.hasRelates(a, b)) store.data.relates.push([a, b]);
+            case "update-relations": {
+              const cur = store.issue(cmd.iid);
+              if (cur) {
+                if (cmd.routingMode === "native") {
+                  if (cmd.nativeParentIid !== undefined) cur.nativeParent = cmd.nativeParentIid;
+                  if (cmd.nativeBlockedByIids !== undefined) {
+                    cur.nativeLinks = [
+                      ...(cur.nativeLinks ?? []).filter(
+                        (l) => l.linkType !== "is_blocked_by" && l.linkType !== "blocked_by",
+                      ),
+                      ...cmd.nativeBlockedByIids.map((b) => ({
+                        iid: b,
+                        linkType: "is_blocked_by",
+                      })),
+                    ];
+                  }
+                  if (cmd.nativeRelatesToIids !== undefined) {
+                    store.data.relates = store.data.relates.filter(
+                      ([a, b]) => a !== cmd.iid && b !== cmd.iid,
+                    );
+                    for (const peer of cmd.nativeRelatesToIids) {
+                      store.addRelatesPair(cmd.iid, peer);
+                    }
+                  }
+                } else {
+                  if (cmd.updatedBody !== undefined) {
+                    cur.description = cmd.updatedBody;
+                    cur.mapIid = parseBodyPartOf(cmd.updatedBody);
+                    cur.blockers = parseBodyBlockedBy(cmd.updatedBody);
+                  }
+                  for (const rel of cmd.gitlabRelatesToLinks) {
+                    store.addRelatesPair(cmd.iid, rel.targetIssueIid);
                   }
                 }
-              } else if (cmd.gitlabRelatesToLinks) {
-                for (const rel of cmd.gitlabRelatesToLinks) {
-                  const a = Math.min(cmd.iid, rel.targetIssueIid);
-                  const b = Math.max(cmd.iid, rel.targetIssueIid);
-                  if (a !== b && !store.hasRelates(a, b)) store.data.relates.push([a, b]);
-                }
+                cur.updatedAt = nowIso;
+                cur.linksFetchedAtKey = nowIso;
               }
-              cur.updatedAt = nowIso;
-              cur.linksFetchedAtKey = nowIso;
+              break;
+            }
+            default: {
+              const _exhaustive: never = cmd;
+              return _exhaustive;
             }
           }
           void op;
@@ -918,10 +950,10 @@ export class Backend {
       this.sendJson(response, error.status, error.payload(this.backendId));
       return;
     }
-    const wrapped = errors.upstreamUnavailable((error as Error | undefined)?.message ?? "内部错误");
-    if (!Number((error as { status?: number } | undefined)?.status)) {
-      console.error("[backend] unhandled:", error);
-      this.logger?.error("backend", "unhandled: " + ((error as Error)?.stack ?? String(error)));
+    const wrapped = errors.upstreamUnavailable(errorMessage(error, "内部错误"));
+    const status = isPlainObject(error) && typeof error.status === "number" ? error.status : 0;
+    if (!status) {
+      this.logger?.error("backend", "unhandled: " + errorStack(error));
     }
     this.sendJson(response, 502, wrapped.payload(this.backendId));
   }
@@ -949,6 +981,13 @@ export class Backend {
       : entry.linksFetchedAtKey !== entry.updatedAt);
     return this.subresourceRefresher.enqueueIfNeeded({
       projectId, iid, needsNotes, needsLinks,
+      onError: (error) => {
+        this.logger?.warn("refresh", "子资源刷新未提交", {
+          projectId,
+          iid,
+          error: error instanceof Error ? error.name : "error",
+        });
+      },
       runRefresh: () => withUpstreamScope(projectId, async () => {
         const revision = store.revision;
         if (needsNotes) await this.refreshNotes(store, iid);
@@ -1033,15 +1072,11 @@ export class Backend {
     const path = url.pathname;
     const method = request.method ?? "GET";
     response.once("finish", () => {
-      if (!path.startsWith("/api/health")) {
-        console.log(
-          `[backend] ${method} ${path} -> ${response.statusCode} ${Date.now() - started}ms`,
+      if (!path.startsWith("/api/health") && response.statusCode >= 400) {
+        this.logger?.warn(
+          "backend",
+          `${method} ${path} -> ${response.statusCode} ${Date.now() - started}ms`,
         );
-        if (response.statusCode >= 400)
-          this.logger?.warn(
-            "backend",
-            `${method} ${path} -> ${response.statusCode} ${Date.now() - started}ms`,
-          );
       }
     });
     let match: RegExpMatchArray | null;
@@ -1704,6 +1739,9 @@ export class Backend {
         if (this.authError) throw this.authError;
         const body = await readBody(request);
         this.checkExpectedAccess(body.expectedAccess);
+        if (body.payload !== undefined && !isPlainObject(body.payload)) {
+          throw new ApiError(400, "BAD_REQUEST", "Command payload 必须是 JSON 对象", null, false);
+        }
         const svc = this.commandService(projectId);
         const input: CommandSubmissionInput = {
           clientRequestId: String(body.clientRequestId ?? ""),
@@ -1729,6 +1767,9 @@ export class Backend {
         if (this.authError) throw this.authError;
         const body = await readBody(request);
         this.checkExpectedAccess(body.expectedAccess);
+        if (body.payload !== undefined && !isPlainObject(body.payload)) {
+          throw new ApiError(400, "BAD_REQUEST", "Command payload 必须是 JSON 对象", null, false);
+        }
         const svc = this.commandService(projectId);
         const overrides = {
           payload:
@@ -2085,36 +2126,22 @@ export class Backend {
     return basename(parent) === "identities" ? dirname(parent) : this.dataDir;
   }
 
-  /** 登记表里的连接（只列身份目录下的后端，旧包遗留条目不算连接）；pid 存在性检查不发信号。 */
-  private listConnections(): {
-    backendId: string;
-    platform: string;
-    host: string;
-    identityId: string;
-    identityUsername: string;
-    port: number;
-    productVersion: string | null;
-    running: boolean;
-    current: boolean;
-  }[] {
+  private listConnections(): ConnectionEntry[] {
     const dataRoot = this.deriveDataRoot();
     const identitiesDir = join(dataRoot, "identities");
-    let registry: { backends?: Record<string, unknown>[] } = {};
-    try {
-      registry = JSON.parse(readFileSync(join(dataRoot, "backends.json"), "utf8"));
-    } catch {}
-    const out = (registry.backends ?? [])
+    const registry = readRegistry(dataRoot);
+    const out: ConnectionEntry[] = registry.backends
       .filter(
-        (b) => typeof b.dataDir === "string" && dirname(b.dataDir as string) === identitiesDir,
+        (b) => typeof b.dataDir === "string" && dirname(b.dataDir) === identitiesDir && isPlatform(b.platform),
       )
       .map((b) => ({
         backendId: String(b.backendId ?? ""),
-        platform: String(b.platform ?? ""),
+        platform: b.platform,
         host: String(b.host ?? ""),
         identityId: String(b.identityId ?? ""),
         identityUsername: String(b.identityUsername ?? ""),
         port: Number(b.port ?? 0),
-        productVersion: (b.productVersion as string | undefined) ?? null,
+        productVersion: typeof b.productVersion === "string" ? b.productVersion : null,
         running: b.backendId === this.backendId ? true : pidAlive(Number(b.pid)),
         current: b.backendId === this.backendId,
       }));

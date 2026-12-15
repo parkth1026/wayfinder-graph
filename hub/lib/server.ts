@@ -7,9 +7,15 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, normalize } from "node:path";
 import { readRuntime } from "../../server/lib/runtime.ts";
-import { hubError, HUB_BASE_PORT, HUB_PORT_SPAN, type HubError } from "./errors.ts";
+import { hubError, HUB_BASE_PORT, HUB_PORT_SPAN, isHubError, type HubError } from "./errors.ts";
+import { errorStack, isPlainObject, parseJsonUnknown } from "../../server/lib/parse.ts";
 import type { ConnectionManager } from "./manager.ts";
-import type { ControlRequest } from "../../server/lib/hub-admission.ts";
+import { isControlRequest } from "../../server/lib/hub-admission.ts";
+import type {
+  HubHealthResponse,
+  HubShutdownResponse,
+  HubStartResponse,
+} from "../../shared/types.ts";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -41,12 +47,16 @@ function sendBackendUnreachable(
   response: ServerResponse,
   cause: { exitReason: string | null; logFile: string | null },
 ): void {
+  const err = hubError(502, "BACKEND_UNREACHABLE", "连接的后端已停止", {
+    retryable: true,
+    action: { kind: "restart", label: "重启此连接" },
+  });
   sendJson(response, 502, {
     error: {
-      code: "BACKEND_UNREACHABLE",
-      message: "连接的后端已停止",
-      retryable: true,
-      action: { label: "重启此连接" },
+      code: err.code,
+      message: err.message,
+      retryable: err.retryable,
+      action: err.action,
     },
     cause,
   });
@@ -72,33 +82,47 @@ function sendHubError(response: ServerResponse, error: HubError): void {
   });
 }
 
-async function readBody(request: IncomingMessage): Promise<Record<string, unknown>> {
+function readJsonBody(request: IncomingMessage): Promise<unknown> {
   return new Promise((resolveBody, reject) => {
     let size = 0;
+    let tooLarge = false;
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => {
+      if (tooLarge) return;
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
-        reject(new Error("body too large"));
+        tooLarge = true;
+        reject(hubError(400, "BAD_REQUEST", "请求体过大"));
         request.destroy();
         return;
       }
       chunks.push(chunk);
     });
     request.on("end", () => {
-      if (!chunks.length) return resolveBody({});
+      if (tooLarge) return;
+      if (!chunks.length) {
+        resolveBody({});
+        return;
+      }
       try {
-        resolveBody(JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>);
+        resolveBody(parseJsonUnknown(Buffer.concat(chunks).toString("utf8")));
       } catch {
-        reject(new Error("invalid json body"));
+        reject(hubError(400, "BAD_REQUEST", "请求体不是合法 JSON"));
       }
     });
     request.on("error", reject);
   });
 }
 
+async function readBody(request: IncomingMessage): Promise<Record<string, unknown>> {
+  const parsed = await readJsonBody(request);
+  if (!isPlainObject(parsed)) {
+    throw hubError(400, "BAD_REQUEST", "请求体必须是 JSON 对象");
+  }
+  return parsed;
+}
+
 export interface HubServerOptions {
-  /** Disposable local workspace with pre-registered backends. Never discover credentials or take over a port. */
   fixedConnections?: boolean;
   dataRoot: string;
   packageRoot: string;
@@ -215,8 +239,13 @@ export class HubServer {
   private listen(port: number): Promise<void> {
     return new Promise((resolveListen, rejectListen) => {
       this.server = createServer((request, response) => {
-        void this.handle(request, response).catch((error) => {
-          this.opts.log("error", `handler: ${(error as Error)?.stack ?? String(error)}`);
+        void this.handle(request, response).catch((error: unknown) => {
+          if (isHubError(error)) {
+            if (!response.headersSent) sendHubError(response, error);
+            else response.end();
+            return;
+          }
+          this.opts.log("error", `handler: ${errorStack(error)}`);
           if (!response.headersSent)
             sendJson(response, 500, {
               error: { code: "INTERNAL", message: "hub 内部错误", retryable: true, action: null },
@@ -261,13 +290,17 @@ export class HubServer {
         pid: process.pid,
         port: this.port,
         productVersion: this.opts.productVersion,
-      });
+      } satisfies HubHealthResponse);
       return;
     }
     if (path === "/api/hub/admission" && method === "POST") {
       const signature = request.headers["x-wayfinder-control"];
-      const result = typeof signature === "string"
-        ? (await this.manager()).admission(await readBody(request) as ControlRequest, signature)
+      if (typeof signature !== "string") {
+        return sendHubError(response, hubError(403, "PERMISSION_DENIED", "准入请求校验失败"));
+      }
+      const body = await readJsonBody(request);
+      const result = isControlRequest(body)
+        ? (await this.manager()).admission(body, signature)
         : null;
       if (!result) return sendHubError(response, hubError(403, "PERMISSION_DENIED", "准入请求校验失败"));
       response.setHeader("x-wayfinder-control", result.signature);
@@ -294,7 +327,7 @@ export class HubServer {
         status: result.status,
         spawned: result.spawned ?? false,
         entry: result.entry,
-      });
+      } satisfies HubStartResponse);
       return;
     }
     const statusMatch = path.match(/^\/api\/hub\/connections\/([^/]+)\/status$/);
@@ -319,11 +352,11 @@ export class HubServer {
     if (path === "/api/hub/connections/detect" && method === "POST") {
       const body = await readBody(request);
       const result = await (await this.manager()).detect(String(body.origin ?? ""));
-      if ("status" in result && (result as HubError).code) {
-        sendHubError(response, result as HubError);
+      if (!result.ok) {
+        sendHubError(response, result.error);
         return;
       }
-      sendJson(response, 200, result);
+      sendJson(response, 200, result.payload);
       return;
     }
     if (path === "/api/hub/connections" && method === "POST") {
@@ -344,7 +377,7 @@ export class HubServer {
     }
     if (path === "/api/hub/shutdown" && method === "POST") {
       if (this.shuttingDown) {
-        sendJson(response, 200, { ok: true, stopping: [], refused: [] });
+        sendJson(response, 200, { ok: true, stopping: [], refused: [] } satisfies HubShutdownResponse);
         return;
       }
       this.shuttingDown = true;
@@ -354,7 +387,7 @@ export class HubServer {
         stopping,
         refused,
         graceMs: 3000,
-      });
+      } satisfies HubShutdownResponse);
       this.opts.log(
         "info",
         `hub shutdown requested：让位 ${stopping.length}，拒绝 ${refused.length}`,
@@ -502,9 +535,8 @@ export class HubServer {
     }
 
     if (upstreamMethod === "POST" && suffix.split("?")[0] === "/api/backend/shutdown" && upstream.ok && target.pid)
-      manager.shutdownAccepted(connectionId, target.pid, target.port);
+      manager.shutdownAccepted({ id: connectionId, pid: target.pid, port: target.port });
 
-    // 响应头：剥 hop-by-hop，透传其余（含 text/event-stream）。SSE 逐块直通不缓冲（§9）。
     const responseHeaders: Record<string, string> = {};
     upstream.headers.forEach((value, key) => {
       if (HOP_BY_HOP.has(key.toLowerCase())) return;

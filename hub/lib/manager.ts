@@ -35,7 +35,16 @@ import {
 import type { Registry, RegistryEntry } from "../../server/lib/registry.ts";
 import type { BackendConfig } from "../../server/lib/api.ts";
 import { hubError, HUB_BASE_PORT, HUB_PORT_SPAN, type HubError } from "./errors.ts";
-import type { HubConnectionCard, HubConnectionsResponse } from "../../shared/types.ts";
+import type {
+  AuthStatus,
+  BackendInfo,
+  HubConnectionCard,
+  HubConnectionsResponse,
+  HubHealthResponse,
+  HubShutdownResponse,
+  HubStartResponse,
+  PermitId,
+} from "../../shared/types.ts";
 
 export type SpawnStatus =
   | "starting"
@@ -46,13 +55,12 @@ export type SpawnStatus =
   | "stopping"
   | "stopped";
 
-interface BackendAuthInfo {
-  identity?: { id?: number | string; username?: string } | null;
+export type BackendAuthInfo = Partial<Pick<BackendInfo, "identity">> & {
   auth?: {
-    status?: string;
-    error?: { code?: string; message?: string; action?: { label?: string } | null } | null;
+    status?: AuthStatus;
+    error?: Partial<NonNullable<BackendInfo["auth"]["error"]>> | null;
   };
-}
+};
 
 interface SpawnState {
   status: SpawnStatus;
@@ -122,7 +130,7 @@ export class ConnectionManager {
   private launching = new Map<string, ReturnType<ConnectionManager["launch"]>>();
   private shuttingDown = false;
   private authority: AdmissionAuthority;
-  private leases = new Map<string, { owner: string; permit: AdmissionPermit; timer: NodeJS.Timeout }>();
+  private leases = new Map<PermitId, { owner: string; permit: AdmissionPermit; timer: NodeJS.Timeout }>();
 
   private deps: {
     dataRoot: string;
@@ -137,7 +145,7 @@ export class ConnectionManager {
     for (const entry of this.registry().backends) {
       if (pidAlive(entry.pid) && dirname(entry.dataDir) === identitiesDirPath(deps.dataRoot) &&
           this.isProxiable(entry.backendId)) {
-        if (recordedStop(entry)) this.shutdownAccepted(entry.backendId, entry.pid, entry.port);
+        if (recordedStop(entry)) this.shutdownAccepted({ id: entry.backendId, pid: entry.pid, port: entry.port });
         else if (entry.productVersion === PRODUCT_VERSION) this.supervise(entry.backendId, entry.dataDir, entry);
       }
     }
@@ -216,7 +224,8 @@ export class ConnectionManager {
     return this.guards.get(id)?.getSnapshot();
   }
 
-  shutdownAccepted(id: string, pid: number, port: number) {
+  shutdownAccepted(params: { id: string; pid: number; port: number }) {
+    const { id, pid, port } = params;
     const current = this.spawns.get(id) ?? this.proxyTargetOf(id);
     if (current?.pid !== pid || current.port !== port) return;
     const guard = this.guards.get(id);
@@ -230,7 +239,7 @@ export class ConnectionManager {
     if (!entry) return;
     const state = this.spawns.get(entry.backendId);
     if ((!state || state.status === "ready") && recordedStop(entry))
-      this.shutdownAccepted(entry.backendId, entry.pid, entry.port);
+      this.shutdownAccepted({ id: entry.backendId, pid: entry.pid, port: entry.port });
   }
 
   admission(input: ControlRequest, signature: string | undefined) {
@@ -289,28 +298,26 @@ export class ConnectionManager {
     return readRegistry(this.deps.dataRoot);
   }
 
-  /** connectionId（= backendId）解析：registry 条目优先，身份目录扫描兜底（登记后未起过/上次认证失败）。 */
-  private resolveConnection(connectionId: string): {
-    entry: RegistryEntry | null;
-    config: BackendConfig | null;
-    dataDir: string | null;
-  } {
+  private resolveConnection(
+    connectionId: string,
+  ):
+    | { found: false; entry: null; config: null; dataDir: null }
+    | { found: true; entry: RegistryEntry | null; config: BackendConfig | null; dataDir: string } {
     const identitiesDir = identitiesDirPath(this.deps.dataRoot);
     const entry = this.registry().backends.find((b) => b.backendId === connectionId) ?? null;
     if (entry) {
       const config = readJsonSafe<BackendConfig | null>(join(entry.dataDir, "backend.json"), null);
-      return { entry, config, dataDir: entry.dataDir };
+      return { found: true, entry, config, dataDir: entry.dataDir };
     }
-    if (!existsSync(identitiesDir)) return { entry: null, config: null, dataDir: null };
+    if (!existsSync(identitiesDir)) return { found: false, entry: null, config: null, dataDir: null };
     for (const name of readdirSync(identitiesDir)) {
       const dataDir = join(identitiesDir, name);
       const config = readJsonSafe<BackendConfig | null>(join(dataDir, "backend.json"), null);
-      if (config?.backendId === connectionId) return { entry: null, config, dataDir };
+      if (config?.backendId === connectionId) return { found: true, entry: null, config, dataDir };
     }
-    return { entry: null, config: null, dataDir: null };
+    return { found: false, entry: null, config: null, dataDir: null };
   }
 
-  /** 直连模式判定（P0-2/K13）：backend.json 无 trustProxy 段 = 非 hub 自启，hub 不代理不重启。 */
   private isDirectOnly(config: BackendConfig | null): boolean {
     return !config?.trustProxy?.proxyToken;
   }
@@ -452,21 +459,16 @@ export class ConnectionManager {
   }
 
   private async launch(connectionId: string, recovering: boolean): Promise<
-    | {
-        ok: true;
-        connectionId: string;
-        status: "ready" | "starting";
-        spawned?: boolean;
-        entry: string;
-      }
+    | ({ ok: true } & HubStartResponse)
     | { ok: false; error: HubError }
   > {
-    const { entry, config, dataDir } = this.resolveConnection(connectionId);
-    if (!entry && !config)
+    const resolved = this.resolveConnection(connectionId);
+    if (!resolved.found)
       return {
         ok: false,
         error: hubError(404, "UNKNOWN_CONNECTION", "连接不在本机登记表"),
       };
+    const { entry, config, dataDir: dir } = resolved;
     if (this.isDirectOnly(config))
       return {
         ok: false,
@@ -474,7 +476,6 @@ export class ConnectionManager {
           action: { label: "打开直连地址" },
         }),
       };
-    const dir = dataDir!;
     this.refreshStop(entry);
     if (!recovering && this.guards.get(connectionId)?.state === "backing-off")
       return { ok: true, connectionId, status: "starting", entry: `/c/${connectionId}/` };
@@ -528,9 +529,8 @@ export class ConnectionManager {
         ?.port as number | undefined) ?? entry?.port;
     const port = await this.pickPort(previousPort);
     if (this.shuttingDown) return { ok: false, error: hubError(503, "STOPPING", "Hub 正在退出") };
-    // per 启动新代理 token（api-mock §5：每次启动生成新值、覆盖旧值、旧值即刻失效；CSPRNG ≥128bit）。
     const proxyToken = randomBytes(32).toString("base64url");
-    this.stampTrustProxy(dir, proxyToken);
+    this.stampTrustProxy({ dataDir: dir, proxyToken });
     const child = spawn(
       process.execPath,
       [
@@ -556,7 +556,7 @@ export class ConnectionManager {
     this.deps.log("info", `spawn backend connection=${connectionId} pid=${pid} port=${port}`);
     child.on("error", () => this.deps.log("error", "backend spawn error", { connectionId }));
     if (pid) this.supervise(connectionId, dir, { pid, port });
-    void this.watchStartup(connectionId, dir, port, pid, entry, recovering);
+    void this.watchStartup({ connectionId, dataDir: dir, port, pid, entry, recovering });
     return {
       ok: true,
       connectionId,
@@ -566,15 +566,15 @@ export class ConnectionManager {
     };
   }
 
-  /** 启动观察器：health 就绪 → 等认证终态 → ready（更新 registry/last-used）或 auth-failed（G4：关掉刚起的后端并摘牌）。 */
-  private async watchStartup(
-    connectionId: string,
-    dataDir: string,
-    port: number,
-    pid: number | null,
-    entry: RegistryEntry | null,
-    recovering: boolean,
-  ): Promise<void> {
+  private async watchStartup(params: {
+    connectionId: string;
+    dataDir: string;
+    port: number;
+    pid: number | null;
+    entry: RegistryEntry | null;
+    recovering: boolean;
+  }): Promise<void> {
+    const { connectionId, dataDir, port, pid, entry, recovering } = params;
     const initial = this.spawns.get(connectionId);
     const stillStarting = () => this.spawns.get(connectionId) === initial && pidAlive(pid);
     try {
@@ -751,8 +751,8 @@ export class ConnectionManager {
     });
   }
 
-  /** 写 trustProxy 段（只动该段，其余字段原样保留）。 */
-  private stampTrustProxy(dataDir: string, proxyToken: string): void {
+  private stampTrustProxy(params: { dataDir: string; proxyToken: string }): void {
+    const { dataDir, proxyToken } = params;
     const file = join(dataDir, "backend.json");
     const config = readJsonSafe<BackendConfig | null>(file, null);
     writeJsonAtomic(file, { ...config, trustProxy: { proxyToken } });
@@ -787,15 +787,16 @@ export class ConnectionManager {
     | {
         ok: true;
         connectionId: string;
-        status: string;
+        status: SpawnStatus;
         identityVerified?: boolean;
         error?: HubError;
       }
     | { ok: false; error: HubError }
   > {
-    const { entry, config } = this.resolveConnection(connectionId);
-    if (!entry && !config)
+    const resolved = this.resolveConnection(connectionId);
+    if (!resolved.found)
       return { ok: false, error: hubError(404, "UNKNOWN_CONNECTION", "连接不在本机登记表") };
+    const { entry } = resolved;
     this.refreshStop(entry);
     const spawn = this.spawnStateOf(connectionId);
     if (spawn && spawn.status !== "ready") {
@@ -821,23 +822,32 @@ export class ConnectionManager {
     return { ok: true, connectionId, status: "stopped" };
   }
 
-  // ── 本地凭据检测（api-mock §3，零上游） ──
-
-  async detect(origin: string): Promise<Record<string, unknown> | HubError> {
+  async detect(
+    origin: string,
+  ): Promise<{ ok: true; payload: Record<string, unknown> } | { ok: false; error: HubError }> {
     let url: URL;
     try {
       url = new URL(origin);
     } catch {
-      return hubError(400, "INVALID_ORIGIN", "需要 http(s) 实例地址，如 https://gitlab.example.com");
+      return {
+        ok: false,
+        error: hubError(400, "INVALID_ORIGIN", "需要 http(s) 实例地址，如 https://gitlab.example.com"),
+      };
     }
     if (url.protocol !== "http:" && url.protocol !== "https:")
-      return hubError(400, "INVALID_ORIGIN", "需要 http(s) 实例地址，如 https://gitlab.example.com");
+      return {
+        ok: false,
+        error: hubError(400, "INVALID_ORIGIN", "需要 http(s) 实例地址，如 https://gitlab.example.com"),
+      };
     const host = url.host;
     const slots = await listCredentialSlots();
     if (!slots.ok)
-      return hubError(500, "CREDENTIAL_STORE_UNAVAILABLE", "本机凭据管理器不可读", {
-        retryable: true,
-      });
+      return {
+        ok: false,
+        error: hubError(500, "CREDENTIAL_STORE_UNAVAILABLE", "本机凭据管理器不可读", {
+          retryable: true,
+        }),
+      };
     const cache = readIdentityCache(this.deps.dataRoot);
     const verifiedFromCache = (target: string): "fresh" | "stale" | "none" => {
       const hit = cache.slots?.[target];
@@ -856,34 +866,43 @@ export class ConnectionManager {
         (s) => s.sourceKind === "windows-gh" && s.host === "github.com",
       );
       if (gh.length)
-        return { origin, credentialsFound: true, slots: gh.map(toPayload), next: "start" };
+        return { ok: true, payload: { origin, credentialsFound: true, slots: gh.map(toPayload), next: "start" } };
       return {
-        origin,
-        credentialsFound: false,
-        slots: [],
-        next: "login",
-        loginHint: { tool: "gh", command: "gh auth login" },
+        ok: true,
+        payload: {
+          origin,
+          credentialsFound: false,
+          slots: [],
+          next: "login",
+          loginHint: { tool: "gh", command: "gh auth login" },
+        },
       };
     }
     const glab = slots.slots.filter((s) => s.sourceKind === "windows-glab" && s.host === host);
     if (glab.length)
-      return { origin, credentialsFound: true, slots: glab.map(toPayload), next: "start" };
+      return { ok: true, payload: { origin, credentialsFound: true, slots: glab.map(toPayload), next: "start" } };
     const ghHere = slots.slots.filter((s) => s.sourceKind === "windows-gh" && s.host === host);
     if (ghHere.length)
       return {
+        ok: true,
+        payload: {
+          origin,
+          credentialsFound: false,
+          slots: [],
+          next: "unsupported",
+          loginHint: null,
+          note: "gh 格式凭据仅支持 github.com（GHES 不在本期范围）",
+        },
+      };
+    return {
+      ok: true,
+      payload: {
         origin,
         credentialsFound: false,
         slots: [],
-        next: "unsupported",
-        loginHint: null,
-        note: "gh 格式凭据仅支持 github.com（GHES 不在本期范围）",
-      };
-    return {
-      origin,
-      credentialsFound: false,
-      slots: [],
-      next: "login",
-      loginHint: { tool: "glab", command: `glab auth login --hostname ${host}` },
+        next: "login",
+        loginHint: { tool: "glab", command: `glab auth login --hostname ${host}` },
+      },
     };
   }
 
@@ -950,7 +969,10 @@ export class ConnectionManager {
     let identity = cache.slots?.[slotTarget]?.identity ?? null;
     let verifiedNow = false;
     if (!identity) {
-      const probed = await this.probeIdentity(slotTarget, apiBase ?? `${normalizedOrigin}/api/v4/`);
+      const probed = await this.probeIdentity({
+        slotTarget,
+        apiBase: apiBase ?? `${normalizedOrigin}/api/v4/`,
+      });
       if ("error" in probed) return { ok: false, error: probed.error };
       identity = probed.identity;
       verifiedNow = true;
@@ -1001,15 +1023,14 @@ export class ConnectionManager {
     return { ok: true, connectionId: backendId, start };
   }
 
-  /** 一次性身份 probe 子进程：跑后端代码做单次 /user（hub 进程自身零上游，C4/G5）。
-   * 结果缓存进 identity-cache，此后 detect/register 全程零上游。 */
-  private async probeIdentity(
-    slotTarget: string,
-    apiBase: string,
-  ): Promise<
+  private async probeIdentity(params: {
+    slotTarget: string;
+    apiBase: string;
+  }): Promise<
     | { identity: { id: number | string; username: string; name: string | null } }
     | { error: HubError }
   > {
+    const { slotTarget, apiBase } = params;
     const child = spawn(
       process.execPath,
       [
@@ -1127,11 +1148,11 @@ export class ConnectionManager {
     pid: number | null;
     productVersion: string | null;
   }> {
-    const health = await fetchJson<{
-      ok: boolean;
-      pid: number;
-      productVersion: string;
-    }>(`http://127.0.0.1:${port}/api/hub/health`, {}, 1500);
+    const health = await fetchJson<HubHealthResponse>(
+      `http://127.0.0.1:${port}/api/hub/health`,
+      {},
+      1500,
+    );
     if (!health?.ok) return { healthy: false, sameVersion: false, pid: null, productVersion: null };
     return {
       healthy: true,
@@ -1142,7 +1163,7 @@ export class ConnectionManager {
   }
 
   static async requestHubYield(port: number): Promise<boolean> {
-    const result = await fetchJson<{ ok: boolean; pid?: number }>(
+    const result = await fetchJson<HubShutdownResponse>(
       `http://127.0.0.1:${port}/api/hub/shutdown`,
       { method: "POST" },
       3500,

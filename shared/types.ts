@@ -3,12 +3,18 @@
 
 export type Platform = "gitlab" | "github";
 
-/** 项目引用：后端按字符串比较，前端允许数字（来自路由参数）。 */
+export type NonEmptyArray<T> = [T, ...T[]];
+
+export type ConnectionId = string & { readonly __brand: "ConnectionId" };
+export type PermitId = string & { readonly __brand: "PermitId" };
+export type PortNumber = number & { readonly __brand: "PortNumber" };
+export type ProcessId = number & { readonly __brand: "ProcessId" };
+export type PositiveIid = number & { readonly __brand: "PositiveIid" };
+
 export type ProjectRef = string | number;
 
-/** 后端错误 envelope 中的处置动作；label 直接进入用户可见文案。 */
 export interface ErrorAction {
-  kind: string;
+  kind?: string;
   label: string;
 }
 
@@ -49,10 +55,9 @@ export interface BackendInfo {
   uptimeMs?: number;
 }
 
-/** GET /api/connections 条目：一连接 = 平台 + 实例 + 身份 = 一个后端（mock ④「切换连接…」，直连形态沿用）。 */
 export interface ConnectionEntry {
   backendId: string;
-  platform: string;
+  platform: Platform;
   host: string;
   identityId: string;
   identityUsername: string;
@@ -66,7 +71,7 @@ export interface ConnectionEntry {
 export interface HubConnectionCard {
   credentialAccount?: string;
   connectionId: string;
-  platform: string;
+  platform: Platform;
   host: string;
   identityId: string;
   identityUsername: string;
@@ -93,6 +98,20 @@ export interface HubStartResponse {
   entry: string;
 }
 
+export interface HubHealthResponse {
+  ok: boolean;
+  pid: number;
+  port: number | null;
+  productVersion: string;
+}
+
+export interface HubShutdownResponse {
+  ok: boolean;
+  stopping: string[];
+  refused: { backendId: string; pid: number; port: number }[];
+  graceMs?: number;
+}
+
 export interface ConnectionsResponse {
   connections: ConnectionEntry[];
 }
@@ -109,8 +128,10 @@ export interface DiscoveryProgressResponse {
   budgetMs: number;
 }
 
+export type AuthStatus = "ready" | "error" | "unknown";
+
 export interface AuthCheckResponse {
-  auth: { status: string; provider: string };
+  auth: { status: AuthStatus; provider: string };
   identity: Identity | null;
   error: ApiErrorPayload | null;
 }
@@ -122,10 +143,12 @@ export type IssueAccess =
   | "unknown"
   | "unavailable-or-unknown";
 
+export type SnapshotSyncState = "idle" | "offline" | "forbidden";
+
 export interface ProjectSnapshot {
   revision: number;
   lastSuccessAt: string | null;
-  syncState: string;
+  syncState: SnapshotSyncState;
   stale: boolean;
   forbidden: boolean;
   counts: { total: number };
@@ -199,9 +222,8 @@ export type RelationKind =
   | "native-parent"
   | "native-child";
 
-/** issue.relations 元素；GitHub 原生 sub-issues 走 native-parent / native-child，外部跨仓库关系带 crossProject/external。 */
 export interface Relation {
-  kind: RelationKind | string;
+  kind: RelationKind;
   iid: number;
   title: string | null;
   state: string | null;
@@ -265,7 +287,7 @@ export interface IssuesResponse {
   facets: { owners: string[]; tags: string[] };
   items: IssueRow[];
   syncedAt?: string | null;
-  syncState?: string;
+  syncState?: SnapshotSyncState;
   lastError?: unknown;
 }
 
@@ -304,7 +326,7 @@ export interface GraphLinksInfo {
 
 export interface GraphResponse {
   project: { path: string; name: string; webUrl: string } | null;
-  snapshot: { revision: number; lastSuccessAt: string | null; syncState: string };
+  snapshot: { revision: number; lastSuccessAt: string | null; syncState: SnapshotSyncState };
   scope?: {
     complete?: boolean;
     shownNodes?: number;
@@ -817,6 +839,53 @@ export type OperationActionKind =
   | "delete-comment"
   | "update-relations";
 
+export type OperationLifecycleState =
+  | {
+      kind: "draft";
+      dispatchState: "draft";
+      remoteOutcome: "pending";
+      projectionState: "pending";
+      verificationState: "not-needed";
+      blocksTargetWrites: false;
+      error: ApiErrorPayload | null;
+    }
+  | {
+      kind: "dispatched-pending";
+      dispatchState: "dispatched";
+      remoteOutcome: "pending";
+      projectionState: "pending";
+      verificationState: "not-needed";
+      blocksTargetWrites: true;
+      error: null;
+    }
+  | {
+      kind: "dispatched-succeeded";
+      dispatchState: "dispatched";
+      remoteOutcome: "succeeded";
+      projectionState: "pending" | "applied";
+      verificationState: "not-needed" | "verified";
+      blocksTargetWrites: false;
+      error: ApiErrorPayload | null;
+    }
+  | {
+      kind: "dispatched-unknown";
+      dispatchState: "dispatched";
+      remoteOutcome: "unknown";
+      projectionState: "pending";
+      verificationState: "verifying" | "verification-blocked";
+      blocksTargetWrites: true;
+      error: ApiErrorPayload | null;
+    }
+  | {
+      kind: "dispatched-failed";
+      dispatchState: "dispatched" | "draft";
+      remoteOutcome: "failed";
+      projectionState: "skipped";
+      verificationState: "not-needed" | "verified";
+      blocksTargetWrites: false;
+      error: ApiErrorPayload;
+    };
+
 export interface OperationRecord {
   clientRequestId: string;
   operationId: string;
@@ -864,6 +933,13 @@ export interface CommandPayloadMap {
     expectedBody?: string;
   };
 }
+
+export type TypedCommandVariant = {
+  [K in OperationActionKind]: {
+    action: K;
+    payload: CommandPayloadMap[K];
+  };
+}[OperationActionKind];
 
 export interface CommandSubmissionInput<K extends OperationActionKind = OperationActionKind> {
   expectedAccess?: AccessContextRef;

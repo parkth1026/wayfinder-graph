@@ -1,7 +1,6 @@
-// 项目快照存储：内存为主、JSON 落盘；缓存键 = 后端数据目录 × 项目，绝不跨实例/身份/项目混用。
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { AccessContextRef, ProjectRecord } from "../../shared/types.ts";
+import type { AccessContextRef, ProjectRecord, SnapshotSyncState } from "../../shared/types.ts";
 import type { PersistedOperationEntry } from "./command-service.ts";
 import { AccessContextPartitionStore, evictOrdinaryPartitions } from "./partition-store.ts";
 import type { IssueEntry } from "./model.ts";
@@ -21,9 +20,9 @@ export interface SnapshotData {
   syncCount: number;
   auditCursor: number;
   issues: Record<string, IssueEntry>;
-  relates: [number, number][]; // 无向对 [a,b]，a<b
+  relates: [number, number][];
   lastError: SnapshotFailure | null;
-  syncState: string;
+  syncState: SnapshotSyncState;
   watermark?: string;
   retryFull?: boolean;
   listValidators?: Record<string, { url: string; etag: string }>;
@@ -313,7 +312,7 @@ export class ProjectStore {
     delete this.data.retryFull;
   }
 
-  markFailure(code: string, message: string, state = "offline"): void {
+  markFailure(code: string, message: string, state: SnapshotSyncState = "offline"): void {
     this.data.syncState = state;
     this.data.lastError = { code, message, at: new Date().toISOString() };
   }

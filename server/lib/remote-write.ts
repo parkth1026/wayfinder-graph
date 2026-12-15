@@ -3,6 +3,7 @@ import { CliTransport } from "./cli-transport.ts";
 import { UncertainDeliveryError, type RemoteCommandResult, type ResolvedRemoteCommand, type UnknownOperationVerifier } from "./command-service.ts";
 import { ApiError } from "./errors.ts";
 import { currentUpstreamContext } from "./outlet.ts";
+import { isPositiveIid } from "./parse.ts";
 
 type Creation = Extract<ResolvedRemoteCommand, { kind: "create-issue" | "create-comment" }>;
 type WireItem = {
@@ -50,9 +51,8 @@ export function restrictedWriteCapabilities(matrix: CapabilityMatrix, enabled: b
 }
 
 const cli = new CliTransport();
-const positive = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+const positive = isPositiveIid;
 
-// Numeric project routes survive renames. Never follow a URL supplied by a mutation response.
 export function createRemoteWriter(opts: {
   projectId: string;
   enabled: boolean;
@@ -105,7 +105,9 @@ export function createRemoteWriter(opts: {
     if (cmd.kind === "create-issue") return target ? issues + "/" + target.displayNumber : issues;
     const comments = cmd.platform === "github" ?
       (target ? issues + "/comments" : issues + "/" + cmd.iid + "/comments") : issues + "/" + cmd.iid + "/notes";
-    return target ? comments + "/" + target.stableId.split(":")[1] : comments;
+    if (!target) return comments;
+    const [, commentId] = target.stableId.split(":");
+    return comments + "/" + (commentId ?? "");
   };
 
   const targetFrom = (ctx: AccessContextRef, cmd: Creation, item: WireItem): RemoteRef | null => {

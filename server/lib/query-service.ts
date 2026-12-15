@@ -30,8 +30,8 @@ import {
   queryProjectStarMap,
 } from "../domain/kernel.ts";
 import type { DomainEdgeInput, DomainIssueInput, DomainProjectInput } from "../domain/kernel.ts";
-import { errors } from "./errors.ts";
-import type { ApiError } from "./errors.ts";
+import { errors, ApiError } from "./errors.ts";
+import { isPlainObject } from "./parse.ts";
 import type { ExternalLink, IssueEntry } from "./model.ts";
 import type { ProjectStore } from "./store.ts";
 import { normalizeLegacyNotes } from "./partition-store.ts";
@@ -57,8 +57,18 @@ export function toBoundaryApiError(err: unknown): ApiError {
   if (err instanceof DomainValidationError) {
     return errors.badRequest(err.message);
   }
-  if (err instanceof Error && "status" in err && "code" in err) {
-    return err as ApiError;
+  if (err instanceof ApiError) {
+    return err;
+  }
+  if (
+    err instanceof Error &&
+    "status" in err &&
+    "code" in err &&
+    typeof err.status === "number" &&
+    typeof err.code === "string"
+  ) {
+    const retryable = "retryable" in err && typeof err.retryable === "boolean" ? err.retryable : false;
+    return new ApiError(err.status, err.code, err.message, null, retryable);
   }
   throw err;
 }
@@ -331,7 +341,7 @@ export function deriveSnapshotResourceState(
 
   let refreshState: ResourceRefreshState = "idle";
   let deferredReason: string | null = null;
-  if (options.inflight || syncState === "syncing") refreshState = "refreshing";
+  if (options.inflight) refreshState = "refreshing";
   else if (syncState === "offline") {
     refreshState = "offline";
     deferredReason = lastErr?.message ?? "当前离线，展示最近一次已提交缓存";
@@ -388,6 +398,7 @@ export class IssueSubresourceRefresher {
     needsNotes: boolean;
     needsLinks: boolean;
     runRefresh: () => Promise<void>;
+    onError?: (error: unknown) => void;
   }): RefreshHandle | null {
     const key = `${params.projectId}:${params.iid}`;
     const existing = this.isInflight(params.projectId, params.iid);
@@ -400,7 +411,9 @@ export class IssueSubresourceRefresher {
     const enqueuedAt = new Date().toISOString();
     const promise = Promise.resolve()
       .then(() => params.runRefresh())
-      .catch(error => console.warn("[backend] 子资源刷新未提交", error instanceof Error ? error.name : "error"))
+      .catch((error: unknown) => {
+        params.onError?.(error);
+      })
       .finally(() => {
         this.inflight.delete(key);
       });

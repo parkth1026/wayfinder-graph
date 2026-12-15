@@ -2,6 +2,7 @@
 // --input - JSON 标准输入、有界分页让权，以及双层 deadline 共享任务协调器。
 import { spawn, type ChildProcess } from "node:child_process";
 import type { AccessContextRef, Platform, ResourceCoverage } from "../../shared/types.ts";
+import { isNonEmptyArray } from "./parse.ts";
 
 export type CliErrorCode =
   | "AUTH_EXPIRED"
@@ -852,7 +853,7 @@ export class CliTransport {
 
         const graphqlErrors = extractGraphqlErrors(parsedJson);
         if (framed.status >= 200 && framed.status < 300) {
-          if (graphqlErrors) {
+          if (graphqlErrors && isNonEmptyArray(graphqlErrors)) {
             const firstMsg = redactSecretText(graphqlErrors[0].message, token);
             const isRateLimitGql = graphqlErrors.some(
               (e) =>
