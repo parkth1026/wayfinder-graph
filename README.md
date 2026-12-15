@@ -5,82 +5,47 @@
 [![CI](https://github.com/parkth1026/wayfinder-graph/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/parkth1026/wayfinder-graph/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/parkth1026/wayfinder-graph)](https://github.com/parkth1026/wayfinder-graph/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%20x64-0078D6.svg)](#requirements)
-[![Node.js >= 24](https://img.shields.io/badge/Node.js-%3E%3D24-339933.svg)](#development)
 
-**Local-first Windows x64 issue reader, multi-repository portfolio overview, and dependency star map for GitHub and GitLab.**
+Wayfinder Graph is a local Windows x64 web UI and Node.js 24 backend for reading GitHub and self-hosted GitLab issues. The backend runs with zero runtime npm dependencies.
 
-Wayfinder Graph runs with **zero runtime npm dependencies**. Each local backend binds to one platform instance (`github.com` or self-hosted GitLab) and one OS-managed credential slot. A local Hub aggregates selected repositories in one browser window so you can compare blocker impact, simulate unblocking chains, read issues and comments continuously, and copy verifiable handoff summaries. All servers bind strictly to `127.0.0.1` with no third-party relay.
-
----
-
-## Screenshots
-
-### Portfolio Overview & Impact Comparison
-![Portfolio Overview](docs/assets/portfolio-overview.png)
-
-### Dependency Star Map & Dry-Run Simulation
-![Dependency Star Map](docs/assets/star-map.png)
-
-### Continuous Issue Reader & Handoff
-![Issue Reader](docs/assets/issue-reader.png)
-
----
-
-## Key Capabilities
-
-- **Multi-Repository Portfolio ("Work Overview")**: Compare *Newly Unblocked* vs. *Total Downstream Impact* across selected repositories, inspect blocking reasons, and run dry-run dependency simulations without mutating remote issues.
-- **Dependency Star Map**: Trace upstream blockers and downstream impact paths, compare items by layer, and isolate unknown or cross-repository dependencies.
-- **Continuous Issue Reading**: Jump across parent, blocker, and downstream links, switch between rendered Markdown and raw source, toggle focused reading mode, preserve scroll/focus on back navigation, and copy structured handoff summaries.
-- **Local-First & Read-Only by Default**: Reads credentials directly from Windows Credential Manager (`gh` / `glab`), caches per-identity snapshots locally with offline shell support, and keeps remote writes disabled unless explicitly enabled (`WAYFINDER_REMOTE_WRITES=1`).
-
-Design trade-offs are documented in [ADR-0001](docs/adr/0001-graph-is-project-star-map.md), [ADR-0002](docs/adr/0002-layered-node-architecture-and-domain-kernel.md), and [ADR-0003](docs/adr/0003-workspace-and-issue-reading.md).
-
----
+A local Hub combines your selected repositories in one browser tab. You can view blocker chains across repositories, compare newly unblocked issues against total downstream impact, and spot unindexed or cross-repository blockers. Dry-run mode tests what unblocks if an issue finishes without editing remote issues. The issue reader follows parent, blocker, and downstream links, and switches between rendered Markdown and raw source. Navigating back restores your scroll position and keyboard focus history. You can also copy plain-text handoff notes with issue links and blocker details.
 
 ## Requirements
 
-| Item | Requirement |
-| --- | --- |
-| Operating System | Windows 10 / 11 (`win32`, `x64`) |
-| Release Archive Runtime | Bundled Node.js 24 (`runtime/node.exe`); no global Node.js required |
-| Platform Authentication | Authenticated via `gh auth login` (GitHub) or `glab auth login --hostname <host>` (GitLab) in Windows Credential Manager |
-| Source Development | Node.js `>=24`, `npm` |
+You need Windows 10 or Windows 11 on `x64`, plus a GitHub or GitLab login saved in Windows Credential Manager. Authenticate beforehand with `gh auth login` for GitHub or `glab auth login --hostname <host>` for self-hosted GitLab.
 
----
+The release ZIP bundles `runtime/node.exe` for Node.js 24, so you do not need a global Node.js installation to run a release. Running from source uses Node.js `>=24` and `npm`.
 
-## Quick Start (Windows x64 Release)
+## Install and run on Windows
 
 1. Download `wayfinder-graph-windows-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/parkth1026/wayfinder-graph/releases/latest).
-2. Verify the archive hash before extracting:
-   ```powershell
-   Get-FileHash .\wayfinder-graph-windows-x64.zip -Algorithm SHA256
-   ```
-3. If Windows marks the downloaded archive with `Mark-of-the-Web` (SmartScreen warning), unblock it after verifying the hash:
-   ```powershell
-   Unblock-File .\wayfinder-graph-windows-x64.zip
-   ```
-4. Extract the full archive to a new folder, verify integrity offline, and launch:
-   ```powershell
-   .\WayfinderGraph.cmd --verify
-   .\WayfinderGraph.cmd
-   ```
-5. To stop the Hub and all managed backends cleanly:
-   ```powershell
-   .\Stop-WayfinderGraph.cmd
-   ```
+2. Check the archive SHA-256 hash against `SHA256SUMS.txt` with `Get-FileHash`, and stop if the hash does not match.
+3. If Windows SmartScreen blocks the downloaded ZIP, unblock the file with `Unblock-File` after the hash check passes.
+4. Extract the ZIP into a new folder, run `.\WayfinderGraph.cmd --verify`, and launch `.\WayfinderGraph.cmd`.
+5. Run `.\Stop-WayfinderGraph.cmd` to stop the Hub and all managed backends cleanly.
 
-Useful launcher flags:
-- `--pick`: interactively choose an OS credential slot in the console.
-- `--diagnose`: generate a redacted diagnostic archive (`diagnostics/*.zip`) without starting the server.
-- `--import-from "<old-package-dir>"`: import legacy package configuration into `%LOCALAPPDATA%\AES\wayfinder-graph\`.
-- `--verify`: verify `MANIFEST.json` SHA-256 hashes offline.
+```powershell
+Get-FileHash .\wayfinder-graph-windows-x64.zip -Algorithm SHA256
+Unblock-File .\wayfinder-graph-windows-x64.zip
 
----
+# Extract to a new folder, cd into it, then verify and start:
+.\WayfinderGraph.cmd --verify
+.\WayfinderGraph.cmd
 
-## Try Locally from Source (Isolated Sandbox)
+# Stop the Hub and all managed backends:
+.\Stop-WayfinderGraph.cmd
+```
 
-Try the full UI and local backend against deterministic mock GitHub/GitLab servers without touching real repositories or credentials:
+`WayfinderGraph.cmd` accepts four optional flags:
+
+- `--pick` prompts you in the console to pick a saved login from Windows Credential Manager.
+- `--diagnose` writes a redacted diagnostic archive to `diagnostics/*.zip` without starting the server.
+- `--import-from "<old-package-dir>"` copies settings from an older package folder into `%LOCALAPPDATA%\AES\wayfinder-graph\`.
+- `--verify` checks `MANIFEST.json` and bundled runtime SHA-256 hashes offline and exits.
+
+## Run from source with mock servers
+
+You can run the web UI and backend against local mock GitHub and GitLab servers without touching real repositories or saved credentials:
 
 ```powershell
 npm ci
@@ -88,47 +53,31 @@ npm run build:web
 node scripts/review-product.mjs
 ```
 
-Open the printed `portfolio` URL in your browser. Pass `--test-writes` to rehearse issue creation and commenting against the temporary mock upstream. Press `Ctrl+C` to stop.
+Open the printed `portfolio` URL in your browser. Pass `--test-writes` to `node scripts/review-product.mjs` to test mock issue and comment creation against the temporary mock server. Press `Ctrl+C` to stop the process.
 
----
+## Security and local storage
 
-## Security & Data Storage
+The Hub and all backend processes listen only on `127.0.0.1`. Backends read tokens from Windows Credential Manager, never write plaintext tokens to disk, and redact tokens and auth headers from logs and diagnostic archives.
 
-- **Loopback only**: Hub and backends bind strictly to `127.0.0.1`.
-- **No plaintext token persistence**: Credentials are read from Windows Credential Manager; logs and diagnostic bundles redact tokens automatically.
-- **Persistent local data root**: `%LOCALAPPDATA%\AES\wayfinder-graph\` (preserved across package upgrades).
-  - Per-identity cache: `identities\{platform}-{host}-{identityId}\`
-  - Daily rolling logs: `logs\backend-YYYY-MM-DD.log`
-- **Read-only by default**: Remote writes remain disabled unless `WAYFINDER_REMOTE_WRITES=1` is set on an authorized backend process.
+Per-identity cache, configuration, and daily rolling logs live under `%LOCALAPPDATA%\AES\wayfinder-graph\`, so replacing the release directory preserves your local data:
 
-See [SECURITY.md](SECURITY.md) for the vulnerability disclosure policy.
+- `identities\{platform}-{host}-{identityId}\` holds the local snapshot cache for one account and supports offline read-only browsing.
+- `logs\backend-YYYY-MM-DD.log` holds daily rolling backend logs.
 
----
+Remote writes are off by default. A backend only creates remote issues or comments when `WAYFINDER_REMOTE_WRITES=1` is set on its process. Read [SECURITY.md](SECURITY.md) to report a security vulnerability.
 
-## Repository Structure
+## Development and directory layout
 
-- `server/` — Zero-dependency TypeScript backend (run directly via Node 24 type stripping): domain kernel, HTTP API, upstream gateway, rate-limit outlet, scheduler, logger, and diagnostics.
-- `hub/` — Local connection manager supervising per-identity backends, shared rate-limit admission, and multi-repository aggregation.
-- `launcher/` — Windows entry CLI (`--open`, `--pick`, `--verify`, `--diagnose`, `--import-from`).
-- `shared/` — Shared TypeScript types across server, hub, and web.
-- `web-src/` — Frontend TypeScript source and React + shadcn/ui studio components (`npm run build:web` compiles into `web/`).
-- `web/` — Deterministic pre-built static assets and `THIRD-PARTY-NOTICES.txt`.
-- `fixtures/` — Single fixture standard and entry point (`fixtures/index.mjs`) shared by all test suites.
-- `acceptance/` — Automated domain, protocol, and Playwright browser acceptance suites.
-- `release/` — Reproducible Windows x64 archive builder (`release/build.mjs`) and isolated package verification (`release/verify-windows.mjs`).
-
----
-
-## Development & Verification
+Run typechecking, public fixture checks, and domain tests from a source checkout:
 
 ```powershell
 npm ci
-npm test                 # Typecheck + public fixture gates + core domain tests
-npm run build:web        # Rebuild web/ from web-src/
+npm test
+npm run build:web
 git diff --exit-code -- web
 ```
 
-### Build & Verify Windows x64 Archive
+Build and verify the reproducible Windows x64 release ZIP locally:
 
 ```powershell
 npm run release
@@ -137,10 +86,22 @@ Get-FileHash $env:GRAPH_RELEASE_ZIP -Algorithm SHA256
 node --test release/verify-windows.mjs
 ```
 
----
+The codebase splits into these main directories:
 
-## Contributing & License
+- `server/` holds the zero-dependency TypeScript backend that Node.js 24 runs directly. It contains the domain kernel, HTTP API, upstream gateway, rate limiter, poller, logger, and diagnostics.
+- `hub/` holds the local connection manager that starts per-account backends, shares host rate-limit budgets, and combines repository views.
+- `launcher/` holds the Windows CLI entry point for `--open`, `--pick`, `--verify`, `--diagnose`, and `--import-from`.
+- `shared/` holds TypeScript types shared across `server/`, `hub/`, and `web-src/`.
+- `web-src/` holds the frontend TypeScript source and React, Tailwind, and shadcn components compiled into `web/` by `npm run build:web`.
+- `web/` holds the pre-built static frontend assets and [web/THIRD-PARTY-NOTICES.txt](web/THIRD-PARTY-NOTICES.txt).
+- `fixtures/` holds the shared test fixture registry and single entry point at `fixtures/index.mjs`.
+- `acceptance/` holds automated domain, protocol, and Playwright browser test suites.
+- `release/` holds the Windows x64 archive builder at `release/build.mjs` and the isolated package verifier at `release/verify-windows.mjs`.
 
-- **Contributing**: See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
-- **Changelog**: See [CHANGELOG.md](CHANGELOG.md).
-- **License**: [MIT License](LICENSE). Third-party frontend notices are listed in [web/THIRD-PARTY-NOTICES.txt](web/THIRD-PARTY-NOTICES.txt); the Windows release archive also bundles the Node.js runtime license in `runtime/LICENSE.txt`.
+Design decisions live in [ADR 0001 on the project star map](docs/adr/0001-graph-is-project-star-map.md), [ADR 0002 on the layered Node.js architecture](docs/adr/0002-layered-node-architecture-and-domain-kernel.md), and [ADR 0003 on workspace and issue reading](docs/adr/0003-workspace-and-issue-reading.md).
+
+## Contributing and license
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines, [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community standards, and [CHANGELOG.md](CHANGELOG.md) for release notes.
+
+Wayfinder Graph is released under the [MIT License](LICENSE). Third-party frontend notices are in [web/THIRD-PARTY-NOTICES.txt](web/THIRD-PARTY-NOTICES.txt), and the Windows release ZIP bundles the Node.js runtime license at `runtime/LICENSE.txt`.
