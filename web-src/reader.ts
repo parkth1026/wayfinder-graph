@@ -848,8 +848,12 @@ function capabilityBadgeText(decl: CapabilityDeclaration): string {
       return `无写权限${decl.reason ? `（${decl.reason}）` : ""}`;
     case "unimplemented":
       return "尚未实现";
-    default:
+    case "unknown":
       return "权限待核验";
+    default: {
+      const _exhaustive: never = decl.status;
+      return _exhaustive;
+    }
   }
 }
 
@@ -1432,9 +1436,11 @@ export async function renderReader(
     data.issue.title,
   )}</span> <span class="reader-title-iid">#${safe(data.issue.iid)}</span>`;
 
-  // 状态行 + 首屏直接可见可点的 blocked by / blocks 单号条
   let preservedFocusSelector: string | null = null;
-  const activeEl = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
+  const activeEl =
+    typeof document !== "undefined" && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
   if (activeEl && activeEl.closest("#reader")) {
     for (const attr of [
       "data-issue",

@@ -1,3 +1,19 @@
+import { isPlainObject } from "./dom.js";
+function isWriteIntent(value) {
+    return (isPlainObject(value) &&
+        typeof value.clientRequestId === "string" &&
+        typeof value.draft === "boolean" &&
+        typeof value.body === "string" &&
+        (value.title === undefined || typeof value.title === "string") &&
+        (value.operationId === undefined || typeof value.operationId === "string"));
+}
+function isSealedIntent(value) {
+    return (isPlainObject(value) &&
+        typeof value.id === "string" &&
+        value.key instanceof CryptoKey &&
+        value.iv instanceof Uint8Array &&
+        value.bytes instanceof ArrayBuffer);
+}
 let connection;
 function database() {
     return connection ??= new Promise((resolve, reject) => {
@@ -38,8 +54,8 @@ export function intentSlot(access, project, iid) {
             const tx = db.transaction("pending", edit ? "readwrite" : "readonly");
             const store = tx.objectStore("pending");
             const request = store.get(slot);
-            request.onsuccess = () => edit?.(store, request.result);
-            tx.oncomplete = () => resolve(request.result);
+            request.onsuccess = () => edit?.(store, isSealedIntent(request.result) ? request.result : undefined);
+            tx.oncomplete = () => resolve(isSealedIntent(request.result) ? request.result : undefined);
             tx.onabort = () => reject(tx.error ?? new Error("另一页已有待核对的操作，请先刷新。"));
         });
     };
@@ -63,7 +79,8 @@ export function intentSlot(access, project, iid) {
             if (!record)
                 return;
             const decrypted = await crypto.subtle.decrypt({ name: "AES-GCM", iv: record.iv, additionalData }, record.key, record.bytes);
-            return JSON.parse(new TextDecoder().decode(decrypted));
+            const parsed = JSON.parse(new TextDecoder().decode(decrypted));
+            return isWriteIntent(parsed) ? parsed : undefined;
         },
         async clear(id) {
             await transact((store, prior) => {

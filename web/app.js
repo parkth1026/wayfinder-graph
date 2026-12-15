@@ -13,7 +13,7 @@ import { connectEvents, disconnectEvents } from "./events.js";
 import { billboard as listView } from "./billboard.js";
 import { graph as graphView } from "./graph.js";
 import { openReader, popOrCloseReader, renderReader, refreshReaderStatus, returnToWorkspaceFromReader, syncReaderDialogPresentation, upgradePreviewToFullPage, } from "./reader.js";
-import { byId, classifyTagVisual, createButton, createTagBadge, errorText, labelPlatform, maybeById, normalizeError, shortTime, textSpan, } from "./dom.js";
+import { asElement, asNode, byId, classifyTagVisual, createButton, createTagBadge, errorText, isPlainObject, labelPlatform, maybeById, normalizeError, shortTime, textSpan, } from "./dom.js";
 const STORAGE_KEY = connectionId
     ? `graph-window-state-v2:${connectionId}`
     : "graph-window-state-v2";
@@ -222,23 +222,26 @@ function save() {
     catch { }
 }
 function snapshotState() {
-    return JSON.parse(JSON.stringify(state));
+    return structuredClone(state);
 }
 function restoreState() {
     try {
         const key = positionKey(ctx.backendInfo);
         if (!key)
             return;
-        const navigation = performance.getEntriesByType("navigation")[0];
-        if (navigation?.type === "back_forward" && history.state?.accessKey === key) {
-            state = restoreWorkspace(history.state);
+        const navEntry = performance.getEntriesByType("navigation")[0];
+        const isBackForward = navEntry instanceof PerformanceNavigationTiming && navEntry.type === "back_forward";
+        const hist = history.state;
+        if (isBackForward && isPlainObject(hist) && hist.accessKey === key) {
+            state = restoreWorkspace(hist);
             return;
         }
         const raw = sessionStorage.getItem(key) ??
             (!location.search ? localStorage.getItem(key) : null);
         if (!raw)
             return;
-        state = restoreWorkspace(JSON.parse(raw));
+        const parsed = JSON.parse(raw);
+        state = restoreWorkspace(parsed);
     }
     catch {
         state = defaultState();
@@ -1401,7 +1404,7 @@ async function ensureProjectSynced() {
 // ── 高级筛选对话框（与顶栏双向同步）──
 let draftFilters = null;
 function openFilters() {
-    draftFilters = JSON.parse(JSON.stringify(state.filters));
+    draftFilters = structuredClone(state.filters);
     mountFiltersModal();
     byId("filtersDialog").showModal();
 }
@@ -1802,16 +1805,18 @@ function wireEvents() {
         shared.setAttribute("aria-expanded", String(open));
         shared.textContent = open ? "收起共享筛选" : "展开共享筛选";
     };
-    const popover = byId("tagPopoverDetails");
+    const popover = byId("tagPopoverDetails", HTMLDetailsElement);
     document.addEventListener("pointerdown", event => {
-        if (popover.open && !popover.contains(event.target))
+        const target = asNode(event.target);
+        if (popover.open && (!target || !popover.contains(target)))
             popover.open = false;
     });
     document.addEventListener("focusin", event => {
-        if (popover.open && !popover.contains(event.target))
+        const target = asNode(event.target);
+        if (popover.open && (!target || !popover.contains(target)))
             popover.open = false;
     });
-    const search = byId("query");
+    const search = byId("query", HTMLInputElement);
     search.addEventListener("keydown", event => {
         if (!event.isComposing && event.key === "Enter") {
             event.preventDefault();
@@ -1860,7 +1865,7 @@ function wireEvents() {
     });
     readerDialog.addEventListener("keydown", event => {
         if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
-            event.target.closest("input,select,textarea,[contenteditable]"))
+            asElement(event.target)?.closest("input,select,textarea,[contenteditable]"))
             return;
         if (event.key.toLowerCase() === "h") {
             event.preventDefault();
@@ -1962,13 +1967,18 @@ function wireEvents() {
     byId("connectionButton").onclick = () => void openConnectionDialog();
     byId("syncButton").onclick = () => void syncNow("manual");
     window.addEventListener("popstate", (event) => {
-        const restored = event.state;
+        const rawState = event.state;
         let trigger;
         resetForProject(null);
-        if (restored && restored.accessKey === positionKey(ctx.backendInfo) && (restored.projectId == null || findProjectByRef(restored.projectId))) {
-            const { trigger: source, ...snapshot } = restored;
-            trigger = source;
-            state = restoreWorkspace(snapshot);
+        const candidateRef = isPlainObject(rawState) &&
+            (typeof rawState.projectId === "string" || typeof rawState.projectId === "number")
+            ? rawState.projectId
+            : null;
+        if (isPlainObject(rawState) &&
+            rawState.accessKey === positionKey(ctx.backendInfo) &&
+            (rawState.projectId == null || findProjectByRef(candidateRef))) {
+            trigger = typeof rawState.trigger === "string" ? rawState.trigger : undefined;
+            state = restoreWorkspace(rawState);
         }
         else {
             applyRoute();
@@ -2004,10 +2014,62 @@ const BOOT_GIVE_UP_MS = 15000;
 const OFFLINE_KEY = connectionId
     ? `wayfinder-graph-offline-v2:${connectionId}`
     : "wayfinder-graph-offline-v2";
+function isOfflineCache(value) {
+    if (!isPlainObject(value) ||
+        typeof value.backendId !== "string" ||
+        !Array.isArray(value.projects) ||
+        !isPlainObject(value.billboards)) {
+        return false;
+    }
+    const info = value.backendInfo;
+    if (!isPlainObject(info) ||
+        typeof info.backendId !== "string" ||
+        (info.platform !== "gitlab" && info.platform !== "github") ||
+        (info.identityId !== null && typeof info.identityId !== "string") ||
+        !isPlainObject(info.auth) ||
+        typeof info.auth.status !== "string" ||
+        !isPlainObject(info.source) ||
+        typeof info.source.host !== "string" ||
+        typeof info.source.baseUrl !== "string" ||
+        !isPlainObject(info.accessContext)) {
+        return false;
+    }
+    for (const project of value.projects) {
+        if (!isPlainObject(project) ||
+            (typeof project.id !== "string" &&
+                (typeof project.id !== "number" || !Number.isFinite(project.id))) ||
+            typeof project.name !== "string" ||
+            typeof project.path !== "string" ||
+            (project.platform !== "gitlab" && project.platform !== "github") ||
+            typeof project.membership !== "boolean") {
+            return false;
+        }
+    }
+    for (const entry of Object.values(value.billboards)) {
+        if (!isPlainObject(entry) ||
+            (entry.syncedAt !== null && typeof entry.syncedAt !== "string") ||
+            typeof entry.cachedAt !== "string" ||
+            !isPlainObject(entry.data) ||
+            !Array.isArray(entry.data.nodes) ||
+            !Array.isArray(entry.data.availableTags) ||
+            !Array.isArray(entry.data.availableWorkflows) ||
+            !Array.isArray(entry.data.matchingIids) ||
+            !Array.isArray(entry.data.visibleIids) ||
+            !Array.isArray(entry.data.rootIids) ||
+            typeof entry.data.totalCount !== "number" ||
+            !Number.isFinite(entry.data.totalCount)) {
+            return false;
+        }
+    }
+    return true;
+}
 function readOffline() {
     try {
         const raw = localStorage.getItem(OFFLINE_KEY);
-        return raw ? JSON.parse(raw) : null;
+        if (!raw)
+            return null;
+        const parsed = JSON.parse(raw);
+        return isOfflineCache(parsed) ? parsed : null;
     }
     catch {
         return null;

@@ -203,7 +203,10 @@ export function mountNeighbors(
     const next = root.clientWidth < 590;
     if (narrow !== next) {
       narrow = next;
-      const focused = root.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
+      const focused =
+        document.activeElement instanceof HTMLElement && root.contains(document.activeElement)
+          ? document.activeElement
+          : null;
       root.innerHTML = diagram(data, expanded, narrow);
       if (focused) {
         const selector = focused.dataset.issue

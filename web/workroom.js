@@ -1,5 +1,5 @@
 import { accessKey, connectionId } from "./api.js";
-import { byId, createButton, errorText, normalizeError, textSpan } from "./dom.js";
+import { asElement, byId, createButton, errorText, normalizeError, textSpan } from "./dom.js";
 import { simulate } from "./graph-simulation.js";
 import { joinPortfolioConnection, listPortfolioConnections, loadPortfolio } from "./portfolio.js";
 import { mountNavigation, mountOverview, mountPreviewIndex, unmount } from "./studio.js";
@@ -73,7 +73,7 @@ export class Workroom {
         refreshIndex.observe(document.body, { attributes: true, attributeFilter: ["class"] });
         refreshIndex.observe(byId("readerTitle"), { childList: true });
         document.addEventListener("click", e => {
-            const target = e.target.closest(".atlas [data-do]");
+            const target = asElement(e.target)?.closest(".atlas [data-do]") ?? null;
             if (!target || this.ctx.offlineSnapshot)
                 return;
             const [action, id] = target.dataset.do.split(":");
@@ -520,7 +520,7 @@ export class Workroom {
             if (i.match?.excerpt && !["标题", "编号"].includes(i.match.source))
                 main.append(textSpan(i.match.source + "命中 · " + i.match.excerpt, "board-excerpt"));
             row.append(indent, dot, main, createButton("查看路径", () => this.actions.navigate("graph", i.repo, i.iid), "board-locate"));
-            row.onclick = e => { if (!e.target.closest("button"))
+            row.onclick = e => { if (!asElement(e.target)?.closest("button"))
                 open(); };
             results.append(row);
         };

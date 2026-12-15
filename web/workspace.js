@@ -1,3 +1,6 @@
+function isPlainObject(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 export const PAGE = 100;
 export function normalizeView(raw) {
     return raw === "graph" ? "graph" : "billboard";
@@ -95,28 +98,268 @@ export function updateFilter(filters, key, value) {
     else if (options[key].some(option => option === value))
         Object.assign(filters, { [key]: value });
 }
-export function restoreWorkspace(saved) {
-    const filters = defaultFilters();
-    const limit = saved.listLimit ?? PAGE;
-    const raw = saved.filters;
-    if (raw) {
-        for (const key of Object.keys(filters)) {
-            if (key === "tags")
-                filters.tags = Array.isArray(raw.tags) ? raw.tags.filter(t => typeof t === "string") : [];
-            else if (key === "untagged")
-                filters.untagged = raw.untagged === true;
-            else
-                updateFilter(filters, key, raw[key]);
+const READER_MODES = ["preview", "full"];
+const READER_TABS = ["body", "relations", "comments", "prompt", "actions", "source"];
+const NAV_GROUPS = ["children", "blockedBy", "blocks", "relates"];
+const NAV_STATUSES = ["all", "open", "closed", "unknown"];
+function isMember(list, value) {
+    return typeof value === "string" && list.some((item) => item === value);
+}
+function parseProjectRef(value) {
+    return typeof value === "string" || (typeof value === "number" && Number.isFinite(value))
+        ? value
+        : null;
+}
+function parseSafeIntArray(value) {
+    return Array.isArray(value)
+        ? value.filter((item) => typeof item === "number" && Number.isSafeInteger(item))
+        : [];
+}
+function parseNumberRecord(value) {
+    if (!isPlainObject(value))
+        return {};
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+        if (typeof v === "number" && Number.isFinite(v))
+            out[k] = v;
+    }
+    return out;
+}
+function parseBooleanRecord(value) {
+    if (!isPlainObject(value))
+        return {};
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+        if (typeof v === "boolean")
+            out[k] = v;
+    }
+    return out;
+}
+function parseCameras(value) {
+    if (!isPlainObject(value))
+        return {};
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+        if (isPlainObject(v) &&
+            typeof v.x === "number" &&
+            Number.isFinite(v.x) &&
+            typeof v.y === "number" &&
+            Number.isFinite(v.y) &&
+            typeof v.z === "number" &&
+            Number.isFinite(v.z)) {
+            out[k] = { x: v.x, y: v.y, z: v.z };
         }
     }
+    return out;
+}
+function parseNavState(value) {
+    if (!isPlainObject(value))
+        return null;
+    if (!isMember(NAV_GROUPS, value.group) || !isMember(NAV_STATUSES, value.status))
+        return null;
     return {
-        ...defaultState(),
-        ...saved,
+        ...(typeof value.graphExpanded === "boolean" ? { graphExpanded: value.graphExpanded } : {}),
+        group: value.group,
+        tag: typeof value.tag === "string" ? value.tag : null,
+        status: value.status,
+        collapsed: value.collapsed === true,
+        rowsScrollTop: typeof value.rowsScrollTop === "number" && Number.isFinite(value.rowsScrollTop)
+            ? value.rowsScrollTop
+            : 0,
+        expandedHeaderBlockedBy: value.expandedHeaderBlockedBy === true,
+        expandedHeaderBlocks: value.expandedHeaderBlocks === true,
+    };
+}
+function parseAnchor(value) {
+    if (!isPlainObject(value))
+        return undefined;
+    if (typeof value.block !== "number" ||
+        typeof value.offset !== "number" ||
+        typeof value.ratio !== "number") {
+        return undefined;
+    }
+    return {
+        block: value.block,
+        offset: value.offset,
+        ratio: value.ratio,
+        ...(typeof value.text === "string" ? { text: value.text } : {}),
+    };
+}
+function parseTabScroll(value) {
+    if (!isPlainObject(value))
+        return undefined;
+    const out = {};
+    for (const tab of READER_TABS) {
+        const pos = value[tab];
+        if (typeof pos === "number" && Number.isFinite(pos))
+            out[tab] = pos;
+    }
+    return out;
+}
+function parseTrailEntry(value) {
+    if (!isPlainObject(value))
+        return null;
+    const nav = parseNavState(value.nav);
+    if (typeof value.id !== "number" ||
+        !Number.isSafeInteger(value.id) ||
+        !isMember(READER_TABS, value.tab) ||
+        !nav) {
+        return null;
+    }
+    const anchor = parseAnchor(value.anchor);
+    const tabScroll = parseTabScroll(value.tabScroll);
+    return {
+        ...(anchor ? { anchor } : {}),
+        ...(tabScroll ? { tabScroll } : {}),
+        id: value.id,
+        tab: value.tab,
+        scrollTop: typeof value.scrollTop === "number" && Number.isFinite(value.scrollTop) ? value.scrollTop : 0,
+        nav,
+        returnFocusSelector: typeof value.returnFocusSelector === "string" ? value.returnFocusSelector : null,
+        bodySnapshot: typeof value.bodySnapshot === "string" ? value.bodySnapshot : null,
+        syncKey: typeof value.syncKey === "string" ? value.syncKey : null,
+        updatePending: value.updatePending === true,
+    };
+}
+function parseReaderState(value) {
+    if (!isPlainObject(value))
+        return null;
+    const nav = parseNavState(value.nav);
+    if (typeof value.id !== "number" ||
+        !Number.isSafeInteger(value.id) ||
+        !isMember(READER_MODES, value.mode) ||
+        !isMember(READER_TABS, value.tab) ||
+        !nav) {
+        return null;
+    }
+    const anchor = parseAnchor(value.anchor);
+    const tabScroll = parseTabScroll(value.tabScroll);
+    const trail = Array.isArray(value.trail)
+        ? value.trail
+            .map(parseTrailEntry)
+            .filter((entry) => entry !== null)
+        : [];
+    return {
+        ...(isMember(READER_MODES, value.focusOrigin) ? { focusOrigin: value.focusOrigin } : {}),
+        ...(typeof value.focused === "boolean" ? { focused: value.focused } : {}),
+        ...(anchor ? { anchor } : {}),
+        ...(typeof value.includeEvidence === "boolean" ? { includeEvidence: value.includeEvidence } : {}),
+        ...(typeof value.originTrigger === "string" ? { originTrigger: value.originTrigger } : {}),
+        ...(tabScroll ? { tabScroll } : {}),
+        id: value.id,
+        mode: value.mode,
+        tab: value.tab,
+        trail,
+        nav,
+        originView: normalizeView(value.originView),
+        scrollTop: typeof value.scrollTop === "number" && Number.isFinite(value.scrollTop) ? value.scrollTop : 0,
+        target: typeof value.target === "number" && Number.isSafeInteger(value.target)
+            ? value.target
+            : value.id,
+        includeComments: value.includeComments !== false,
+        syncKey: typeof value.syncKey === "string" ? value.syncKey : null,
+        bodySnapshot: typeof value.bodySnapshot === "string" ? value.bodySnapshot : null,
+        updatePending: value.updatePending === true,
+    };
+}
+export function restoreWorkspace(saved) {
+    const base = defaultState();
+    if (!isPlainObject(saved))
+        return base;
+    const filters = defaultFilters();
+    const limit = typeof saved.listLimit === "number" ? saved.listLimit : PAGE;
+    const raw = isPlainObject(saved.filters) ? saved.filters : null;
+    if (raw) {
+        const filterKeys = [
+            "state",
+            "owner",
+            "type",
+            "map",
+            "blocked",
+            "tags",
+            "tagMatch",
+            "untagged",
+            "workflow",
+            "sort",
+            "action",
+            "scope",
+        ];
+        for (const key of filterKeys) {
+            if (key === "tags") {
+                filters.tags = Array.isArray(raw.tags)
+                    ? raw.tags.filter((t) => typeof t === "string")
+                    : [];
+            }
+            else if (key === "untagged") {
+                filters.untagged = raw.untagged === true;
+            }
+            else {
+                updateFilter(filters, key, raw[key]);
+            }
+        }
+    }
+    const collapsed = Array.isArray(saved.collapsed)
+        ? saved.collapsed.filter((item) => item === "none" || (typeof item === "number" && Number.isSafeInteger(item)))
+        : [];
+    const section = saved.section === "home" || saved.section === "recent" || saved.section === "project"
+        ? saved.section
+        : undefined;
+    const starMode = saved.starMode === "issues" || saved.starMode === "goals" || saved.starMode === "path"
+        ? saved.starMode
+        : undefined;
+    return {
+        ...base,
+        ...(section ? { section } : {}),
+        ...(typeof saved.allProjects === "boolean" ? { allProjects: saved.allProjects } : {}),
+        ...(typeof saved.returnToSearch === "boolean" ? { returnToSearch: saved.returnToSearch } : {}),
+        ...(typeof saved.returnDepth === "number" && Number.isSafeInteger(saved.returnDepth)
+            ? { returnDepth: saved.returnDepth }
+            : {}),
+        ...(typeof saved.risk === "boolean" ? { risk: saved.risk } : {}),
+        ...(Array.isArray(saved.starSelection)
+            ? { starSelection: parseSafeIntArray(saved.starSelection) }
+            : {}),
+        ...(typeof saved.starAnalysis === "boolean" ? { starAnalysis: saved.starAnalysis } : {}),
+        ...(typeof saved.accessKey === "string" || saved.accessKey === null
+            ? { accessKey: saved.accessKey }
+            : {}),
+        ...(Array.isArray(saved.expanded) ? { expanded: parseSafeIntArray(saved.expanded) } : {}),
+        ...(typeof saved.flat === "boolean" ? { flat: saved.flat } : {}),
+        ...(typeof saved.starFocusIid === "number" && Number.isSafeInteger(saved.starFocusIid)
+            ? { starFocusIid: saved.starFocusIid }
+            : saved.starFocusIid === null
+                ? { starFocusIid: null }
+                : {}),
+        ...(starMode ? { starMode } : {}),
+        projectId: parseProjectRef(saved.projectId),
         view: normalizeView(saved.view),
         query: typeof saved.query === "string" ? saved.query : "",
         filters,
-        manualCollapsed: Array.isArray(saved.manualCollapsed) ? saved.manualCollapsed : [],
-        filterExpandOverrides: saved.filterExpandOverrides ?? {},
+        selected: typeof saved.selected === "number" && Number.isSafeInteger(saved.selected)
+            ? saved.selected
+            : null,
+        activeStarIid: typeof saved.activeStarIid === "number" && Number.isSafeInteger(saved.activeStarIid)
+            ? saved.activeStarIid
+            : null,
+        graphFocus: typeof saved.graphFocus === "number" && Number.isSafeInteger(saved.graphFocus)
+            ? saved.graphFocus
+            : null,
+        scale: typeof saved.scale === "number" && Number.isFinite(saved.scale) && saved.scale > 0
+            ? saved.scale
+            : 1,
+        collapsed,
+        manualCollapsed: parseSafeIntArray(saved.manualCollapsed),
+        filterExpandOverrides: parseBooleanRecord(saved.filterExpandOverrides),
+        scroll: parseNumberRecord(saved.scroll),
+        reader: parseReaderState(saved.reader),
+        cameras: parseCameras(saved.cameras),
+        routeQuery: typeof saved.routeQuery === "string" ? saved.routeQuery : null,
+        pendingReaderOpen: typeof saved.pendingReaderOpen === "number" && Number.isSafeInteger(saved.pendingReaderOpen)
+            ? saved.pendingReaderOpen
+            : null,
+        pendingReaderMode: isMember(READER_MODES, saved.pendingReaderMode)
+            ? saved.pendingReaderMode
+            : null,
         listLimit: Number.isSafeInteger(limit) && limit >= PAGE ? limit : PAGE,
     };
 }

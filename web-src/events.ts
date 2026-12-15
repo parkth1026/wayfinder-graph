@@ -54,38 +54,132 @@ export interface SseHandlers {
 }
 
 import { basePath } from "./api.js";
+import { isPlainObject } from "./dom.js";
 
 let current: EventSource | null = null;
+
+function isHelloPayload(
+  d: unknown,
+): d is Parameters<NonNullable<SseHandlers["hello"]>>[0] {
+  return (
+    isPlainObject(d) &&
+    typeof d.backendId === "string" &&
+    typeof d.productVersion === "string" &&
+    typeof d.consumers === "number"
+  );
+}
+
+function isRevisionEvent(d: unknown): d is RevisionEvent {
+  return (
+    isPlainObject(d) &&
+    typeof d.projectId === "string" &&
+    typeof d.revision === "number" &&
+    typeof d.at === "string" &&
+    (!("changed" in d) ||
+      d.changed === undefined ||
+      (isPlainObject(d.changed) &&
+        typeof d.changed.issues === "number" &&
+        typeof d.changed.links === "number"))
+  );
+}
+
+function isHeartbeatEvent(d: unknown): d is HeartbeatEvent {
+  return (
+    isPlainObject(d) &&
+    typeof d.at === "string" &&
+    (d.lastRoundRequests === null || typeof d.lastRoundRequests === "number") &&
+    typeof d.conditionalHit === "boolean"
+  );
+}
+
+function isScheduleEvent(d: unknown): d is ScheduleEvent {
+  return (
+    isPlainObject(d) &&
+    typeof d.projectId === "string" &&
+    (d.phase === "active" || d.phase === "backoff" || d.phase === "idle") &&
+    (d.nextSyncInMs === null || typeof d.nextSyncInMs === "number") &&
+    typeof d.backoffStep === "number"
+  );
+}
+
+function isLinksReconciledEvent(d: unknown): d is LinksReconciledEvent {
+  return (
+    isPlainObject(d) &&
+    typeof d.projectId === "string" &&
+    typeof d.revision === "number" &&
+    Array.isArray(d.reconciledIids) &&
+    d.reconciledIids.every((n) => typeof n === "number") &&
+    typeof d.staleRemaining === "number"
+  );
+}
+
+function isLinksReconcileBlockedEvent(d: unknown): d is LinksReconcileBlockedEvent {
+  return (
+    isPlainObject(d) &&
+    typeof d.projectId === "string" &&
+    typeof d.reason === "string" &&
+    typeof d.retryable === "boolean"
+  );
+}
+
+function isSseErrorPayload(
+  d: unknown,
+): d is Parameters<NonNullable<SseHandlers["error"]>>[0] {
+  return (
+    isPlainObject(d) &&
+    typeof d.backendId === "string" &&
+    isPlainObject(d.error) &&
+    typeof d.error.code === "string" &&
+    typeof d.error.message === "string" &&
+    (d.error.retryable === undefined || typeof d.error.retryable === "boolean")
+  );
+}
 
 export function connectEvents(
   projectId: string | number | null,
   handlers: SseHandlers,
-): EventSource {
+): EventSource | null {
   disconnectEvents();
-  if (projectId == null) return null as unknown as EventSource;
+  if (projectId == null) return null;
   const source = new EventSource(
     `${basePath}api/events?projects=${encodeURIComponent(String(projectId))}`,
   );
   current = source;
   const on = (name: string, fn: (data: unknown) => void) => {
     source.addEventListener(name, (event) => {
-      if (source !== current) return;
-      try {
-        fn(JSON.parse((event as MessageEvent).data));
-      } catch {
-        /* 非法载荷忽略 */
+      if (source !== current || !(event instanceof MessageEvent) || typeof event.data !== "string") {
+        return;
       }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      fn(parsed);
     });
   };
-  on("hello", (d) => handlers.hello?.(d as Parameters<NonNullable<SseHandlers["hello"]>>[0]));
-  on("revision", (d) => handlers.revision?.(d as RevisionEvent));
-  on("heartbeat", (d) => handlers.heartbeat?.(d as HeartbeatEvent));
-  on("schedule", (d) => handlers.schedule?.(d as ScheduleEvent));
-  on("links-reconciled", (d) => handlers["links-reconciled"]?.(d as LinksReconciledEvent));
-  on("links-reconcile-blocked", (d) =>
-    handlers["links-reconcile-blocked"]?.(d as LinksReconcileBlockedEvent),
-  );
-  on("error", (d) => handlers.error?.(d as Parameters<NonNullable<SseHandlers["error"]>>[0]));
+  on("hello", (d) => {
+    if (isHelloPayload(d)) handlers.hello?.(d);
+  });
+  on("revision", (d) => {
+    if (isRevisionEvent(d)) handlers.revision?.(d);
+  });
+  on("heartbeat", (d) => {
+    if (isHeartbeatEvent(d)) handlers.heartbeat?.(d);
+  });
+  on("schedule", (d) => {
+    if (isScheduleEvent(d)) handlers.schedule?.(d);
+  });
+  on("links-reconciled", (d) => {
+    if (isLinksReconciledEvent(d)) handlers["links-reconciled"]?.(d);
+  });
+  on("links-reconcile-blocked", (d) => {
+    if (isLinksReconcileBlockedEvent(d)) handlers["links-reconcile-blocked"]?.(d);
+  });
+  on("error", (d) => {
+    if (isSseErrorPayload(d)) handlers.error?.(d);
+  });
   source.onerror = (event) => {
     // 服务端的 `event: error`（业务错误，连接仍在）同样会触发 onerror：它是带 data 的 MessageEvent，
     // 已由上面的 error 监听处理，这里只处理真正的断线（普通 Event）。EventSource 会自动重连，

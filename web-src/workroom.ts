@@ -1,16 +1,16 @@
 import { accessKey, connectionId } from "./api.js";
-import { byId, createButton, errorText, normalizeError, textSpan } from "./dom.js";
+import { asElement, byId, createButton, errorText, normalizeError, textSpan } from "./dom.js";
 import { simulate } from "./graph-simulation.js";
 import { joinPortfolioConnection, listPortfolioConnections, loadPortfolio } from "./portfolio.js";
 import { mountNavigation, mountOverview, mountPreviewIndex, unmount, type PreviewRow } from "./studio.js";
 import type { PortfolioProject } from "./portfolio.js";
-import type { AccessContextRef, AppContext, BillboardNodeDto, ProjectRef, SharedIssueFilterInput, ReaderOpenOptions } from "./types.js";
+import type { AccessContextRef, AppContext, BillboardNodeDto, Platform, ProjectRef, SharedIssueFilterInput, ReaderOpenOptions } from "./types.js";
 
 export interface Repository {
   key: string;
   name: string;
   path: string;
-  platform: string;
+  platform: Platform;
   projectId: ProjectRef;
   foreign: boolean;
   baseUrl: string;
@@ -109,7 +109,7 @@ export class Workroom {
     refreshIndex.observe(document.body,{attributes:true,attributeFilter:["class"]});
     refreshIndex.observe(byId("readerTitle"),{childList:true});
     document.addEventListener("click", e=>{
-      const target = (e.target as Element).closest<HTMLElement>(".atlas [data-do]");
+      const target = asElement(e.target)?.closest<HTMLElement>(".atlas [data-do]") ?? null;
       if (!target || this.ctx.offlineSnapshot) return;
       const [action, id] = target.dataset.do!.split(":");
       if(action==="queue") return;
@@ -505,7 +505,7 @@ export class Workroom {
       main.append(head,meta);
       if(i.match?.excerpt&&!["标题","编号"].includes(i.match.source)) main.append(textSpan(i.match.source+"命中 · "+i.match.excerpt,"board-excerpt"));
       row.append(indent,dot,main,createButton("查看路径",()=>this.actions.navigate("graph",i.repo,i.iid),"board-locate"));
-      row.onclick=e=>{if(!(e.target as Element).closest("button")) open()};
+      row.onclick=e=>{if(!asElement(e.target)?.closest("button")) open()};
       results.append(row);
     };
     if(recent) {

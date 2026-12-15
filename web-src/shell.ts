@@ -65,8 +65,11 @@ export function wireQuickActions(): void {
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
-    const next = buttons.indexOf(document.activeElement as HTMLButtonElement) +
-      (event.key === "ArrowDown" ? 1 : -1);
+    const currentIndex =
+      document.activeElement instanceof HTMLButtonElement
+        ? buttons.indexOf(document.activeElement)
+        : -1;
+    const next = currentIndex + (event.key === "ArrowDown" ? 1 : -1);
     (buttons[next] ?? input).focus();
   };
   document.addEventListener("keydown", (event) => {
@@ -76,7 +79,7 @@ export function wireQuickActions(): void {
       event.preventDefault();
       open();
     } else if (event.key === "/" && !event.ctrlKey && !event.metaKey &&
-      !(event.target as Element).closest("input,select,textarea,[contenteditable]")) {
+      !(event.target instanceof Element && event.target.closest("input,select,textarea,[contenteditable]"))) {
       event.preventDefault();
       focusSearch();
     }

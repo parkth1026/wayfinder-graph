@@ -81,7 +81,18 @@ function mountBillboardRows(root, ctx, data) {
             const old = mounted.get(iid);
             if (old && old.expanded === expanded)
                 continue;
-            const element = buildBillboardRow(ctx, byId.get(iid), depth, branch, expanded, data, draw);
+            const node = byId.get(iid);
+            if (!node)
+                continue;
+            const element = buildBillboardRow({
+                ctx,
+                node,
+                visualDepth: depth,
+                hasChildren: branch,
+                expanded,
+                data,
+                refresh: draw,
+            });
             if (old)
                 old.element.replaceWith(element);
             else
@@ -387,7 +398,8 @@ function renderBillboard(ctx, data) {
         }
     }
 }
-function buildBillboardRow(ctx, node, visualDepth, hasChildren, expanded, data, refresh) {
+function buildBillboardRow(params) {
+    const { ctx, node, visualDepth, hasChildren, expanded, data, refresh } = params;
     const { state } = ctx;
     const row = document.createElement("article");
     row.className =
@@ -609,11 +621,10 @@ function buildBillboardRow(ctx, node, visualDepth, hasChildren, expanded, data, 
     locate.setAttribute("aria-label", `在星图中定位 #${node.iid}`);
     locate.title = `在星图中查看 #${node.iid} 的归属和依赖路径`;
     row.append(indent, dot, main, locate);
-    // 点击整行空白区域同样打开右侧预览（不篡改列表网址）
     row.onclick = (ev) => {
         if (!row.isConnected || !ctx.isCurrent(data))
             return;
-        const target = ev.target;
+        const target = ev.target instanceof Element ? ev.target : null;
         if (target?.closest("button, a, input, select, summary"))
             return;
         ctx.openReader(node.iid);

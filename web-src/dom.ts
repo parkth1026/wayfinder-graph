@@ -1,14 +1,35 @@
-// DOM 查询、安全转义、固定标签色卡（Wayfinder 类型 + Matt 5 类分诊标签）、轻量 GFM 渲染与四维 ResourceState 展示。
 import type { BackendInfo, ContextError, ResourceState } from "./types.js";
 
-export function byId<T extends HTMLElement>(id: string): T {
+export function byId<T extends HTMLElement = HTMLElement>(
+  id: string,
+  ctor?: abstract new (...args: never[]) => T,
+): T {
   const element = document.getElementById(id);
   if (!element) throw new Error(`缺少元素 #${id}`);
+  if (ctor && !(element instanceof ctor)) throw new Error(`元素 #${id} 类型不匹配`);
   return element as T;
 }
 
-export function maybeById<T extends HTMLElement>(id: string): T | null {
-  return (document.getElementById(id) as T | null) ?? null;
+export function maybeById<T extends HTMLElement = HTMLElement>(
+  id: string,
+  ctor?: abstract new (...args: never[]) => T,
+): T | null {
+  const element = document.getElementById(id);
+  if (!element) return null;
+  if (ctor && !(element instanceof ctor)) return null;
+  return element as T;
+}
+
+export function asNode(target: EventTarget | null | undefined): Node | null {
+  return target instanceof Node ? target : null;
+}
+
+export function asElement(target: EventTarget | null | undefined): Element | null {
+  return target instanceof Element ? target : null;
+}
+
+export function asHtmlElement(target: EventTarget | null | undefined): HTMLElement | null {
+  return target instanceof HTMLElement ? target : null;
 }
 
 export function safe(text: unknown): string {
@@ -57,13 +78,30 @@ export function createButton(
   return button;
 }
 
-function isContextError(error: unknown): error is ContextError {
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isErrorAction(value: unknown): value is NonNullable<ContextError["action"]> {
   return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    typeof (error as ContextError).code === "string"
+    isPlainObject(value) &&
+    (value.kind === undefined || typeof value.kind === "string") &&
+    typeof value.label === "string"
   );
+}
+
+function isContextError(error: unknown): error is ContextError {
+  if (!isPlainObject(error) || typeof error.code !== "string") return false;
+  if (error.message !== undefined && error.message !== null && typeof error.message !== "string") {
+    return false;
+  }
+  if (error.status !== undefined && typeof error.status !== "number") return false;
+  if (error.retryable !== undefined && typeof error.retryable !== "boolean") return false;
+  if (error.action !== undefined && error.action !== null && !isErrorAction(error.action)) {
+    return false;
+  }
+  if (error.disposition !== undefined && typeof error.disposition !== "function") return false;
+  return true;
 }
 
 export function normalizeError(error: unknown): ContextError {

@@ -22,8 +22,8 @@ import type {
   IssuesResponse,
   MapsResponse,
   OperationsListResponse,
-  ProjectRecord,
   ProjectRef,
+  ProjectSelectionResponse,
   ProjectsResponse,
   ProjectStarMapData,
   QueryEnvelope,
@@ -154,13 +154,6 @@ function sharedFilterQuery(params: SharedIssueFilterInput & { analysis?:boolean 
     workflow: params.workflow ?? undefined,
     owner: params.owner ?? undefined,
   });
-}
-
-interface ProjectSelectionResponse {
-  project: ProjectRecord;
-  membership: true;
-  issueAccess: string;
-  initialSync: "pending" | "done";
 }
 
 const transport: Omit<Api, "submitCommand" | "submitDraft" | "verifyOperation"> = {

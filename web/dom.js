@@ -1,11 +1,27 @@
-export function byId(id) {
+export function byId(id, ctor) {
     const element = document.getElementById(id);
     if (!element)
         throw new Error(`缺少元素 #${id}`);
+    if (ctor && !(element instanceof ctor))
+        throw new Error(`元素 #${id} 类型不匹配`);
     return element;
 }
-export function maybeById(id) {
-    return document.getElementById(id) ?? null;
+export function maybeById(id, ctor) {
+    const element = document.getElementById(id);
+    if (!element)
+        return null;
+    if (ctor && !(element instanceof ctor))
+        return null;
+    return element;
+}
+export function asNode(target) {
+    return target instanceof Node ? target : null;
+}
+export function asElement(target) {
+    return target instanceof Element ? target : null;
+}
+export function asHtmlElement(target) {
+    return target instanceof HTMLElement ? target : null;
 }
 export function safe(text) {
     const map = {
@@ -43,11 +59,30 @@ export function createButton(text, onClick, cls = "") {
     button.onclick = onClick;
     return button;
 }
+export function isPlainObject(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function isErrorAction(value) {
+    return (isPlainObject(value) &&
+        (value.kind === undefined || typeof value.kind === "string") &&
+        typeof value.label === "string");
+}
 function isContextError(error) {
-    return (typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        typeof error.code === "string");
+    if (!isPlainObject(error) || typeof error.code !== "string")
+        return false;
+    if (error.message !== undefined && error.message !== null && typeof error.message !== "string") {
+        return false;
+    }
+    if (error.status !== undefined && typeof error.status !== "number")
+        return false;
+    if (error.retryable !== undefined && typeof error.retryable !== "boolean")
+        return false;
+    if (error.action !== undefined && error.action !== null && !isErrorAction(error.action)) {
+        return false;
+    }
+    if (error.disposition !== undefined && typeof error.disposition !== "function")
+        return false;
+    return true;
 }
 export function normalizeError(error) {
     if (isContextError(error))

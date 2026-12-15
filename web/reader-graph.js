@@ -171,7 +171,9 @@ export function mountNeighbors(root, data, options) {
         const next = root.clientWidth < 590;
         if (narrow !== next) {
             narrow = next;
-            const focused = root.contains(document.activeElement) ? document.activeElement : null;
+            const focused = document.activeElement instanceof HTMLElement && root.contains(document.activeElement)
+                ? document.activeElement
+                : null;
             root.innerHTML = diagram(data, expanded, narrow);
             if (focused) {
                 const selector = focused.dataset.issue

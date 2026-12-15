@@ -26,6 +26,7 @@ import type {
   OperationsListResponse,
   ProjectRecord,
   ProjectRef,
+  ProjectSelectionResponse,
   ProjectsResponse,
   ProjectStarMapData,
   QueryEnvelope,
@@ -50,12 +51,9 @@ export interface ErrorEnvelope {
   conflictDiffs?: CommandConflictDiff[];
 }
 
-export interface ContextError {
-  code: string;
+export interface ContextError extends Pick<ApiErrorPayload, "code" | "retryable" | "action"> {
   message?: string | null;
   status?: number;
-  retryable?: boolean;
-  action?: ErrorAction | null;
   disposition?: () => string;
 }
 
@@ -117,12 +115,7 @@ export interface Api {
   projectDiscovery(query: string): Promise<DiscoveryResponse>;
   discoveryProgress(): Promise<DiscoveryProgressResponse>;
   connections(): Promise<ConnectionsResponse>;
-  projectSelection(projectId: ProjectRef): Promise<{
-    project: ProjectRecord;
-    membership: true;
-    issueAccess: string;
-    initialSync: "pending" | "done";
-  }>;
+  projectSelection(projectId: ProjectRef): Promise<ProjectSelectionResponse>;
 }
 
 export interface Camera {

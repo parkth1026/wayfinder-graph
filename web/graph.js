@@ -793,11 +793,13 @@ function renderProjectStarMap(ctx, data) {
     sky.addEventListener("focusin", (ev) => {
         if (sky.dataset.restoringFocus === "true")
             return;
-        if (!sky.matches(":focus-within") ||
-            (!ev.target.matches(":focus-visible") && pointerMovedSinceStarLock) ||
-            ev.target === sky)
+        const target = ev.target instanceof HTMLElement ? ev.target : null;
+        if (!target ||
+            !sky.matches(":focus-within") ||
+            (!target.matches(":focus-visible") && pointerMovedSinceStarLock) ||
+            target === sky)
             return;
-        const rect = ev.target.getBoundingClientRect();
+        const rect = target.getBoundingClientRect();
         const frame = sky.getBoundingClientRect();
         if (rect.left < frame.left + 4 ||
             rect.right > frame.right - 4 ||
