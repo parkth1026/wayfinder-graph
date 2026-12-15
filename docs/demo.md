@@ -1,12 +1,10 @@
 # Which issue should you finish first?
 
-[Back to Wayfinder Graph](../README.md) · [简体中文](demo.zh-CN.md) · [Download the 40-second MP4](assets/wayfinder-demo.mp4?raw=true)
+[Back to Wayfinder Graph](../README.md) · [简体中文](demo.zh-CN.md)
 
-![A recording of Wayfinder Graph comparing two repositories. Simulating issue 2 lets tasks 3 and 4 start. Adding issue 4 lets testing start. Undoing that step blocks testing again.](assets/wayfinder-demo.webp)
+This walkthrough uses two simulated repositories on your computer. The interface is in Chinese. The issue links use example domains.
 
-The recording uses the Chinese interface with English captions. Both repositories run on local simulators. The issue links use example domains.
-
-## Run the same example
+## Try without signing in
 
 On Windows x64, install Node.js 24 or later. Open PowerShell in a checkout of the [source repository](https://github.com/parkth1026/wayfinder-graph). The repository includes the built web app. You can skip `npm install`.
 

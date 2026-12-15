@@ -8,7 +8,7 @@
 
 **先完成哪一项，能让更多任务开工？** Wayfinder Graph 在本机汇总 GitHub 和自建 GitLab 的 Issue (事项)。你可以比较不同仓库的任务，推演完成某一项的影响，再把下一项工作连同依赖关系和原单链接交给同事或编程助手。
 
-[Windows 下载](https://github.com/parkth1026/wayfinder-graph/releases/latest) · [40 秒演示](docs/demo.zh-CN.md) · [免登录试用](#免登录试用)
+[Windows 下载](https://github.com/parkth1026/wayfinder-graph/releases/latest) · [免登录试用](#免登录试用)
 
 ![两个仓库的事项各影响 3 项下游任务。推演完成搜索接口后，搜索栏和筛选器可以同时开工。右侧展示筛选器的原单和交接入口。](docs/assets/wayfinder-graph.webp)
 

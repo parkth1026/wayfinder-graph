@@ -8,7 +8,7 @@
 
 **Which issue should you finish first?** Wayfinder Graph brings GitHub and self-hosted GitLab issues into one local workspace. Compare what each issue would unblock, then hand off the next task with its dependencies and links.
 
-[Download for Windows x64](https://github.com/parkth1026/wayfinder-graph/releases/latest) · [Watch the 40-second demo](docs/demo.md) · [Try without signing in](#try-without-signing-in)
+[Download for Windows x64](https://github.com/parkth1026/wayfinder-graph/releases/latest) · [Try without signing in](#try-without-signing-in)
 
 ![Four Wayfinder views show the work overview across two repositories, the issues under Launch search, the dependencies that determine what can start, and the filter issue with its requirements and handoff links.](docs/assets/wayfinder-graph.webp)
 

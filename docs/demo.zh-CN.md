@@ -1,12 +1,10 @@
 # 先完成哪张 Issue？
 
-[返回 Wayfinder Graph](../README.zh-CN.md) · [English](demo.md) · [下载 40 秒 MP4](assets/wayfinder-demo.mp4?raw=true)
+[返回 Wayfinder Graph](../README.zh-CN.md) · [English](demo.md)
 
-![录屏展示两个仓库的任务。推演完成第 2 项后，第 3 项和第 4 项可以开工。追加第 4 项后，测试可以开始。撤销后，测试恢复受阻状态。](assets/wayfinder-demo.webp)
+本指南使用两个在本机运行的模拟仓库。示例中的事项链接使用保留的示例域名。
 
-录屏使用中文界面和英文字幕。两个仓库都运行在本机模拟平台上。示例链接指向保留的示例域名。
-
-## 复现录屏中的操作
+## 免登录试用
 
 在 Windows x64 上安装 Node.js 24 或更高版本。在[源码仓库](https://github.com/parkth1026/wayfinder-graph)根目录打开 PowerShell。仓库已包含编译好的网页，可以跳过 `npm install`。
 
