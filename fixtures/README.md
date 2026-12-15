@@ -25,4 +25,12 @@ npm run test:golden         # 原型关系/筛选 frozen golden，PUBLIC_ONLY
 npm run test:golden:full    # 同一 golden，包含私有来源
 ```
 
+## 首页演示
+
+通过 `fixtures/index.mjs` 的 `loadDemoProjects()` 取得两份公开合成数据。版本 `readme-v1` 从 `github-diamond` 和 `gitlab-two-hop` 的独立副本生成。它使用首页插图中的仓库名、标题和示例域名。为匹配插图，`storefront #5` 仅依赖 `#4`。原始菱形样例中，`#5` 同时依赖 `#3` 和 `#4`。
+
+执行 `npm run test:fixtures` 核对演示输出的 SHA-256。修改场景时，先核对推演结果和演示内容，再显式更新版本和哈希。保留原始样例及其清单。
+
+## 数据保存
+
 所有测试输入均在 `fixtures/`：私有数据与公开数据使用相同目录结构，私有文件和候选采样由 `.gitignore` 控制。`data/` 仅保存运行产物（回执、截图、临时工作副本）。开发旧数据先审计，有价值的输入归入 fixtures，重复副本按哈希去重。
