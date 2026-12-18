@@ -65,9 +65,24 @@ process.on("uncaughtException", (error) => {
 process.on("SIGINT", () => process.exit(0));
 process.on("SIGTERM", () => process.exit(0));
 
+/** 端口探测用过 fetch 后带活动句柄直接 process.exit 会在 Windows 触发 libuv 断言、退出码失真：
+ * 先销毁全局连接池，再让事件循环自然结束（同 launcher/wayfinder.ts exitWith）。 */
+async function exitClean(code: number): Promise<never> {
+  process.exitCode = code;
+  const dispatcher = (
+    globalThis as unknown as Record<symbol, { destroy(): Promise<void> } | undefined>
+  )[Symbol.for("undici.globalDispatcher.1")];
+  await dispatcher?.destroy().catch(() => {});
+  setTimeout(() => process.exit(code), 3000).unref();
+  return new Promise<never>(() => {});
+}
+
 const startedAt = performance.now();
 if (typeof args.port === "string") process.env.GRAPH_HUB_PORT = args.port;
+// --owned-only（wayfinder open 内部使用）：只复用本数据根记录的实例，不改写其他实例的运行记录。
+const ownedOnly = args["owned-only"] === true;
 const hub = new HubServer({
+  ownedOnly,
   dataRoot,
   packageRoot: PACKAGE_ROOT,
   serverEntry: SERVER_ENTRY,
@@ -90,6 +105,7 @@ const report = (
   phase: "starting" | "yielding" | "ready" | "reused" | "failed",
   message: string,
 ) => {
+  if (ownedOnly) return;
   writeHubRuntime(dataRoot, {
     ...initialRuntime,
     port: hub.port ?? 0,
@@ -105,13 +121,13 @@ try {
   const msg = errorMessage(error);
   log("error", `bind failed: ${msg}`);
   console.error(`hub 启动失败：${msg}`);
-  process.exit(1);
+  result = await exitClean((error as { code?: unknown }).code === "PORTS_EXHAUSTED" ? 3 : 1);
 }
 const { port, reused } = result;
 if (reused) {
   // 同版本 hub 已在跑（A9）：不二启，直接退出。hub.json 记录现有实例的端口与 pid，
-  // 供 launcher/验收读取——不写 0（下游会把它当实际端口用）。
-  writeHubRuntime(dataRoot, {
+  // 供 launcher/验收读取——不写 0（下游会把它当实际端口用）。owned-only 已由记录证明归属，保持原记录。
+  if (!ownedOnly) writeHubRuntime(dataRoot, {
     schemaVersion: 1,
     port,
     pid: process.pid,
@@ -123,7 +139,7 @@ if (reused) {
   console.log(
     `${PRODUCT_NAME} ${PRODUCT_VERSION} · hub 已在运行 http://127.0.0.1:${port}/（复用，不二启）`,
   );
-  process.exit(0);
+  await exitClean(0);
 }
 writeHubRuntime(dataRoot, {
   schemaVersion: 1,

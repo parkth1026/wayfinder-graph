@@ -316,6 +316,20 @@
       <div class="dialog-body" id="changesBody"></div>
     </dialog>
 
+    <dialog id="joinDialog" aria-labelledby="joinTitle" aria-describedby="joinDetail">
+      <header class="row between">
+        <h2 id="joinTitle">加入项目并打开事项</h2>
+      </header>
+      <div class="dialog-body">
+        <div id="joinDetail"></div>
+        <p id="joinFeedback" class="wf-alert wf-alert-danger" role="alert" hidden></p>
+      </div>
+      <footer class="row between">
+        <button type="button" data-slot="button" id="joinCancel" autofocus>暂不加入</button>
+        <button type="button" data-slot="button" id="joinConfirm" class="primary">加入并打开</button>
+      </footer>
+    </dialog>
+
     <dialog id="legacyDialog" aria-labelledby="legacyTitle">
       <header class="row between">
         <h2 id="legacyTitle">历史链接</h2>

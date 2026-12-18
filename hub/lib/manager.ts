@@ -19,6 +19,7 @@ import { listCredentialSlots, parseCredentialTarget } from "../../server/lib/cre
 import type { CredentialSlot } from "../../server/lib/credentials.ts";
 import { PRODUCT_VERSION } from "../../server/lib/product.ts";
 import { pidAlive, readRuntime } from "../../server/lib/runtime.ts";
+import { readLocalProjects } from "../../server/lib/project-list.ts";
 import { TraySupervisor, type SupervisedInstanceHandle } from "./tray-supervisor.ts";
 import {
   cachedOrigin,
@@ -389,6 +390,7 @@ export class ConnectionManager {
         entry: directOnly ? `http://127.0.0.1:${entry.port}/` : null,
         productVersion: entry.productVersion ?? null,
         starting: spawn?.status === "starting",
+        localProjects: config ? readLocalProjects(entry.dataDir, config, entry.identityId) : [],
       });
     }
 
@@ -429,6 +431,7 @@ export class ConnectionManager {
           entry: null,
           productVersion: null,
           starting: false,
+          localProjects: readLocalProjects(dataDir, config, identityId),
         });
       }
     }
@@ -477,8 +480,14 @@ export class ConnectionManager {
         }),
       };
     this.refreshStop(entry);
-    if (!recovering && this.guards.get(connectionId)?.state === "backing-off")
-      return { ok: true, connectionId, status: "starting", entry: `/c/${connectionId}/` };
+    const guard = this.guards.get(connectionId);
+    if (!recovering && guard?.state === "backing-off") {
+      const previous = guard.previousExitedInstance;
+      if ((previous && pidAlive(previous.pid)) || pidAlive(readRuntime(dir)?.pid))
+        return { ok: true, connectionId, status: "starting", entry: `/c/${connectionId}/` };
+      // 用户显式重试且旧实例已退出：结束退避周期并立即拉起（同 userRetry 语义），新监督随 spawn 建立。
+      this.guards.delete(connectionId);
+    }
     const spawnState = this.spawns.get(connectionId);
     if (spawnState?.status === "starting")
       return { ok: true, connectionId, status: "starting", entry: `/c/${connectionId}/` };

@@ -17,9 +17,11 @@ function archiveRow(github, issue) {
 }
 
 // Loopback platform double. New resources exist only after POST and are read back by their server ID.
-export async function startMockPlatformServer(platform, projects, token, snapshots) {
+// options.accounts: additional [{ token, actor }] identities sharing the same project set.
+export async function startMockPlatformServer(platform, projects, token, snapshots, options = {}) {
   const github = platform === "github";
   let actor = github ? { id: 1026, login: "parkth1026", name: "Park" } : { id: 143, username: "piaotonghu", name: "Park" };
+  const accounts = new Map((options.accounts ?? []).map(account => [account.token, account.actor]));
   const resources = new Map();
   const calls = [];
   let sequence = 9000;
@@ -31,11 +33,30 @@ export async function startMockPlatformServer(platform, projects, token, snapsho
       res.end(JSON.stringify(value));
     };
     calls.push({ method: req.method, path });
+    const presented = req.headers["private-token"] ?? String(req.headers.authorization ?? "").replace(/^Bearer /, "");
     const authorized = req.headers.authorization === "Bearer " + token ||
-      (!github && req.headers["private-token"] === token);
+      (!github && req.headers["private-token"] === token) || (accounts.has(presented) && !srv.expiredTokens?.has(presented));
     if (!authorized) return reply(401, { message: "unauthorized" });
-    if (path === "/user") return reply(200, srv.identityMismatch ? { ...actor, id: 0 } : actor);
-    const member = p => p.membership && p.id !== srv.revokedProject;
+    const caller = accounts.get(presented) ?? actor;
+    if (path === "/user") return reply(200, srv.identityMismatch ? { ...caller, id: 0 } : caller);
+    const member = p => p.membership && p.id !== srv.revokedProject && (!p.members || p.members.includes(caller.id));
+    const byPath = github
+      ? path.match(/^\/repos\/([^/]+\/[^/]+)$/)?.[1]
+      : path.match(/^\/projects\/([^/]+)$/)?.[1];
+    if (req.method === "GET" && byPath && !/^\d+$/.test(byPath)) {
+      const wanted = decodeURIComponent(byPath).toLowerCase();
+      const project = projects.find(p => p.path.toLowerCase() === wanted);
+      if (!project || !member(project)) return reply(404, { message: "not found" });
+      if (github) return reply(200, {
+        id: project.id, name: project.name, full_name: project.path, html_url: project.webUrl,
+        has_issues: true, archived: false, permissions: { push: !srv.rejectWrite },
+      });
+      return reply(200, {
+        id: project.id, name: project.name, path_with_namespace: project.path, web_url: project.webUrl,
+        name_with_namespace: project.path, archived: false, issues_enabled: true,
+        permissions: { project_access: { access_level: srv.rejectWrite ? 10 : 30 }, group_access: null },
+      });
+    }
     if (github && path === "/user/repos") {
       return reply(200, projects.filter(member).map(p => ({
         id: p.id, name: p.name, full_name: p.path, html_url: p.webUrl, has_issues: true,
@@ -77,6 +98,8 @@ export async function startMockPlatformServer(platform, projects, token, snapsho
       });
     };
     if (req.method === "GET" && route && !route[2]) {
+      // 500 而非 503：自建主机遇 503 会进入准入冷却，此处只模拟一次同步失败
+      if (srv.failIssueList?.has(Number(route[1])) && url.searchParams.get("per_page") !== "1") return reply(500, { message: "internal error" });
       if (url.searchParams.has("updated_after") || url.searchParams.has("since")) return reply(200, []);
       const rows = snapshots[route[1]].issues.map(issue => archiveRow(github, issue));
       for (const [key, record] of resources) {

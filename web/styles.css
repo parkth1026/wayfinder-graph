@@ -1172,6 +1172,21 @@ body.mode-fullpage .p-issue-layout {
   resize: vertical;
 }
 
+/* 桌面打开：待打开目标与恢复提示 */
+.join-target {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-left: 4px solid var(--accent, #086256);
+  border-radius: 6px;
+  background: var(--surface-2, #eef5f2);
+  overflow-wrap: anywhere;
+}
+.join-target small { color: var(--muted, #596965); }
+.join-problem .row, .missing-issue .row { gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.missing-issue { margin: 12px; }
+
 body { background: var(--subtle); }
 .app { background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
 body:not(.mode-fullpage) .app { height: 100dvh; }

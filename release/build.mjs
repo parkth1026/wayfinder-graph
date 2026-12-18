@@ -88,6 +88,12 @@ await publish(RELEASE_ROOT, [[product, destination], [archive, zipPath]], stage 
       writeFileSync(dest, readFileSync(file, "utf8").replaceAll("\r\n", "\n"));
     }
   }
+  // Orca 薄插件：只携带清单、worker 与说明；插件经包根 launcher\wayfinder.ts 定位可信 CLI。
+  for (const name of ["orca-plugin.json", "worker.ts", "README.md"]) {
+    const dest = join(output, "integrations", "orca-wayfinder", name);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, readFileSync(join(PRODUCT_ROOT, "integrations", "orca-wayfinder", name), "utf8").replaceAll("\r\n", "\n"));
+  }
   cpSync(web, join(output, "web"), { recursive: true });
   const runtime = join(output, "runtime", "node.exe");
   cpSync(process.execPath, runtime);
@@ -103,7 +109,7 @@ await publish(RELEASE_ROOT, [[product, destination], [archive, zipPath]], stage 
     readFileSync(nodeLicenseSource, "utf8").replaceAll("\r\n", "\n"),
   );
   assemble(output);
-  for (const entry of ["launcher/launcher.ts", "hub/hub.ts", "server/index.ts"]) {
+  for (const entry of ["launcher/launcher.ts", "launcher/wayfinder.ts", "hub/hub.ts", "server/index.ts"]) {
     const result = spawnSync(runtime, [entry, "--help", "--data-root", stage], {
       cwd: output, windowsHide: true, timeout: 10000, encoding: "utf8",
       env: { SystemRoot: process.env.SystemRoot, LOCALAPPDATA: stage, USERPROFILE: stage, TEMP: stage, TMP: stage },
@@ -158,6 +164,16 @@ function assemble(OUT_DIR) {
     "exit /b %STATUS%",
   ]);
 
+  // 非交互 CLI 入口（wayfinder open / setup orca）：无 pause、不改代码页，退出码原样透传。
+  writeFileSync(join(OUT_DIR, "wayfinder.cmd"), [
+    "@echo off",
+    "setlocal",
+    'set "NODE_OPTIONS="',
+    'set "NODE_PATH="',
+    '"%~dp0runtime\\node.exe" "%~dp0launcher\\wayfinder.ts" %*',
+    "exit /b %ERRORLEVEL%",
+  ].join("\r\n") + "\r\n", "utf8");
+
   writeCmd("WayfinderGraph-Backend.cmd", [
     "setlocal",
     'set "NODE_OPTIONS="',
@@ -199,13 +215,24 @@ function assemble(OUT_DIR) {
 
 本包内置 Node。启动和查看连接页无需安装 Node 或构建工具。诊断使用 Windows 自带的 tar.exe。默认仅保存本地草稿。经授权开启远端写入后，新建和评论还需要对应的 gh 或 glab 命令。遇到未决操作，先去原平台核对，避免重发。
 
+## 桌面打开
+
+- 在解压目录运行 \`.\\wayfinder.cmd open "仓库目录或事项网址"\`。多个账号都能访问目标时，请选择账号。首次加入项目需要确认。
+- 运行 \`.\\wayfinder.cmd setup orca\` 查看安装步骤。此命令只显示指引。核对 Orca 列出的权限后再决定是否授权。
+- 运行 \`.\\wayfinder.cmd setup orca --uninstall\` 查看卸载步骤。插件命令见 \`integrations/orca-wayfinder/README.md\`。
+
 ## 数据与恢复
 
-- 从 1.3.0 升级时，先保存编辑内容并关闭旧页面。启动新包后，旧版连接管理进程会收到退出请求。重新打开连接，核对连接卡片的版本为 ${metadata.version}。再次运行同一包会复用当前服务。
+- 升级时，先保存编辑内容并关闭旧页面。启动新包后，旧版连接管理进程会收到退出请求。重新打开连接，核对连接卡片的版本为 ${metadata.version}。再次运行同一包会复用当前服务。
 - 配置、快照和日志存放在 \`%LOCALAPPDATA%\\AES\\wayfinder-graph\\\`。升级前请备份此目录，解压新包到独立位置。从早期包导入配置可用 \`WayfinderGraph.cmd --import-from "旧包目录"\`。
 - 不启动服务也可以运行 \`WayfinderGraph.cmd --diagnose\`。诊断包写入桌面或数据目录的 diagnostics 子目录。分享前检查身份、项目和本机路径。后端启动失败时，查看数据目录 logs 子目录中的 backend 日志。
 - 如需更换身份，用 \`WayfinderGraph.cmd --pick\`。凭据失效时，请在外部工具更新原身份，再重新检测。
 - Web 构建 SHA-256 为 ${webBuildHash}。
+
+## 从桌面端打开
+
+- \`wayfinder.cmd open [链接或目录] --json\` 解析目标并打开对应连接。它不暂停，退出码 0 表示成功，2 表示参数或目标无效，1 表示启动或宿主失败。
+- \`wayfinder.cmd setup orca\` 只读检查 \`integrations\\orca-wayfinder\` 插件并打印安装命令。安装和授权由你在 Orca 中手动完成。\`wayfinder.cmd setup orca --uninstall\` 打印定向卸载命令。
 `;
   writeFileSync(join(OUT_DIR, "README.md"), readme, "utf8");
 

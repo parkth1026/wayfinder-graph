@@ -301,10 +301,13 @@ function applyRoute() {
         return;
     }
     const projectRef = route.get("project");
+    joinTarget = null;
+    routeIssueCheck = null;
     if (projectRef) {
         const project = findProjectByRef(projectRef);
         if (!project) {
             resetForProject(null);
+            joinTarget = parseJoinTarget(projectRef, route);
             return;
         }
         if (String(project.id) !== String(state.projectId)) {
@@ -360,6 +363,8 @@ function applyRoute() {
     const previewShowIid = Number(route.get("show"));
     if (Number.isInteger(fullIssueIid) && fullIssueIid > 0) {
         state.selected = fullIssueIid;
+        if (state.view === "graph")
+            routeIssueCheck = fullIssueIid;
         if (navigation?.type === "reload" && state.reader?.mode === "full" && state.reader.id === fullIssueIid)
             return;
         state.pendingReaderOpen = fullIssueIid;
@@ -369,6 +374,229 @@ function applyRoute() {
         state.selected = previewShowIid;
         state.pendingReaderOpen = previewShowIid;
         state.pendingReaderMode = "preview";
+    }
+}
+let joinTarget = null;
+let routeIssueCheck = null;
+let joinReturnFocus = null;
+function parseJoinTarget(ref, route) {
+    const parts = ref.split("/");
+    if (parts.length < 2 || parts.some((p) => !/^[A-Za-z0-9_.~-]+$/.test(p) || p === "." || p === ".."))
+        return null;
+    const raw = route.get("issue");
+    const issue = raw != null && /^[1-9]\d{0,9}$/.test(raw) && Number(raw) <= 2147483647 ? Number(raw) : null;
+    return { path: ref, issue };
+}
+function joinRef(t) {
+    return t.path + (t.issue != null ? " #" + t.issue : "");
+}
+function targetFocus(t) {
+    const box = document.createElement("div");
+    box.className = "join-target";
+    const host = document.createElement("small");
+    host.textContent = "待打开目标 · " + (ctx.backendInfo?.source?.host ?? "");
+    const ref = document.createElement("b");
+    ref.textContent = joinRef(t);
+    box.append(host, ref);
+    return box;
+}
+function isAuthFailure(e) {
+    return e.status === 401 || ["AUTH_EXPIRED", "AUTH_REQUIRED", "AUTH_GENERATION_CHANGED", "IDENTITY_CHANGED"].includes(e.code);
+}
+function openJoinDialog(t) {
+    const dialog = byId("joinDialog");
+    const account = ctx.backendInfo?.identity?.username ?? ctx.backendInfo?.identityUsername ?? "?";
+    byId("joinTitle").textContent = t.issue != null ? "加入项目并打开事项" : "加入并打开项目星图";
+    const note = document.createElement("p");
+    note.append(`使用 ${ctx.backendInfo?.source?.host ?? ""} 的 `);
+    const who = document.createElement("b");
+    who.textContent = "@" + account;
+    note.append(who, " 核验访问权限。通过后保存至该账号的本地项目列表，并同步项目。");
+    byId("joinDetail").replaceChildren(targetFocus(t), note);
+    byId("joinFeedback").hidden = true;
+    const confirm = byId("joinConfirm");
+    confirm.textContent = "加入并打开" + (t.issue != null ? " #" + t.issue : "星图");
+    confirm.disabled = false;
+    byId("joinCancel").disabled = false;
+    joinReturnFocus = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+        ? document.activeElement : null;
+    dialog.returnValue = "";
+    if (!dialog.open)
+        dialog.showModal();
+    byId("joinCancel").focus();
+}
+function wireJoinDialog() {
+    const dialog = byId("joinDialog");
+    byId("joinCancel").addEventListener("click", () => dialog.close("cancel"));
+    byId("joinConfirm").addEventListener("click", () => void confirmJoin());
+    dialog.addEventListener("close", () => {
+        if (dialog.returnValue === "confirm")
+            return;
+        // 暂不加入 / Esc：零写入，清除路由回到项目列表，不重复弹出。
+        if (!joinTarget)
+            return;
+        joinTarget = null;
+        const url = new URL(location.href);
+        url.search = "";
+        history.replaceState(snapshotState(), "", url);
+        state.routeQuery = "";
+        renderNoProject();
+        (joinReturnFocus?.isConnected ? joinReturnFocus : byId("mainContent")).focus({ preventScroll: true });
+    });
+}
+async function confirmJoin() {
+    const t = joinTarget;
+    if (!t)
+        return;
+    const confirm = byId("joinConfirm");
+    confirm.disabled = true;
+    byId("joinCancel").disabled = true;
+    confirm.textContent = "正在核验…";
+    let projectId;
+    try {
+        // 只传项目路径：由该连接按自身绑定实例解析，不依赖页面拼接实例地址。
+        const added = await api.addProject(t.path);
+        if (joinTarget !== t)
+            return;
+        if (added.project.path.toLowerCase() !== t.path.toLowerCase())
+            throw new Error("服务返回的项目与目标不一致");
+        projectId = added.project.id;
+    }
+    catch (error) {
+        if (joinTarget !== t)
+            return;
+        const e = normalizeError(error);
+        if (isAuthFailure(e) || isAccessDenied(e)) {
+            byId("joinDialog").close("confirm");
+            renderJoinProblem(t, isAuthFailure(e) ? "auth" : "deny");
+            return;
+        }
+        const feedback = byId("joinFeedback");
+        feedback.textContent = errorText(error);
+        feedback.hidden = false;
+        confirm.disabled = false;
+        byId("joinCancel").disabled = false;
+        confirm.textContent = "加入并打开" + (t.issue != null ? " #" + t.issue : "星图");
+        confirm.focus();
+        return;
+    }
+    byId("joinDialog").close("confirm");
+    joinTarget = null;
+    await loadProjects();
+    await openJoinedProject(projectId, t);
+}
+async function openJoinedProject(projectId, t) {
+    const url = new URL(location.href);
+    url.search = "?" + new URLSearchParams({ project: String(projectId), view: "graph", ...(t.issue != null ? { issue: String(t.issue) } : {}) });
+    resetForProject(projectId);
+    state.section = "project";
+    state.view = "graph";
+    state.allProjects = false;
+    state.routeQuery = url.search;
+    if (t.issue != null) {
+        state.selected = t.issue;
+        state.pendingReaderOpen = t.issue;
+        state.pendingReaderMode = "full";
+        routeIssueCheck = t.issue;
+    }
+    history.replaceState(snapshotState(), "", url);
+    render();
+    const epoch = ctx.projectEpoch;
+    await ensureProjectSynced();
+    if (epoch !== ctx.projectEpoch)
+        return;
+    if (!currentProject()?.snapshot?.lastSuccessAt && !ctx.syncedAt) {
+        renderJoinProblem(t, "sync", projectId);
+        return;
+    }
+    await refreshData();
+    if (epoch === ctx.projectEpoch)
+        armSync();
+}
+function renderJoinProblem(t, kind, projectId) {
+    clearListActions();
+    const root = byId("mainContent");
+    const box = document.createElement("section");
+    box.className = "empty join-problem";
+    box.setAttribute("role", "alert");
+    const title = document.createElement("h2");
+    const note = document.createElement("p");
+    const actions = document.createElement("div");
+    actions.className = "row";
+    if (kind === "deny") {
+        title.textContent = "没有项目访问权限";
+        note.textContent = "项目未加入。请在原账号取得权限后重试。";
+        actions.append(createButton("重新确认", () => { joinTarget = t; openJoinDialog(t); }, "primary"));
+    }
+    else if (kind === "auth") {
+        title.textContent = "凭据已失效";
+        note.textContent = "请在原账号恢复凭据。重试将继续打开同一事项。";
+        actions.append(createButton("恢复后重试", () => { joinTarget = t; openJoinDialog(t); }, "primary"));
+    }
+    else {
+        title.textContent = "首次同步失败";
+        note.textContent = "项目已加入。重试只同步数据。";
+        actions.append(createButton("重试同步", () => void (async () => {
+            if (projectId == null || String(state.projectId) !== String(projectId))
+                return;
+            const epoch = ctx.projectEpoch;
+            ctx.lastSyncError = null;
+            await syncNow("manual", true);
+            if (epoch !== ctx.projectEpoch)
+                return;
+            if (ctx.lastSyncError)
+                return renderJoinProblem(t, "sync", projectId);
+            await refreshData();
+            if (epoch === ctx.projectEpoch)
+                armSync();
+        })(), "primary"));
+    }
+    actions.append(createButton("返回原页", () => history.back()));
+    box.append(targetFocus(t), title, note, actions);
+    root.replaceChildren(box);
+    byId("resultSummary").textContent = title.textContent;
+    actions.firstElementChild?.focus({ preventScroll: true });
+}
+function renderMissingIssue(iid) {
+    const root = byId("mainContent");
+    root.querySelector(".missing-issue")?.remove();
+    const box = document.createElement("section");
+    box.className = "wf-alert missing-issue";
+    box.setAttribute("role", "alert");
+    const title = document.createElement("h2");
+    title.textContent = "未找到事项 #" + iid;
+    const note = document.createElement("p");
+    note.textContent = "已保留项目星图。未打开其他事项。";
+    const actions = document.createElement("div");
+    actions.className = "row";
+    const stay = createButton("留在星图", () => {
+        box.remove();
+        root.focus({ preventScroll: true });
+    }, "primary small");
+    actions.append(stay, createButton("返回原页", () => history.back(), "small"));
+    box.append(title, note, actions);
+    root.prepend(box);
+    const url = new URL(location.href);
+    url.searchParams.delete("issue");
+    state.selected = null;
+    state.routeQuery = url.search;
+    history.replaceState(snapshotState(), "", url);
+    stay.focus({ preventScroll: true });
+}
+/** 仅针对深链事项：编号不在当前快照时明示缺失，保留星图，不打开阅读器、不吊销项目。 */
+async function routeIssueMissing(projectId, iid, signal) {
+    if (routeIssueCheck !== iid)
+        return false;
+    routeIssueCheck = null;
+    if (ctx.knownIids.has(iid))
+        return false;
+    try {
+        await api.issueReader(projectId, iid, { signal });
+        return false;
+    }
+    catch (error) {
+        const e = normalizeError(error);
+        return e.status === 404 && e.code === "NOT_FOUND";
     }
 }
 function handleLegacyLive(route) {
@@ -623,6 +851,13 @@ async function refreshData(reason = "refresh") {
             const targetMode = state.pendingReaderMode ?? "preview";
             state.pendingReaderOpen = null;
             state.pendingReaderMode = null;
+            if (graph && await routeIssueMissing(projectId, targetIid, signal)) {
+                if (myEpoch === ctx.epoch)
+                    renderMissingIssue(targetIid);
+                return;
+            }
+            if (myEpoch !== ctx.epoch)
+                return;
             await openReader(ctx, targetIid, { mode: targetMode });
         }
         else if (state.reader && reason === "restore") {
@@ -2243,6 +2478,7 @@ async function boot() {
     byId("resultSummary").setAttribute("role", "status");
     wireEvents();
     wireQuickActions();
+    wireJoinDialog();
     if (connectionId)
         watchHub();
     const bootStarted = Date.now();
@@ -2328,6 +2564,8 @@ async function boot() {
     }
     else {
         renderNoProject();
+        if (joinTarget)
+            openJoinDialog(joinTarget);
     }
     save();
     renderUpdates();

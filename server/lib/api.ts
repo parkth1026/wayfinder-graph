@@ -34,6 +34,7 @@ import type { FileLogger } from "./logger.ts";
 import { registerRuntimeRedaction } from "./logger.ts";
 import { errorMessage, errorStack, isPlainObject, isPlatform, parseJsonObject } from "./parse.ts";
 import { readRegistry } from "./registry.ts";
+import { canonicalApiBase, projectOwner } from "./project-list.ts";
 import { EtagStore, withUpstreamContext, currentUpstreamContext, upstreamStats, withUpstreamScope } from "./outlet.ts";
 import { LinksReconciler, staleIidsOf } from "./reconcile.ts";
 import { statSync } from "node:fs";
@@ -285,9 +286,7 @@ export class Backend {
     }
     if (!Number.isSafeInteger(generation) || generation < 1) throw errors.authRequired(this.platform);
     if (previous?.generation !== generation) writeJsonAtomic(file, { fingerprint, generation });
-    const owner = createHash("sha256").update(JSON.stringify([
-      this.backendId, this.platform, this.apiBase, String(this.identity?.id),
-    ])).digest("hex");
+    const owner = projectOwner(this.backendId, this.platform, this.apiBase, String(this.identity?.id));
     const ownerFile = join(this.dataDir, "project-owner.json");
     if (!existsSync(ownerFile)) writeJsonAtomic(ownerFile, { owner });
     const originalOwner = readJsonSafe<{ owner?: string }>(ownerFile, {}).owner;
@@ -366,13 +365,7 @@ export class Backend {
   }
 
   get apiBase(): string {
-    if (this.platform === "github") {
-      const base = this.config.source.apiBase ?? "https://api.github.com/";
-      return base.endsWith("/") ? base : `${base}/`;
-    }
-    const base =
-      this.config.source.apiBase ?? `${this.config.source.baseUrl.replace(/\/$/, "")}/api/v4/`;
-    return base.endsWith("/") ? base : `${base}/`;
+    return canonicalApiBase(this.config);
   }
 
   store(projectId: string): ProjectStore {

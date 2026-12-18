@@ -19,7 +19,7 @@ function checkout(t, source = root) {
   const dir = mkdtempSync(join(base, "release-"));
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   for (const path of ["LICENSE", "package.json", "package-lock.json", "tsconfig.json", "web-src", "web",
-    "release", "scripts", "server", "hub", "launcher", "shared"]) {
+    "release", "scripts", "server", "hub", "launcher", "shared", "integrations/orca-wayfinder"]) {
     cpSync(join(source, path), join(dir, path), { recursive: true });
   }
   // Mirror the installed, locked build toolchain. Optional native packages differ by OS.

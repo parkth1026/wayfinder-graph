@@ -7,6 +7,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, normalize } from "node:path";
 import { readRuntime } from "../../server/lib/runtime.ts";
+import { readHubRuntime } from "../../server/lib/registry.ts";
 import { hubError, HUB_BASE_PORT, HUB_PORT_SPAN, isHubError, type HubError } from "./errors.ts";
 import { errorStack, isPlainObject, parseJsonUnknown } from "../../server/lib/parse.ts";
 import type { ConnectionManager } from "./manager.ts";
@@ -124,6 +125,8 @@ async function readBody(request: IncomingMessage): Promise<Record<string, unknow
 
 export interface HubServerOptions {
   fixedConnections?: boolean;
+  /** 只认领本数据根 hub.json 记录的实例：占用者 pid 与记录不符即顺延，不复用、不请求让位。 */
+  ownedOnly?: boolean;
   dataRoot: string;
   packageRoot: string;
   serverEntry: string;
@@ -186,12 +189,36 @@ export class HubServer {
         });
       });
       if (!occupied) {
-        await this.listen(port);
-        return { port: this.port!, reused: false };
+        try {
+          await this.listen(port);
+          return { port: this.port!, reused: false };
+        } catch (error) {
+          // 并发冷启：探测与监听之间被另一实例抢先绑定 → 按占用处理（owned-only 据此复用对方）。
+          if (!this.opts.ownedOnly || (error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
+        }
       }
       // 接管/顺延只发生在端口被占时；ConnectionManager 同样按需加载。
       const { ConnectionManager } = await import("./manager.ts");
       const probed = await ConnectionManager.probeHub(port);
+      if (this.opts.ownedOnly) {
+        const owned = probed.healthy && await this.ownedBy(probed.pid, port);
+        if (owned && probed.sameVersion) {
+          report("reused", `hub 已在运行 http://127.0.0.1:${port}/（复用，不二启）`);
+          return { port, reused: true };
+        }
+        if (owned && await ConnectionManager.requestHubYield(port)) {
+          this.opts.log("info", `本数据根旧版 hub 已让位，回收 ${port}`);
+          await this.listen(port);
+          return { port: this.port!, reused: false };
+        }
+        if (port === candidates[candidates.length - 1])
+          throw Object.assign(
+            new Error(`hub 端口 ${candidates[0]}–${candidates[candidates.length - 1]} 全部被占用；无可监听端口`),
+            { code: "PORTS_EXHAUSTED" },
+          );
+        this.opts.log("info", `端口 ${port} 被其他实例占用，顺延…`);
+        continue;
+      }
       if (probed.healthy && probed.sameVersion) {
         report("reused", `hub 已在运行 http://127.0.0.1:${port}/（复用，不二启）`);
         return { port, reused: true };
@@ -234,6 +261,18 @@ export class HubServer {
       this.opts.log("info", `端口 ${port} 被外部进程占用，顺延…`);
     }
     throw new Error("no hub port available");
+  }
+
+  /** 归属证明：本数据根 hub.json 记录的 pid 与端口和占用者健康回执一致。并发冷启时记录可能稍晚落盘，有界重读。 */
+  private async ownedBy(pid: number | null, port: number): Promise<boolean> {
+    if (pid == null) return false;
+    const deadline = Date.now() + 300;
+    for (;;) {
+      const recorded = readHubRuntime(this.opts.dataRoot);
+      if (recorded?.pid === pid && recorded.port === port) return true;
+      if (Date.now() >= deadline) return false;
+      await new Promise((r) => setTimeout(r, 50));
+    }
   }
 
   private listen(port: number): Promise<void> {
@@ -401,7 +440,7 @@ export class HubServer {
     if (proxyMatch) {
       const connectionId = decodeURIComponent(proxyMatch[1]);
       if (!proxyMatch[2]) {
-        response.writeHead(301, { location: `/c/${encodeURIComponent(connectionId)}/` });
+        response.writeHead(301, { location: `/c/${encodeURIComponent(connectionId)}/${url.search}` });
         response.end();
         return;
       }

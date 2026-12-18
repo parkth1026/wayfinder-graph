@@ -1,6 +1,6 @@
 {
   "name": "wayfinder-graph",
-  "version": "1.4.0",
+  "version": "1.5.0-rc.1",
   "private": true,
   "license": "MIT",
   "description": "Local-first Windows issue reader, portfolio overview, and dependency star map for GitHub and GitLab.",

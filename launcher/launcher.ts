@@ -69,6 +69,16 @@ function parseArgs(argv: string[]): Record<string, string | boolean> {
   return out;
 }
 
+// `node launcher/launcher.ts open|setup …` 转发给非交互 CLI（不跑启动器副作用：不建数据根、不起 hub）。
+if (
+  (process.argv[2] === "open" || process.argv[2] === "setup") &&
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
+  const { run } = await import("./wayfinder.ts");
+  await finish(await run(process.argv.slice(2)));
+}
+
 const args = parseArgs(process.argv.slice(2));
 /** 双击入口固定带 --open 并转发用户参数；用户再给 --no-open 时以用户为准。 */
 const shouldOpen = Boolean(args.open) && !args["no-open"];

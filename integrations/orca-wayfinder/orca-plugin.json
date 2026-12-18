@@ -1,0 +1,48 @@
+{
+  "manifestVersion": 2,
+  "id": "wayfinder-orca",
+  "name": "Wayfinder",
+  "version": "1.5.0-rc.1",
+  "description": "Open the current platform Issue page or the active workspace project in Wayfinder Graph.",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "worker.ts",
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    }
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "wayfinder.openSmart",
+        "title": "Wayfinder: Open Current Issue or Workspace"
+      },
+      {
+        "id": "wayfinder.openWorkspace",
+        "title": "Wayfinder: Open Active Workspace Project"
+      },
+      {
+        "id": "wayfinder.openCurrent",
+        "title": "Wayfinder: Open Current Browser Tab in Wayfinder"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "wayfinder",
+        "text": "✦ Wayfinder",
+        "command": "wayfinder.openSmart",
+        "tooltip": "在 Wayfinder 中打开当前 Issue 或工作区项目"
+      }
+    ],
+    "events": [
+      {
+        "on": "workspace.changed"
+      }
+    ],
+    "keybindings": []
+  }
+}

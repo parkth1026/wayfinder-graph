@@ -25,6 +25,15 @@
         无法连接本机服务。请双击 WayfinderGraph.cmd 重启，然后刷新此页。
       </div>
 
+      <section id="targetBanner" class="target hidden" role="status" aria-live="polite">
+        <div class="grow">
+          <small id="targetHost"></small>
+          <strong id="targetRef"></strong>
+          <p id="targetNote" class="small hidden"></p>
+        </div>
+        <button type="button" id="clearTarget" class="act small">清除目标</button>
+      </section>
+
       <div class="heading">
         <svg class="terrain" viewBox="0 0 320 132" fill="none" aria-hidden="true">
           <g stroke="#9fdbc6" stroke-width="1" opacity=".24">
@@ -60,7 +69,12 @@
           <p>正在启动服务并核对账号。就绪后自动进入 <code id="startingUrl"></code>。</p>
         </div>
       </section>
+      <h2 id="pickHeading" class="pick-heading hidden">选择账号</h2>
       <div id="cards"></div>
+      <details id="otherConnections" class="others hidden">
+        <summary id="otherSummary"></summary>
+        <div id="otherCards"></div>
+      </details>
 
       <section class="add-card" aria-labelledby="addTitle">
         <div class="add-heading">

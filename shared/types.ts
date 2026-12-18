@@ -84,6 +84,8 @@ export interface HubConnectionCard {
   entry: string | null;
   productVersion: string | null;
   starting?: boolean;
+  /** 当前身份本地清单中的有效成员项目（只读定位；空数组不证明清单可信）。 */
+  localProjects: Array<{ id: number; path: string }>;
 }
 
 export interface HubConnectionsResponse {
