@@ -54,19 +54,19 @@ async function capture(root) {
     const images = [];
     for (const state of ["list", "graph", "reader"]) {
       const page = await newPage();
-      await page.goto(ghBase + "/?project=1001");
+      const pending = trackQueries(page);
+      await page.goto(ghBase + "/?project=1001&view=billboard");
       await page.locator('[data-row-open="171"]').first().waitFor();
       if (state === "graph") {
-        await page.getByRole("navigation", {name: "项目一级视图"})
-          .getByRole("button", {name: /^(?:Graph|星图(?: Graph)?)$/}).click();
-        await page.locator(".star-map-shell").waitFor();
+        await page.getByRole("button", {name: /^(?:Graph|星图(?: Graph)?)$/}).click();
+        await page.locator('.star-map-shell, [data-testid="project-star-map"]').waitFor();
       }
       if (state === "reader") {
         await page.locator('[data-row-open="171"]').first().click();
         await page.locator("#reader[open] .p-reader-copy").first().waitFor();
       }
       await page.evaluate(() => document.fonts.ready.then(() => true));
-      await page.waitForTimeout(300);
+      await stable(page, pending);
       images.push(await page.screenshot({animations:"disabled"}));
       await page.close();
     }
@@ -130,6 +130,15 @@ async function act(page, line) {
   }
 }
 
+function trackQueries(page) {
+  const pending = new Set();
+  page.on("request", r => {
+    if (["fetch","xhr"].includes(r.resourceType())) pending.add(r);
+  });
+  for (const event of ["requestfinished","requestfailed"]) page.on(event, r => pending.delete(r));
+  return pending;
+}
+
 async function stable(page, pending) {
   const deadline = performance.now() + 8000;
   let last, since;
@@ -175,11 +184,7 @@ export async function session(root, id, items, key) {
         const page = await newPage();
         const project = item === "Q5" ? 2390 : ["Q1","Q6"].includes(item) ? 1002 : 1001;
         const url = (project === 2390 ? glBase : ghBase) + "/?project=" + project;
-        const pending = new Set();
-        page.on("request", r => {
-          if (["fetch","xhr"].includes(r.resourceType())) pending.add(r);
-        });
-        for (const event of ["requestfinished","requestfailed"]) page.on(event, r => pending.delete(r));
+        const pending = trackQueries(page);
         await page.addInitScript(() => {
           Object.defineProperty(navigator, "clipboard", { value: {
             writeText: async value => { window.copiedText = value; }
