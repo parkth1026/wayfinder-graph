@@ -86,11 +86,15 @@ function renderTarget() {
   els.targetNote.textContent = target.invalid ? target.invalid + "未自动进入任何连接。请清除目标后重新发起。" : "";
 }
 
-function beginOperation(button = null) {
-  generation++;
+function setPendingButton(button) {
   if (pendingButton) pendingButton.disabled = false;
   pendingButton = button;
   if (button) button.disabled = true;
+}
+
+function beginOperation(button = null) {
+  generation++;
+  setPendingButton(button);
   els.startingCard.classList.add("hidden");
   if (button?.dataset.act !== "register") {
     els.detectResult.classList.add("hidden");
@@ -227,6 +231,11 @@ function renderConnections(data) {
     )
     .join("");
   if (picking) {
+    if (pendingButton?.dataset.act === "pick") {
+      const id = CSS.escape(pendingButton.dataset.id);
+      const replacement = els.cards.querySelector(`[data-act="pick"][data-id="${id}"]`);
+      if (replacement) setPendingButton(replacement);
+    }
     els.addTitle.textContent = cards.length === 0 ? "添加第一个连接" : "添加连接";
     return;
   }
@@ -289,7 +298,7 @@ async function startAndEnter(connectionId, query = "", button = null) {
     location.href = checkedEntry(result, connectionId) + query;
   } catch (error) {
     if (current !== generation) return;
-    if (button) button.disabled = false;
+    setPendingButton(null);
     els.startingCard.classList.add("hidden");
     alert(
       `无法进入连接：${error.message}${error.action?.label ? `\n建议：${error.action.label}` : ""}`,
@@ -375,7 +384,7 @@ document.addEventListener("click", (event) => {
       } catch (error) {
         if (current !== generation) return;
         els.startingCard.classList.add("hidden");
-        button.disabled = false;
+        setPendingButton(null);
         alert(
           `添加失败：${error.message}${error.action?.label ? `\n建议：${error.action.label}` : ""}`,
         );
