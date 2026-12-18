@@ -188,6 +188,12 @@ for (const action of ["改选 Bob", "清除目标", "改选 Bob 后 Alice 报错
     try {
       await page.goto(cli.json.destinationUrl);
       const releaseAlice = await pick("gl-alice");
+      if (action === "改选 Bob") {
+        const alice = page.locator(`[data-card="${world.ids["gl-alice"]}"]`);
+        await alice.locator("p").filter({ hasText: /运行中|启动中/ }).waitFor();
+        assert.ok(await alice.locator("[data-act=pick]").isDisabled(), "轮询后 Alice 的启动请求仍未返回，不可重复发起");
+        assert.ok(await page.locator("[data-act=pick]", { hasText: "@bob-ops" }).isEnabled());
+      }
       const releaseBob = action.startsWith("改选 Bob") ? await pick("gl-bob") : null;
       if (!releaseBob) await page.locator("#clearTarget").click();
       const received = page.waitForResponse(endpoint);
