@@ -126,23 +126,106 @@ async function checkHop(page, label, expect) {
   evidence.hops.push({ label, url: page.url(), identity, receipt: { identityId: receipt.identityId, username: receipt.identity?.username, host: receipt.source.host } });
 }
 
+const hop = (world, key, path, iid, projectId) => ({
+  connectionId: world.ids[key],
+  identityId: LOGIN[key].id,
+  login: LOGIN[key].login,
+  platform: LOGIN[key].platform,
+  host: world.hostOf(LOGIN[key].platform),
+  path,
+  iid,
+  projectId: projectId ?? world.projectId(LOGIN[key].platform, path),
+});
+
+for (const action of ["改选 Bob", "清除目标", "改选 Bob 后 Alice 报错"]) {
+  test(`Alice 启动回执迟到：${action}，不得进入 Alice`, { timeout: TIMEOUT }, async (t) => {
+    const world = await startWorld(SPEC);
+    t.after(() => world.close());
+    const path = "team/shared";
+    const cli = await world.open([world.issueUrl("gitlab", path, GL_IID), "--target", "print", "--json"]);
+    assert.equal(cli.code, 0, cli.stderr);
+    assert.equal(cli.json.resolution, "pick-connection");
+    const { context, page, requests } = await newPage();
+    const starts = [];
+    const navigations = [];
+    const alerts = [];
+    page.on("dialog", async (dialog) => {
+      alerts.push(dialog.message());
+      await dialog.dismiss();
+    });
+    page.on("request", (request) => {
+      if (request.isNavigationRequest()) navigations.push(new URL(request.url()).pathname);
+    });
+    const endpoint = "**/api/hub/connections/start";
+    await page.route("**/api/hub/connections", async (route) => {
+      const data = await (await route.fetch()).json();
+      const bob = data.connections.find((c) => c.connectionId === world.ids["gl-bob"]);
+      bob.localProjects.find((p) => p.path === path).id = world.projectId("gitlab", "team/other");
+      await route.fulfill({ json: data });
+    });
+    const pending = new Map();
+    await page.route(endpoint, async (route) => {
+      const request = pending.get(route.request().postDataJSON().connectionId);
+      request.arrived.resolve(route);
+      await request.released.promise;
+      await route.fulfill(request.reply);
+    });
+    async function pick(key) {
+      const request = { arrived: Promise.withResolvers(), released: Promise.withResolvers() };
+      pending.set(world.ids[key], request);
+      await page.locator("#cards [data-act=pick]", { hasText: "@" + LOGIN[key].login }).click();
+      const route = await request.arrived.promise;
+      const id = route.request().postDataJSON().connectionId;
+      assert.equal(id, world.ids[key]);
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      starts.push(id);
+      request.reply = key === "gl-alice" && action.endsWith("报错")
+        ? { status: 503, json: { error: { message: "启动失败" } } }
+        : { response };
+      return request.released.resolve;
+    }
+    try {
+      await page.goto(cli.json.destinationUrl);
+      const releaseAlice = await pick("gl-alice");
+      const releaseBob = action.startsWith("改选 Bob") ? await pick("gl-bob") : null;
+      if (!releaseBob) await page.locator("#clearTarget").click();
+      const received = page.waitForResponse(endpoint);
+      await releaseAlice();
+      await (await received).finished();
+      await page.waitForFunction((id) =>
+        location.pathname !== "/" || !document.querySelector(`[data-act="pick"][data-id="${id}"]:disabled`), world.ids["gl-alice"]);
+      assert.deepEqual(navigations, ["/"], "旧回执触发了跳转");
+      assert.equal(new URL(page.url()).pathname, "/", "旧回执覆盖了最新选择");
+      if (releaseBob) {
+        assert.equal(await page.locator("#startingCard").isVisible(), true);
+        await releaseBob();
+        await checkHop(page, action, hop(world, "gl-bob", path, GL_IID));
+      } else {
+        assert.equal(await page.locator("#startingCard").isVisible(), false, "清除后仍在进入连接");
+        await page.waitForSelector("#cards [data-act=start]");
+        assert.equal(page.url(), new URL("/", cli.json.destinationUrl).href);
+        assert.equal(await page.locator("#targetBanner").isVisible(), false);
+        assert.equal(await page.locator("#originInput").inputValue(), "");
+        assert.equal(await page.locator("#detectResult").isVisible(), false);
+        assert.equal(await page.locator("#cards [data-act=pick]").count(), 0);
+      }
+      assert.ok(!navigations.includes(`/c/${world.ids["gl-alice"]}/`), JSON.stringify(navigations));
+      assert.deepEqual(alerts, []);
+      assert.equal(projectPosts(requests).length, 0);
+      evidence.hops.push({ action, starts, navigations, final: page.url() });
+    } finally {
+      await context.close();
+    }
+  });
+}
+
 describe("已登记连接：路径转 ID、选 Bob、选 Bob 后加入、取消后重新发起", () => {
   let la;
   let world;
   let stub;
   let env;
   let repo;
-  const hop = (key, path, iid, projectId) => ({
-    connectionId: world.ids[key],
-    identityId: LOGIN[key].id,
-    login: LOGIN[key].login,
-    platform: LOGIN[key].platform,
-    host: world.hostOf(LOGIN[key].platform),
-    path,
-    iid,
-    projectId: projectId ?? world.projectId(LOGIN[key].platform, path),
-  });
-
   before(async () => {
     la = tmpDir("wf-tc-la-");
     world = await startWorld(SPEC, { dataRoot: join(la, "AES", "wayfinder-graph") });
@@ -179,8 +262,8 @@ describe("已登记连接：路径转 ID、选 Bob、选 Bob 后加入、取消�
     assert.equal(gh.json.hub.port, gl.json.hub.port, "同数据根同一 Hub");
 
     for (const [r, expect, label] of [
-      [gh, hop("gh-alice", "octo-org/hello-world", GH_IID), "GitHub #171"],
-      [gl, hop("gl-alice", "team/sub/app", GL_IID), "GitLab #2"],
+      [gh, hop(world, "gh-alice", "octo-org/hello-world", GH_IID), "GitHub #171"],
+      [gl, hop(world, "gl-alice", "team/sub/app", GL_IID), "GitLab #2"],
     ]) {
       const { context, page } = await newPage();
       try {
@@ -206,7 +289,7 @@ describe("已登记连接：路径转 ID、选 Bob、选 Bob 后加入、取消�
     const { context, page } = await newPage();
     try {
       await page.goto(home.json.destinationUrl, { waitUntil: "domcontentloaded" });
-      await checkHop(page, "工作区主页", hop("gh-alice", "octo-org/hello-world", null));
+      await checkHop(page, "工作区主页", hop(world, "gh-alice", "octo-org/hello-world", null));
     } finally {
       await context.close();
     }
@@ -226,7 +309,7 @@ describe("已登记连接：路径转 ID、选 Bob、选 Bob 后加入、取消�
       assert.equal(await page.locator("#targetRef").textContent(), `${path} #${GL_IID}`);
       assert.equal(await page.locator("#cards [data-act='pick']").count(), 2);
       await page.locator("#cards [data-act='pick']", { hasText: "@bob-ops" }).click();
-      await checkHop(page, "选 Bob 已收录", hop("gl-bob", path, GL_IID));
+      await checkHop(page, "选 Bob 已收录", hop(world, "gl-bob", path, GL_IID));
       assert.equal(projectPosts(requests).length, 0, "已收录项目不得加入");
       assert.equal(await page.locator("#joinDialog").evaluate((d) => d.open), false);
     } finally {
@@ -235,62 +318,6 @@ describe("已登记连接：路径转 ID、选 Bob、选 Bob 后加入、取消�
     assert.deepEqual(paths(world.localProjects("gl-alice")), before.alice);
     assert.deepEqual(paths(world.localProjects("gl-bob")), before.bob);
   });
-
-  for (const action of ["改选 Bob", "清除目标"]) {
-    test(`Alice 启动回执迟到：${action}，不得进入 Alice`, { timeout: TIMEOUT }, async () => {
-      const path = "team/shared";
-      const cli = await world.open([world.issueUrl("gitlab", path, GL_IID), "--target", "print", "--json"]);
-      assert.equal(cli.code, 0, cli.stderr);
-      assert.equal(cli.json.resolution, "pick-connection");
-      const { context, page, requests } = await newPage();
-      const starts = [];
-      const navigations = [];
-      page.on("request", (request) => {
-        if (request.isNavigationRequest()) navigations.push(new URL(request.url()).pathname);
-      });
-      const endpoint = "**/api/hub/connections/start";
-      async function pick(key) {
-        const pending = Promise.withResolvers();
-        await page.route(endpoint, pending.resolve, { times: 1 });
-        await page.locator("#cards [data-act=pick]", { hasText: "@" + LOGIN[key].login }).click();
-        const route = await pending.promise;
-        const id = route.request().postDataJSON().connectionId;
-        assert.equal(id, world.ids[key]);
-        const response = await route.fetch();
-        assert.equal(response.status(), 200);
-        starts.push(id);
-        return () => route.fulfill({ response });
-      }
-      try {
-        await page.goto(cli.json.destinationUrl);
-        const releaseAlice = await pick("gl-alice");
-        const releaseBob = action === "改选 Bob" ? await pick("gl-bob") : null;
-        if (!releaseBob) await page.locator("#clearTarget").click();
-        const received = page.waitForResponse(endpoint);
-        await releaseAlice();
-        await (await received).finished();
-        await page.waitForFunction((id) =>
-          location.pathname !== "/" || !document.querySelector(`[data-act="pick"][data-id="${id}"]:disabled`), world.ids["gl-alice"]);
-        assert.deepEqual(navigations, ["/"], "旧回执触发了跳转");
-        assert.equal(new URL(page.url()).pathname, "/", "旧回执覆盖了最新选择");
-        if (releaseBob) {
-          await releaseBob();
-          await checkHop(page, action, hop("gl-bob", path, GL_IID));
-        } else {
-          assert.equal(await page.locator("#startingCard").isVisible(), false, "清除后仍在进入连接");
-          await page.waitForSelector("#cards [data-act=start]");
-          assert.equal(page.url(), new URL("/", cli.json.destinationUrl).href);
-          assert.equal(await page.locator("#targetBanner").isVisible(), false);
-          assert.equal(await page.locator("#cards [data-act=pick]").count(), 0);
-        }
-        assert.ok(!navigations.includes(`/c/${world.ids["gl-alice"]}/`), JSON.stringify(navigations));
-        assert.equal(projectPosts(requests).length, 0);
-        evidence.hops.push({ action, starts, navigations, final: page.url() });
-      } finally {
-        await context.close();
-      }
-    });
-  }
 
   test("选 Bob 后加入：未收录项目进选择页，选 Bob 后确认加入，ID 来自 Bob 的连接，Alice 清单不变", async () => {
     const path = "team/new-app";
@@ -309,7 +336,7 @@ describe("已登记连接：路径转 ID、选 Bob、选 Bob 后加入、取消�
       assert.ok(dialog.detail.includes(`${path} #${GL_IID}`) && dialog.detail.includes("@bob-ops"), dialog.detail);
       assert.ok(!dialog.detail.includes("@alice"), dialog.detail);
       await page.locator("#joinConfirm").click();
-      await checkHop(page, "选 Bob 后加入", hop("gl-bob", path, GL_IID, 2392));
+      await checkHop(page, "选 Bob 后加入", hop(world, "gl-bob", path, GL_IID, 2392));
       assert.equal(projectPosts(requests).length, 1);
       assert.ok(projectPosts(requests).every((r) => r.path.startsWith(`/c/${world.ids["gl-bob"]}/`)), "加入请求只发往 Bob 的连接");
     } finally {
@@ -345,7 +372,7 @@ describe("已登记连接：路径转 ID、选 Bob、选 Bob 后加入、取消�
       dialog = await waitJoinDialog(page);
       assert.equal(dialog.focus, "joinCancel");
       await page.locator("#joinConfirm").click();
-      await checkHop(page, "取消后重新发起", hop("gh-alice", path, GH_IID, 3002));
+      await checkHop(page, "取消后重新发起", hop(world, "gh-alice", path, GH_IID, 3002));
       assert.equal(projectPosts(requests).length, 1, "确认一次只加入一次");
     } finally {
       await context.close();
@@ -372,6 +399,45 @@ describe("首次登记后加入：零 GitLab 连接，登记 @chen 后继续原�
     if (cred) await deleteTestCredential(cred).catch(() => {});
     await world?.close();
   });
+
+  for (const operation of ["检测", "登记"]) {
+    test(`清除目标后忽略迟到的${operation}回执`, { timeout: TIMEOUT }, async () => {
+      const cli = await world.open([world.issueUrl("gitlab", "team/sub/app", GL_IID), "--target", "print", "--json"]);
+      assert.equal(cli.json.resolution, "add-connection");
+      const { context, page, requests } = await newPage();
+      try {
+        await page.goto(cli.json.destinationUrl);
+        const detecting = operation === "检测";
+        const endpoint = "**/api/hub/connections" + (detecting ? "/detect" : "");
+        const arrived = Promise.withResolvers();
+        const released = Promise.withResolvers();
+        await page.route(endpoint, async (route) => {
+          if (route.request().method() !== "POST") return route.continue();
+          const connectionId = world.ids["gh-alice"];
+          const reply = detecting ? { response: await route.fetch() }
+            : { json: { connectionId, entry: `/c/${connectionId}/`, status: "starting" } };
+          arrived.resolve();
+          await released.promise;
+          await route.fulfill(reply);
+        });
+        await page.locator("#detectBtn").click();
+        if (!detecting) await page.locator(`[data-act=register][data-slot='${cred}']`).click();
+        await arrived.promise;
+        await page.locator("#clearTarget").click();
+        const received = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith(endpoint.slice(2)));
+        released.resolve();
+        await (await received).finished();
+        assert.equal(await page.locator("#originInput").inputValue(), "");
+        assert.equal(await page.locator("#detectResult").innerHTML(), "");
+        assert.equal(await page.locator("#startingCard").isVisible(), false);
+        assert.equal(page.url(), new URL("/", cli.json.destinationUrl).href);
+        assert.equal(requests.some((r) => /^\/c\//.test(r.path)), false);
+        assert.equal(projectPosts(requests).length, 0);
+      } finally {
+        await context.close();
+      }
+    });
+  }
 
   test("登记后加入：目标保持 team/sub/app #2，ID 2390 来自 @chen 的连接", async () => {
     const path = "team/sub/app";

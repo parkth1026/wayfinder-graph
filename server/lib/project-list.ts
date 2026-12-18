@@ -51,9 +51,13 @@ export function readLocalProjects(dataDir: string, config: SourceLike, identityI
   if (!Array.isArray(records)) return [];
   const result: LocalProjectRef[] = [];
   for (const record of records as Array<Record<string, unknown>>) {
-    if (!record || typeof record !== "object" || record.membership === false) continue;
+    if (!record || typeof record !== "object" || typeof record.membership !== "boolean") return [];
+    if (typeof record.id !== "number" && !(typeof record.id === "string" && /^[1-9]\d*$/.test(record.id))) return [];
     const id = Number(record.id);
-    if (!Number.isSafeInteger(id) || id < 1 || typeof record.path !== "string" || !record.path) continue;
+    if (!Number.isSafeInteger(id) || id < 1 || typeof record.path !== "string") return [];
+    const parts = record.path.split("/");
+    if (parts.length < 2 || parts.some((part) => part === "." || part === ".." || !/^[A-Za-z0-9_.~-]+$/.test(part))) return [];
+    if (!record.membership) continue;
     result.push({ id, path: record.path });
   }
   return result;

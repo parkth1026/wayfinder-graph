@@ -313,6 +313,12 @@ function applyRoute() {
         if (String(project.id) !== String(state.projectId)) {
             resetForProject(project.id);
         }
+        if (projectRef === project.path && project.membership && !ctx.offlineSnapshot) {
+            const url = new URL(location.href);
+            url.searchParams.set("project", String(project.id));
+            history.replaceState(history.state, "", url);
+            state.routeQuery = url.search;
+        }
     }
     else if (state.projectId == null && ctx.projects.length) {
         // 单项目后端默认直接打开唯一项目，减少无谓空白点击

@@ -166,6 +166,12 @@ describe("身份清单：旧归属、分区、缺失与损坏不串号", () => {
   for (const [label, mutate] of [
     ["Bob 归属记录缺失", () => rmSync(join(dirOf(BOB), "project-owner.json"))],
     ["Bob 清单损坏", () => writeFileSync(join(dirOf(BOB), "projects.json"), "{not json")],
+    ...[{ id: 0 }, { id: true }, { path: "team/../app" }, { membership: "true" }].map((damage) => [
+      `Bob 清单混有损坏记录 ${JSON.stringify(damage)}`,
+      () => writeFileSync(join(dirOf(BOB), "projects.json"), JSON.stringify([
+        rec("team/other"), { ...rec("team/sub/app"), ...damage },
+      ])),
+    ]),
     ["Bob 归属记录损坏", () => writeFileSync(join(dirOf(BOB), "project-owner.json"), "{\"owner\":42}")],
   ])
     test(`${label}：未知归属不参与命中，多候选进选择页，零上游、不唤醒任何连接`, async () => {

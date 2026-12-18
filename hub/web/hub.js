@@ -51,7 +51,8 @@ function parseTarget(search) {
   return { ...base, issue };
 }
 let target = parseTarget(location.search);
-let lastCards = [];
+let generation = 0;
+let pendingButton = null;
 const targetSuppressedAutoEnter = target != null;
 
 function targetRef(t) {
@@ -59,9 +60,8 @@ function targetRef(t) {
 }
 
 /** 连接内深链：项目用路径，由该连接在本身份下映射为数字 ID（未收录则确认加入）。 */
-function targetQuery(t, projectId = null) {
-  const project = projectId != null ? String(projectId) : t.project;
-  return "?" + new URLSearchParams({ project, view: t.view, ...(t.issue != null ? { issue: String(t.issue) } : {}) });
+function targetQuery(t) {
+  return "?" + new URLSearchParams({ project: t.project, view: t.view, ...(t.issue != null ? { issue: String(t.issue) } : {}) });
 }
 
 function targetOrigin(host) {
@@ -86,11 +86,29 @@ function renderTarget() {
   els.targetNote.textContent = target.invalid ? target.invalid + "未自动进入任何连接。请清除目标后重新发起。" : "";
 }
 
+function beginOperation(button = null) {
+  generation++;
+  if (pendingButton) pendingButton.disabled = false;
+  pendingButton = button;
+  if (button) button.disabled = true;
+  els.startingCard.classList.add("hidden");
+  if (button?.dataset.act !== "register") {
+    els.detectResult.classList.add("hidden");
+    els.detectResult.replaceChildren();
+  }
+  return generation;
+}
+
 function clearTarget() {
+  beginOperation();
+  els.originInput.value = "";
   target = null;
   history.replaceState(null, "", location.pathname);
   els.addTitle.textContent = "添加连接";
   els.detectBtn.textContent = "检测并添加";
+  els.cards.replaceChildren();
+  els.pickHeading.classList.add("hidden");
+  els.otherConnections.classList.add("hidden");
   renderTarget();
   void refresh();
 }
@@ -193,7 +211,6 @@ function renderConnections(data) {
   els.hubVersion.textContent = "v" + data.hubVersion;
   els.hubUrl.textContent = location.origin + "/";
   const all = data.connections ?? [];
-  lastCards = all;
   const picking = Boolean(target && !target.invalid);
   const cards = picking ? all.filter(cardMatchesTarget) : all;
   const others = picking ? all.filter((card) => !cardMatchesTarget(card)) : [];
@@ -233,11 +250,14 @@ function renderConnections(data) {
 }
 
 async function refresh() {
+  const current = generation;
   try {
     const data = await call("/api/hub/connections");
+    if (current !== generation) return;
     renderConnections(data);
     return data;
   } catch {
+    if (current !== generation) return;
     els.offlineBanner.classList.remove("hidden");
   }
 }
@@ -256,16 +276,20 @@ function checkedEntry(result, connectionId) {
   return result.entry;
 }
 
-async function startAndEnter(connectionId, query = "") {
+async function startAndEnter(connectionId, query = "", button = null) {
+  const current = beginOperation(button);
   showStarting();
   try {
     const result = await call("/api/hub/connections/start", {
       method: "POST",
       body: JSON.stringify({ connectionId }),
     });
+    if (current !== generation) return;
     // 异步先进入（A-3）：立即跳转 entry；就绪/认证状态由 /c/{id}/ 转场壳页面内回填。
     location.href = checkedEntry(result, connectionId) + query;
   } catch (error) {
+    if (current !== generation) return;
+    if (button) button.disabled = false;
     els.startingCard.classList.add("hidden");
     alert(
       `无法进入连接：${error.message}${error.action?.label ? `\n建议：${error.action.label}` : ""}`,
@@ -275,6 +299,7 @@ async function startAndEnter(connectionId, query = "") {
 }
 
 async function detect() {
+  const current = beginOperation();
   const origin = els.originInput.value.trim();
   els.detectResult.classList.remove("hidden");
   els.detectResult.innerHTML = '<p class="small muted">检测本机凭据中（不访问网络）…</p>';
@@ -283,6 +308,7 @@ async function detect() {
       method: "POST",
       body: JSON.stringify({ origin }),
     });
+    if (current !== generation) return;
     if (result.next === "start") {
       els.detectResult.innerHTML = `<div class="guide">
         <strong>${esc(new URL(origin).host)}</strong>
@@ -311,6 +337,7 @@ async function detect() {
       </div>`;
     }
   } catch (error) {
+    if (current !== generation) return;
     els.detectResult.innerHTML = `<div class="guide"><p>检测失败：${esc(error.message)}</p></div>`;
   }
 }
@@ -324,31 +351,31 @@ document.addEventListener("click", (event) => {
   else if (act === "pick") {
     // 显式选择：固定本次目标，只进入所选连接；不改变上次使用记录以外的任何状态。
     if (!target || target.invalid) return;
-    const card = lastCards.find((item) => item.connectionId === id);
-    const chosen = targetQuery(target, card ? recordedIn(card)?.id : null);
-    button.disabled = true;
-    void startAndEnter(id, chosen).finally(() => (button.disabled = false));
+    void startAndEnter(id, targetQuery(target), button);
   }
   else if (act === "window") window.open(`/c/${encodeURIComponent(id)}/`, "_blank");
   else if (act === "direct") {
     window.open(button.dataset.entry, "_blank", "noopener,noreferrer");
   } else if (act === "register") {
     void (async () => {
-      button.disabled = true;
-      button.textContent = "登记并启动中…";
+      const current = beginOperation(button);
+      showStarting();
+      els.startingTitle.textContent = "登记并启动中…";
       try {
         const result = await call("/api/hub/connections", {
           method: "POST",
           body: JSON.stringify({ origin: button.dataset.origin, slotTarget: button.dataset.slot }),
         });
+        if (current !== generation) return;
         const entry = checkedEntry(result, result?.connectionId);
         showStarting();
         // 首次登记后继续打开原目标：只有同一实例域名的登记才承接目标。
         const sameHost = target && !target.invalid && new URL(button.dataset.origin).host.toLowerCase() === target.host;
         location.href = entry + (sameHost ? targetQuery(target) : "");
       } catch (error) {
+        if (current !== generation) return;
+        els.startingCard.classList.add("hidden");
         button.disabled = false;
-        button.textContent = "添加此连接并启动";
         alert(
           `添加失败：${error.message}${error.action?.label ? `\n建议：${error.action.label}` : ""}`,
         );
@@ -372,7 +399,7 @@ els.originInput.addEventListener("keydown", (event) => {
   const data = await refresh();
   try {
     const auto = data?.connections?.find((c) => c.autoEnter && !c.directOnly);
-    if (auto && !targetSuppressedAutoEnter && !sessionStorage.getItem("hub-autoentered")) {
+    if (generation === 0 && auto && !targetSuppressedAutoEnter && !sessionStorage.getItem("hub-autoentered")) {
       sessionStorage.setItem("hub-autoentered", "1");
       await startAndEnter(auto.connectionId);
     }
