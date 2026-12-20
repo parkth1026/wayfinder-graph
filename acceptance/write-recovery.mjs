@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { join } from "node:path";
 import { Backend } from "../server/lib/api.ts";
-import { chromium } from "playwright";
+import { launchBrowser } from "./lib/browser.mjs";
 import { loadIssueFixture } from "../fixtures/index.mjs";
 import { hasPrivateGitLab, startReviewWorkspace } from "./lib/review-workspace.mjs";
 
 delete process.env.WAYFINDER_REMOTE_WRITES;
 let browser;
-before(async () => { browser = await chromium.launch({ channel: "chrome" }); });
+before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });
 
 async function showDiscussion(page) {
@@ -328,6 +328,89 @@ each("explicitly discard undelivered input without publishing", async ({ page, o
   assert.equal(posts(), 0);
 });
 
+for (const outcome of ["succeeded", "unknown", "failed"]) {
+  for (const edited of [true, false]) {
+    each("late issue receipt " + outcome + " edited=" + edited, async ({ page, item, url, posts, ledger, mock, project, side, t }) => {
+      const fault = interrupt(page, true);
+      await fault.setup();
+      await page.goto(url);
+      await page.click("#newIssueButton");
+      const title = page.locator("#createIssueTitleInput");
+      const body = page.locator("#createIssueBodyInput");
+      const publish = page.locator("#submitCreateIssue");
+      await title.fill(item.title);
+      await body.fill(item.title);
+      mock.failReadback = outcome === "unknown";
+      mock.rejectWrite = outcome === "failed";
+      await publish.click();
+      await fault.interrupted;
+      const retry = page.getByRole("button", { name: "重新核对" });
+      await retry.waitFor();
+      if (edited) {
+        await title.fill(item.title.slice(1));
+        await body.fill(item.title + "\n" + item.title);
+      }
+      await retry.click();
+      if (!edited && outcome === "succeeded") {
+        await page.locator("#reader[open] .p-body-card").waitFor();
+      } else {
+        await page.locator("#saveCreateIssueDraft:enabled").waitFor();
+        assert.ok(await page.isVisible("#createIssueDialog"));
+        assert.equal(await page.locator("#reader[open]").count(), 0);
+        assert.equal(await title.inputValue(), edited ? item.title.slice(1) : item.title);
+        assert.equal(await body.inputValue(), edited ? item.title + "\n" + item.title : item.title);
+      }
+      const { operations } = await ledger();
+      const [op] = operations;
+      const feedback = await page.innerText("#createIssueFeedback");
+      t.diagnostic(JSON.stringify({ feedback, posts: posts(), outcome: op.remoteOutcome, target: op.target,
+        verification: op.verificationState, projection: op.projectionState }));
+      assert.equal(fault.keys.length, 1);
+      assert.deepEqual(operations.map(o => o.clientRequestId), fault.keys);
+      assert.equal(posts(), 1);
+      assert.equal(mock.calls.find(c => c.method === "POST").path,
+        (side === "gh" ? "/repositories/" : "/projects/") + project + "/issues");
+      assert.equal(op.remoteOutcome, outcome);
+      if (outcome === "succeeded") {
+        assert.equal(op.verificationState, "verified");
+        assert.equal(op.projectionState, "applied");
+        assert.equal(op.target.kind, "issue");
+        assert.ok(op.target.displayNumber);
+        if (edited) {
+          assert.equal(feedback, `上次提交已确认创建 #${op.target.displayNumber}，请勿重复提交。当前编辑尚未提交。`);
+          assert.ok(await page.isVisible("#createIssueFeedback"));
+        }
+      } else {
+        assert.doesNotMatch(feedback, /已确认创建|已创建|#\d+/);
+        assert.ok(await publish.isDisabled());
+        if (outcome === "unknown") await page.getByRole("button", { name: "核验创建结果" }).waitFor();
+      }
+    });
+  }
+}
+
+each("late issue receipt stays with the original authorization", async ({ page, url, item, rotate, posts, ledger }) => {
+  const fault = interrupt(page, true);
+  await fault.setup();
+  await page.goto(url);
+  await page.click("#newIssueButton");
+  await page.fill("#createIssueTitleInput", item.title);
+  await page.click("#submitCreateIssue");
+  await fault.interrupted;
+  await page.getByRole("button", { name: "重新核对" }).waitFor();
+  const [op] = (await ledger()).operations;
+  assert.equal(op.remoteOutcome, "succeeded");
+  rotate(2);
+  await page.reload();
+  await page.click("#newIssueButton");
+  await page.locator("#saveCreateIssueDraft:enabled").waitFor();
+  assert.equal(await page.inputValue("#createIssueTitleInput"), "");
+  assert.equal(await page.innerText("#createIssueFeedback"), "");
+  assert.equal(await page.locator("#reader[open]").count(), 0);
+  assert.equal(posts(), 1);
+  assert.equal(fault.keys.length, 1);
+});
+
 for (const delivered of [false, true]) {
   each("issue recovery after refresh with delivery " + delivered, async ({ page, item, url, posts, ledger }) => {
     const fault = interrupt(page, delivered);
@@ -460,11 +543,13 @@ each("issue and comment explain pending authorization after role recovery", asyn
       assert.equal(reply.status(), status);
     }
   };
+  // D3：首次提示从仅列字段限制改为说明提交时校验权限。项目角色不能证明平台已授权。
   const initial = await writePrompts(ctx, false);
   const fieldHelp = "仅创建标题与正文。请在平台原页设置标签与父单。";
-  assert.equal(initial.policy, fieldHelp);
+  assert.equal(initial.policy, "提交时由平台检查写入权限。 " + fieldHelp);
   assert.ok(initial.hint.includes("发布到 #" + item.id));
-  assert.doesNotMatch(initial.hint, /项目角色|检查写入权限/);
+  assert.match(initial.hint, /提交时由平台检查写入权限。/);
+  assert.doesNotMatch(initial.hint, /项目角色|已授权/);
   mock.rejectWrite = true;
   await command("refused", 403);
   const denied = await writePrompts(ctx, true);

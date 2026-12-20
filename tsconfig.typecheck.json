@@ -16,6 +16,7 @@
     "server/**/*.ts",
     "launcher/**/*.ts",
     "hub/**/*.ts",
+    "integrations/**/*.ts",
     "shared/**/*.ts",
     "web-src/**/*.ts",
     "web-src/**/*.tsx"

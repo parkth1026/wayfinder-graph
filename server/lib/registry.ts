@@ -1,7 +1,13 @@
 // 数据根共享状态（hub 与 launcher 共用）：backends.json registry、runtime/identity-cache.json、
 // runtime/last-used.json、runtime/hub.json。
 // registry 原子写（tmp+rename）+ 进程级互斥：hub 与 `--pick` 共用同一写路径，撕裂文件按空表重建。
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { acquireDataDir, bindHubRoot, hasHubBinding } from "./data-dir-owner.ts";
+import { pidAlive } from "./runtime.ts";
+import { createHash, randomUUID } from "node:crypto";
+import type { BackendConfig } from "./api.ts";
+import { canonicalApiBase } from "./project-list.ts";
+import { closeSync, existsSync, mkdirSync, openSync, unlinkSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AccessContextRef, Platform } from "../../shared/types.ts";
 
@@ -171,18 +177,108 @@ export function writeLastUsedEntry(dataRoot: string, entry: LastUsed): void {
 
 // ── runtime/hub.json（hub 实际端口/占用探测结果/接管状态） ──
 
-export function readHubRuntime(dataRoot: string): HubRuntime | null {
+function hubSnapshot(dataRoot: string): string | null {
   try {
-    return JSON.parse(
-      readFileSync(join(runtimeDirPath(dataRoot), "hub.json"), "utf8"),
-    ) as HubRuntime;
+    return readFileSync(join(runtimeDirPath(dataRoot), "hub.json"), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+function parseHubRuntime(contents: string | null): HubRuntime | null {
+  try {
+    return contents === null ? null : JSON.parse(contents) as HubRuntime;
   } catch {
     return null;
   }
 }
 
+export function readHubRuntime(dataRoot: string): HubRuntime | null {
+  try {
+    return parseHubRuntime(hubSnapshot(dataRoot));
+  } catch {
+    return null;
+  }
+}
+
+export async function retryWindowsRename(write: () => void): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      write();
+      return;
+    } catch (error) {
+      const { code, syscall } = error as NodeJS.ErrnoException;
+      if (process.platform !== "win32" || syscall !== "rename" ||
+          (code !== "EPERM" && code !== "EBUSY") || attempt >= 4) throw error;
+      await delay(25 * 2 ** attempt);
+    }
+  }
+}
+
+function stageHubRuntime(file: string, contents: string): string {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = file + "." + randomUUID() + ".tmp";
+  const fd = openSync(tmp, "wx");
+  try {
+    try {
+      writeFileSync(fd, contents);
+    } finally {
+      closeSync(fd);
+    }
+    return tmp;
+  } catch (error) {
+    unlinkSync(tmp);
+    throw error;
+  }
+}
+
 export function writeHubRuntime(dataRoot: string, hub: HubRuntime): void {
-  writeJsonAtomic(join(runtimeDirPath(dataRoot), "hub.json"), hub);
+  const file = join(runtimeDirPath(dataRoot), "hub.json");
+  const tmp = stageHubRuntime(file, JSON.stringify(hub, null, 2));
+  try {
+    renameSync(tmp, file);
+  } catch (error) {
+    unlinkSync(tmp);
+    throw error;
+  }
+}
+
+export function hubRuntimePublisher(dataRoot: string) {
+  const dir = runtimeDirPath(dataRoot);
+  const file = join(dir, "hub.json");
+  let expected = hubSnapshot(dataRoot);
+  return async (hub: HubRuntime) => {
+    const current = parseHubRuntime(expected);
+    const contents = JSON.stringify(hub, null, 2);
+    const tmp = stageHubRuntime(file, contents);
+    let published = false;
+    try {
+      const owner = process.platform === "win32" ? await acquireDataDir(dir) : null;
+      try {
+        if (current?.phase === "ready" && current.pid !== process.pid && pidAlive(current.pid)) {
+          if (hub.phase !== "ready") return;
+          if (!Number.isInteger(current.port) || !await hasHubBinding(current.pid, current.port))
+            throw new Error("原 Hub 仍在运行，无法确认数据根，保留原登记");
+        }
+        const binding = await bindHubRoot(dataRoot, hub.port);
+        try {
+          await retryWindowsRename(() => {
+            if (hubSnapshot(dataRoot) !== expected) throw new Error("hub.json 已由其他实例更新，停止发布");
+            renameSync(tmp, file);
+            published = true;
+            expected = contents;
+          });
+        } finally {
+          if (!published || hub.phase !== "ready") await binding.close();
+        }
+      } finally {
+        await owner?.release();
+      }
+    } finally {
+      if (!published) unlinkSync(tmp);
+    }
+  };
 }
 
 /** 身份子目录名：{platform}-{host}-{identityId}（键是已验证身份 id，不是凭据槽名，K5）。
@@ -210,4 +306,12 @@ export function accessContextDirName(ctx: AccessContextRef): string {
     ctx.principalId != null && ctx.principalId !== "" ? `p_${sanitize(ctx.principalId)}` : "anon";
   const safeBinding = sanitize(ctx.bindingId);
   return `${safePlatform}-${safeHost}-${principalRaw}-b-${safeBinding}-g${ctx.authGeneration}`;
+}
+
+export function credentialFingerprint(config: BackendConfig, principal: string | number, token: string) {
+  const { adapter, sourceKind, host, account } = config.auth;
+  return createHash("sha256").update(JSON.stringify([
+    config.backendId, config.source.platform ?? "gitlab", canonicalApiBase(config), principal,
+    adapter, sourceKind, host, account, token,
+  ])).digest("hex");
 }

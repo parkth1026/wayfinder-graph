@@ -1,9 +1,10 @@
 // AC-005：发行包边界。构建到带空格路径，从包内 wayfinder.cmd 实跑：参数与退出码透传、标准输入保持打开也不阻塞；
 // 包内插件完整、本机 Orca validate 通过、能定位包内可信 CLI（含 Orca 文件夹安装来源）。
-// 回归旧启动入口及参数、旧深链（数字项目、dataset=live 映射与选择框）、草稿与写入屏障（既有冻结套件原样复跑）。
+// 回归旧启动入口及参数、旧深链（数字项目、dataset=live 映射与选择框）、草稿与写入屏障（运行现行套件）。
 // 静态检查四个核心目录（hub、server、shared、web-src）：无宿主导入、无新增命令执行、无对 launcher / integrations 的反向依赖。
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { hostCases } from "./portable-desktop.mjs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,6 +35,10 @@ const PKG_NODE = join(PKG, "runtime", "node.exe");
 const CORE_DIRS = ["hub", "server", "shared", "web-src"];
 const CODE_FILE = /\.(?:ts|tsx|mts|mjs|cjs|js)$/;
 const evidence = { checks: [] };
+
+function gitOutput(...args) {
+  return execFileSync("git", args, { cwd: ROOT, encoding: "utf8", windowsHide: true, maxBuffer: 64 << 20 });
+}
 
 let world;
 let browser;
@@ -194,12 +199,15 @@ describe("从带空格路径实跑 wayfinder.cmd", () => {
 });
 
 describe("包内 Orca 插件", () => {
-  test("本机 Orca 校验包内插件通过；包内与 Orca 文件夹安装副本都定位到包内可信 CLI", async () => {
+  test(hostCases.packagePlugin, () => {
     const v = spawnSync(REAL_ORCA, ["plugin", "validate", PKG_PLUGIN, "--json"], { encoding: "utf8", windowsHide: true, timeout: 60_000 });
     assert.equal(v.status, 0, v.stderr);
     const validated = JSON.parse(v.stdout);
     assert.equal(validated.result.valid, true);
     assert.equal(validated.result.plugin.pluginKey, "local.wayfinder-orca");
+  });
+
+  test("包内与 Orca 文件夹安装副本都定位到包内可信 CLI", async () => {
     const { locateCli } = await import(pathToFileURL(join(PKG_PLUGIN, "worker.ts")).href);
     const expected = { node: PKG_NODE, entry: join(PKG, "launcher", "wayfinder.ts") };
     assert.deepEqual(locateCli(PKG_PLUGIN, {}), expected);
@@ -220,7 +228,7 @@ describe("包内 Orca 插件", () => {
     evidence.checks.push({ case: "plugin-locate", expected });
   });
 
-  test("setup orca 经包内 wayfinder.cmd 只读输出包内插件目录；宿主不可用 → 1", async () => {
+  test(hostCases.packageSetup, async () => {
     const stub = orcaStub(join(tmp, "orca setup"));
     const r = await wayfinderCmd(["setup", "orca", "--json"], { env: cleanEnv(stub.env, tmp) });
     assert.equal(r.timedOut, false);
@@ -249,7 +257,7 @@ describe("旧入口与旧深链回归", () => {
     assert.equal(verify.code, 0, verify.stdout + verify.stderr);
     const help = spawnSync(PKG_NODE, [join(PKG, "launcher", "launcher.ts"), "--help"], { encoding: "utf8", windowsHide: true, env: cleanEnv({}, tmp) });
     assert.equal(help.status, 0);
-    const headSource = spawnSync("git", ["show", `${BEFORE_DESKTOP_OPEN}:launcher/launcher.ts`], { cwd: ROOT, encoding: "utf8" }).stdout;
+    const headSource = gitOutput("show", `${BEFORE_DESKTOP_OPEN}:launcher/launcher.ts`);
     const headFlags = [...new Set([...headSource.matchAll(/^ {2}(--[a-z][a-z-]*)\s/gm)].map((m) => m[1]))];
     assert.ok(headFlags.length >= 8, `旧版帮助参数解析异常：${headFlags}`);
     for (const flag of headFlags) assert.ok(help.stdout.includes(flag), `旧参数 ${flag} 不再出现在帮助中`);
@@ -297,15 +305,18 @@ describe("旧入口与旧深链回归", () => {
     }
   });
 
-  test("草稿与写入屏障：既有冻结套件原样通过", () => {
+  test("草稿与写入屏障：现行套件与变异检查通过", () => {
+    const checker = ".agents/skills/verify-remote-write-once/scripts/check.mjs";
     const suites = [
       [process.execPath, ["--test", "acceptance/write-recovery.mjs"]],
-      [process.execPath, [".agents/skills/verify-remote-write-once/scripts/check.mjs"]],
+      [process.execPath, [checker]],
+      [process.execPath, [checker, "--mutants"]],
     ];
     for (const [cmd, args] of suites) {
       const r = spawnSync(cmd, args, { cwd: ROOT, encoding: "utf8", windowsHide: true, timeout: 300_000, env: cleanEnv({ GRAPH_HUB_PORT: null, NODE_TEST_CONTEXT: null }) });
       assert.equal(r.status, 0, `${args.join(" ")} 失败：\n${r.stdout.slice(-3000)}\n${r.stderr.slice(-2000)}`);
       if (args[0] === "--test") assert.match(r.stdout, /ℹ fail 0/);
+      else if (args.includes("--mutants")) assert.match(r.stdout, /mutants: ([1-9]\d*)\/\1 killed/);
       else assert.equal((r.stdout.match(/: PASS /g) ?? []).length, 2);
       evidence.checks.push({ case: "regression", suite: args.join(" "), tail: r.stdout.trim().split(/\r?\n/).slice(-3) });
     }
@@ -333,13 +344,11 @@ describe("核心目录边界", () => {
 
   test("命令执行面不扩大：child_process 使用文件集合与旧版一致，改动行不新增 spawn / exec", () => {
     const now = CORE_DIRS.flatMap(codeFiles).filter((f) => usesProcess(readFileSync(join(ROOT, f), "utf8"))).sort();
-    const headList = spawnSync("git", ["ls-tree", "-r", "--name-only", BEFORE_DESKTOP_OPEN, "--", ...CORE_DIRS], { cwd: ROOT, encoding: "utf8" })
-      .stdout.trim().split(/\r?\n/).filter((f) => CODE_FILE.test(f));
-    const head = headList.filter((f) => usesProcess(spawnSync("git", ["show", `${BEFORE_DESKTOP_OPEN}:${f}`], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 << 20 }).stdout)).sort();
+    const headList = gitOutput("ls-tree", "-r", "--name-only", BEFORE_DESKTOP_OPEN, "--", ...CORE_DIRS).trim().split(/\r?\n/).filter((f) => CODE_FILE.test(f));
+    const head = headList.filter((f) => usesProcess(gitOutput("show", `${BEFORE_DESKTOP_OPEN}:${f}`))).sort();
     assert.deepEqual(now, head);
-    const diff = spawnSync("git", ["diff", BEFORE_DESKTOP_OPEN, "--unified=0", "--", ...CORE_DIRS], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 << 20 }).stdout;
-    const untracked = spawnSync("git", ["ls-files", "--others", "--exclude-standard", "--", ...CORE_DIRS], { cwd: ROOT, encoding: "utf8" })
-      .stdout.trim().split(/\r?\n/).filter((f) => CODE_FILE.test(f));
+    const diff = gitOutput("diff", BEFORE_DESKTOP_OPEN, "--unified=0", "--", ...CORE_DIRS);
+    const untracked = gitOutput("ls-files", "--others", "--exclude-standard", "--", ...CORE_DIRS).trim().split(/\r?\n/).filter((f) => CODE_FILE.test(f));
     const added = [
       ...diff.split(/\r?\n/).filter((l) => l.startsWith("+") && !l.startsWith("+++")),
       ...untracked.flatMap((f) => readFileSync(join(ROOT, f), "utf8").split(/\r?\n/)),

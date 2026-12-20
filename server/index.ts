@@ -11,6 +11,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { spawn } from "node:child_process";
 import { PRODUCT_NAME, PRODUCT_VERSION } from "./lib/product.ts";
+import { acquireDataDir, configDigest } from "./lib/data-dir-owner.ts";
 import { FileLogger } from "./lib/logger.ts";
 import { detectUncleanExit, readRuntime, writeRuntime } from "./lib/runtime.ts";
 import type { RuntimeRecord } from "./lib/runtime.ts";
@@ -101,6 +102,20 @@ if (args["probe-identity"]) {
 const dataDir = resolve((args["data-dir"] as string) ?? join(here, "..", "data"));
 mkdirSync(dataDir, { recursive: true });
 const configFile = join(dataDir, "backend.json");
+const expectedConfig = process.env.WAYFINDER_START_CONFIG_SHA256;
+delete process.env.WAYFINDER_START_CONFIG_SHA256;
+let owner: Awaited<ReturnType<typeof acquireDataDir>>;
+try {
+  owner = await acquireDataDir(dataDir);
+  if (expectedConfig && configDigest(dataDir) !== expectedConfig)
+    throw new Error("启动配置已变化");
+} catch {
+  console.error("后端启动失败：无法独占数据目录或启动配置已变化。");
+  if (expectedConfig && process.connected)
+    await new Promise<void>(resolve => process.send!("directory-conflict", () => resolve()));
+  process.exit(1);
+}
+if (expectedConfig && process.connected) process.disconnect();
 
 // 日志目录（D-03）：数据目录在 identities/<x> 下时归到数据根 logs；否则随数据目录。
 const logDir =
@@ -124,7 +139,10 @@ function writeDiagnosticRuntime(record: RuntimeRecord) {
   }
 }
 
-function exitWith(code: number, reason: string): never {
+function exitWith(code: 1, reason: string): never;
+function exitWith(code: 0, reason: string): void;
+function exitWith(code: number, reason: string): void {
+  if (exiting && code === 0) return;
   if (!exiting) {
     exiting = true;
     logger[code === 0 ? "info" : "error"]("backend", `exiting code=${code} (${reason})`);
@@ -136,6 +154,13 @@ function exitWith(code: number, reason: string): never {
         hook();
       } catch {}
     });
+    if (code === 0) {
+      void owner.release().then(() => process.exit(0), error => {
+        console.error(error);
+        process.exit(1);
+      });
+      return;
+    }
   }
   process.exit(code);
 }
@@ -235,6 +260,7 @@ try {
     },
     onShutdown: (reason) => exitWith(0, reason),
   }).start();
+  await owner.publish(backend.backendId, backend.port);
 } catch (error) {
   fail((error as Error)?.message ?? String(error), error);
 }

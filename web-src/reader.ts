@@ -1,5 +1,5 @@
 import { fetchPortfolioIssue } from "./portfolio.js";
-import { accessKey } from "./api.js";
+import { accessKey, rejectedBeforeDispatch } from "./api.js";
 import { canCopy, destination, notes, pin, pinned, readNote, sameProject } from "./reader-local.js";
 // 统一 Issue 阅读器（ADR-0001 / ADR-0002 / U2 + U5）：
 // 1) 右侧浮窗预览（>=1000px 双栏并排连续切换，<1000px 含 760px 半屏顶层模态抽屉，不篡改列表网址）
@@ -43,12 +43,21 @@ import type {
 let releaseNeighbors: (()=>void) | undefined;
 const WIDE_SPLIT_BREAKPOINT = 1000;
 
+export let workspaceIntent = 0;
+
+export function watchWorkspaceIntent(): void {
+  for (const event of ["wheel", "pointerdown", "touchstart", "touchmove", "keydown", "focusin"]) {
+    window.addEventListener(event, () => ++workspaceIntent, { capture: true, passive: true });
+  }
+}
+
 function alignFullPage(ctx: AppContext): void {
   const reader = ctx.state.reader;
   if (reader?.mode !== "full") return;
   const url = new URL(location.href);
   url.searchParams.set("project", String(ctx.state.projectId));
   url.searchParams.set("issue", String(reader.id));
+  ctx.state.routeQuery = url.search;
   history.replaceState(structuredClone(ctx.state), "", url);
 }
 
@@ -290,7 +299,7 @@ export function returnToWorkspaceFromReader(ctx: AppContext): void {
   url.searchParams.delete("reading");
   if (mode === "full" || changedView) {
     if (ctx.state.projectId != null) url.searchParams.set("project", String(ctx.state.projectId));
-    if (originView === "graph") url.searchParams.set("view", "graph");
+    if (originView === "graph" || ctx.state.section === "project") url.searchParams.set("view", originView);
     else url.searchParams.delete("view");
   }
   ctx.state.routeQuery = url.search;
@@ -301,9 +310,12 @@ export function returnToWorkspaceFromReader(ctx: AppContext): void {
   syncReaderDialogPresentation(ctx);
   const restoreFocus = () => ctx.restoreOriginFocus(originIid, originTrigger);
   if (changedView || ctx.pendingChanges || !ctx.data) {
-    const epoch = ctx.projectEpoch;
-    void ctx.refreshWorkspace().then(() => {
-      if (epoch === ctx.projectEpoch && !ctx.state.reader && ctx.state.view === originView) restoreFocus();
+    const intent = workspaceIntent;
+    const pending = ctx.refreshWorkspace();
+    const { epoch, projectEpoch } = ctx;
+    void pending.then(() => {
+      if (epoch === ctx.epoch && projectEpoch === ctx.projectEpoch && intent === workspaceIntent &&
+          !ctx.state.reader && ctx.state.view === originView) restoreFocus();
     });
   } else restoreFocus();
 }
@@ -337,6 +349,7 @@ export async function upgradePreviewToFullPage(ctx: AppContext): Promise<void> {
     else url.searchParams.set("issue", String(reader.id));
     if (reader.focused) url.searchParams.set("reading","focus");
     else url.searchParams.delete("reading");
+    ctx.state.routeQuery = url.search;
     history.pushState(JSON.parse(JSON.stringify(ctx.state)), "", `${url.pathname}${url.search}`);
   }
 
@@ -1063,9 +1076,18 @@ async function buildPromptSection(
 
   return panel;
 }
-// 输入只在当前项目会话内存中保留，随项目或授权切换失效。
-type Composition = { body: string; clientRequestId?: string; draft?: boolean };
-let compositions: { scope: string; pending: Map<number, Composition> } | undefined;
+type CommentEdit = { body: string; unverifiedId?: string };
+const commentEdits = new Map<string, Map<number, CommentEdit>>();
+let commentAccess: string | null = null;
+
+export function clearCommentEdits(project?: string): void {
+  if (project === undefined) commentEdits.clear();
+  else commentEdits.delete(project);
+}
+
+export function hasCommentEdits(): boolean {
+  return [...commentEdits.values()].some(edits => [...edits.values()].some(edit => !edit.unverifiedId));
+}
 
 function commandMessage(op: OperationRecord): string {
   if (op.blocksTargetWrites || op.remoteOutcome === "unknown") return "结果未知，请先核验，勿重复提交。";
@@ -1105,18 +1127,32 @@ function buildWritebackSection(
   const commentCap = (ledger.capabilities ?? data.capabilities).createComment;
   const canComment = commentCap?.status === "supported";
   const epoch = ctx.projectEpoch;
-  const scope = JSON.stringify([epoch, project, ledger.accessContext]);
-  if (compositions?.scope !== scope) compositions = { scope, pending: new Map() };
-  const { pending } = compositions;
+  const scope = accessKey(ledger.accessContext);
+  if (scope !== commentAccess) {
+    clearCommentEdits();
+    commentAccess = scope;
+  }
+  const key = String(project);
+  const edits = commentEdits.get(key) ?? new Map<number, CommentEdit>();
+  commentEdits.set(key, edits);
   const slot = intentSlot(ledger.accessContext, project, iid);
-  if (recovered) pending.set(iid, recovered);
   const current = () => epoch === ctx.projectEpoch && ctx.state.projectId === project && ctx.state.reader === reader && reader.id === iid;
   const status = byId("readerStatus");
-  const receipt = issueOps.find(op => op.clientRequestId === pending.get(iid)?.clientRequestId);
-  if (receipt) {
+  const receipt = recovered && issueOps.find(op => op.clientRequestId === recovered.clientRequestId);
+  const pending = receipt ? undefined : recovered;
+  const unverified = edits.get(iid)?.unverifiedId;
+  if (unverified && issueOps.some(op => op.clientRequestId === unverified && op.remoteOutcome === "succeeded")) {
+    edits.delete(iid);
+  }
+  const keepFailedInput = (operation: OperationRecord, intent: WriteIntent) => {
+    if (operation.dispatchState !== "draft" && operation.remoteOutcome !== "succeeded" && !edits.has(iid)) {
+      edits.set(iid, { body: intent.body, unverifiedId: operation.remoteOutcome === "unknown" ? intent.clientRequestId : undefined });
+    }
+  };
+  if (receipt && recovered) {
     status.textContent = commandMessage(receipt);
-    if (receipt.dispatchState === "draft" || receipt.remoteOutcome === "succeeded") pending.delete(iid);
-  } else if (pending.get(iid)?.clientRequestId) {
+    keepFailedInput(receipt, recovered);
+  } else if (pending) {
     status.textContent = "已恢复本机保存的输入。未查到回执，可重试同一请求。";
   }
   const perform = async (
@@ -1130,10 +1166,6 @@ function buildWritebackSection(
       const response = await send();
       if (!response) return;
       const { operation, conflictDiffs } = response;
-      if (operation.clientRequestId === pending.get(iid)?.clientRequestId && (operation.dispatchState === "draft" ||
-          (operation.remoteOutcome === "succeeded" && operation.projectionState === "applied"))) {
-        pending.delete(iid);
-      }
       if (ctx.projectEpoch !== epoch || ctx.state.projectId !== project) return;
       ctx.readerEnvelopeCache.delete(`${project}:${iid}`);
       await ctx.refreshWorkspace();
@@ -1144,7 +1176,7 @@ function buildWritebackSection(
       if (!current()) return;
       status.textContent = errorText(error) + " 正在核对操作记录…";
       ctx.readerEnvelopeCache.delete(`${project}:${iid}`);
-      await renderReader(ctx);
+      await renderReader(ctx, { refusal: rejectedBeforeDispatch(error) ? errorText(error) : undefined });
     } finally {
       wrap.inert = false;
       wrap.removeAttribute("aria-busy");
@@ -1194,12 +1226,25 @@ function buildWritebackSection(
   textarea.id = "newCommentBody";
   textarea.rows = 3;
   textarea.setAttribute("aria-label", `给 #${iid} 写评论`);
-  textarea.value = pending.get(iid)?.body ?? "";
+  textarea.value = edits.get(iid)?.body ?? pending?.body ?? "";
   textarea.placeholder = "写评论，或先保存为本地草稿…";
   textarea.disabled = Boolean(barrierOp);
   textarea.onfocus = () => textarea.scrollIntoView({ block: "nearest", inline: "nearest" });
+  const notice = document.createElement("div");
+  notice.className = "small";
+  notice.textContent = "未保存的评论只保留在当前页面。刷新、离开页面或授权失效会清除输入。";
+  const discardEdit = createButton("放弃本次编辑", () => {
+    edits.delete(iid);
+    textarea.value = pending?.body ?? "";
+    notice.hidden = true;
+    textarea.focus();
+  }, "small");
+  notice.append(discardEdit);
+  notice.hidden = !edits.has(iid) || Boolean(edits.get(iid)?.unverifiedId);
   textarea.oninput = () => {
-    if (textarea.value !== pending.get(iid)?.body) pending.set(iid, { body: textarea.value });
+    if (textarea.value === (pending?.body ?? "")) edits.delete(iid);
+    else edits.set(iid, { body: textarea.value });
+    notice.hidden = !edits.has(iid);
   };
 
   const dispatchComment = (saveAsDraftOnly: boolean) => {
@@ -1209,13 +1254,19 @@ function buildWritebackSection(
       textarea.focus();
       return;
     }
-    const last = pending.get(iid);
+    const edit = edits.get(iid);
+    if (pending && (edit || pending.draft !== saveAsDraftOnly)) {
+      status.textContent = "上次请求尚未核对。请按暂存内容重试，或先丢弃暂存。";
+      return;
+    }
+    const last = pending;
     const clientRequestId = last?.draft === saveAsDraftOnly && last.clientRequestId
       ? last.clientRequestId : crypto.randomUUID();
-    pending.set(iid, { body: textarea.value, clientRequestId, draft: saveAsDraftOnly });
+    const intent = { body: textarea.value, clientRequestId, draft: saveAsDraftOnly };
     void perform(async () => {
       try {
-        await slot.save({ body: textarea.value, clientRequestId, draft: saveAsDraftOnly }, recovered?.clientRequestId);
+        await slot.save(intent);
+        if (edits.get(iid) === edit) edits.delete(iid);
       } catch {
         status.textContent = "本机暂存失败，未发送。请保留输入并检查浏览器存储权限或其他标签页。";
         return;
@@ -1227,7 +1278,14 @@ function buildWritebackSection(
         action: "create-comment",
         payload: { iid, body },
         saveAsDraftOnly,
+      }).catch(async error => {
+        if (!pending && rejectedBeforeDispatch(error)) {
+          if (!edits.has(iid)) edits.set(iid, { body: intent.body });
+          await slot.clear(clientRequestId).catch(() => {});
+        }
+        throw error;
       });
+      keepFailedInput(res.operation, intent);
       await slot.clear(clientRequestId);
       return res;
     });
@@ -1248,15 +1306,14 @@ function buildWritebackSection(
   }
   const actions = document.createElement("div");
   actions.className = "row comment-actions";
-  if (recovered && !receipt) {
+  if (pending) {
     const discard = createButton("丢弃暂存", async () => {
       try {
-        await slot.clear(recovered.clientRequestId);
-        pending.delete(iid);
+        await slot.clear(pending.clientRequestId);
         if (current()) {
-          textarea.value = "";
+          await renderReader(ctx);
+          if (!current()) return;
           status.textContent = "已清除本机暂存。";
-          discard.remove();
         }
       } catch {
         status.textContent = "无法清除暂存，请检查浏览器存储权限。";
@@ -1265,7 +1322,7 @@ function buildWritebackSection(
     actions.append(discard);
   }
   actions.append(hint, save, post);
-  wrap.append(textarea, actions);
+  wrap.append(textarea, notice, actions);
   if (!post.disabled) remoteControls.push(post);
   const updateAccess = () => {
     for (const button of remoteControls) button.disabled = offlineReader(ctx);
@@ -1331,6 +1388,7 @@ export async function renderReader(
     preferredGroup?: IssueNavGroupKey | null;
     forceRefresh?: boolean;
     conflictDiffs?: CommandConflictDiff[];
+    refusal?: string;
   } = {},
 ): Promise<void> {
   const reader = ctx.state.reader;
@@ -1416,6 +1474,31 @@ export async function renderReader(
     bodyEl.innerHTML = `<div class="wf-alert wf-alert-danger">${safe(errorText(err))}。请核对项目、编号与连接，或返回列表。</div>`;
     bodyEl.append(createButton("重新加载", () => void renderReader(ctx, { forceRefresh: true })));
     return;
+  }
+
+  const readOperations = async () => {
+    const timeout = AbortSignal.any([signal, AbortSignal.timeout(4000)]);
+    const ledger = await ctx.api.operations(project, timeout).catch(() => null);
+    let recovered: WriteIntent | undefined;
+    if (current() && ledger) {
+      const slot = intentSlot(ledger.accessContext, project, iid);
+      recovered = await slot.load();
+      if (recovered && ledger.operations.some(op => op.clientRequestId === recovered?.clientRequestId)) {
+        await slot.clear(recovered.clientRequestId);
+      }
+    }
+    return { ledger, recovered };
+  };
+  let prepared: Awaited<ReturnType<typeof readOperations>> | undefined;
+  if (!entering && document.activeElement?.id === "newCommentBody" &&
+      (reader.tab === "actions" || reader.tab === "comments")) {
+    try {
+      prepared = await readOperations();
+    } catch {
+      if (current()) byId("readerStatus").textContent = "暂存读取失败，请保留输入并重试。";
+      return;
+    }
+    if (!current()) return;
   }
 
   // A backfill response can arrive before the browser dispatches the last scroll event.
@@ -1852,29 +1935,33 @@ export async function renderReader(
   const loadOperations = async () => {
     if (!current()) return;
     form.textContent = "正在核对操作记录，暂时无法写入…";
-    const timeout = AbortSignal.any([signal, AbortSignal.timeout(4000)]);
-    const ledger = await ctx.api.operations(project, timeout).catch(() => null);
-    if (!current()) return;
-    if (ctx.data) ctx.data.operations = ledger?.operations;
-    let recovered: WriteIntent | undefined;
-    if (ledger) {
-      const slot = intentSlot(ledger.accessContext, project, iid);
-      try {
-        recovered = await slot.load();
-        if (recovered && ledger.operations.some(op => op.clientRequestId === recovered?.clientRequestId)) {
-          await slot.clear(recovered.clientRequestId);
-        }
-      } catch {
-        form.textContent = "无法读取本机暂存。请检查浏览器存储权限，未发送新请求。";
-        form.append(createButton("重试核对操作记录", () => void loadOperations()));
-        return;
-      }
+    let result;
+    try {
+      result = prepared ?? await readOperations();
+      prepared = undefined;
+    } catch {
+      if (!current()) return;
+      form.textContent = "无法读取本机暂存。请检查浏览器存储权限，未发送新请求。";
+      form.append(createButton("重试核对操作记录", () => void loadOperations()));
+      return;
     }
     if (!current()) return;
+    const { ledger, recovered } = result;
+    if (ctx.data) ctx.data.operations = ledger?.operations;
     form.replaceChildren(buildWritebackSection(ctx, data, ledger, recovered));
+    if (options.refusal) {
+      byId("readerStatus").textContent = options.refusal + (recovered ? " 上次请求仍在暂存，请先核对。" : "");
+    }
+    if (activeEl instanceof HTMLTextAreaElement && activeEl.id === "newCommentBody" &&
+        document.activeElement === document.body && !form.hidden) {
+      const input = form.querySelector<HTMLTextAreaElement>("#newCommentBody");
+      if (input && input.value === activeEl.value) {
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(activeEl.selectionStart, activeEl.selectionEnd, activeEl.selectionDirection);
+      }
+    }
     if (!ledger) form.append(createButton("重试核对操作记录", () => void loadOperations()));
   };
-  void loadOperations();
 
   // 属性侧栏（桌面宽屏右侧单列，窄屏/760px 半屏自动折叠为 <details class="p-meta-disclosure">「属性」）
   const asideDetails = document.createElement("details");
@@ -1923,6 +2010,7 @@ export async function renderReader(
   if (reader.tab === "body" && !rsStrip.isConnected) asideContent.prepend(rsStrip);
   layoutGrid.append(mainCol, asideDetails);
   bodyEl.append(layoutGrid);
+  void loadOperations();
   if (reader.tab === "body") trackPosition(reader);
   else if (options.autoSelectInitialGroup) restoreReaderTop(reader, reader.scrollTop);
   if (!options.autoSelectInitialGroup) {

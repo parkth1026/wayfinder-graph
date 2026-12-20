@@ -54,7 +54,8 @@ jobs:
         run: |
           $zipPath = (Resolve-Path dist-release/wayfinder-graph-windows-x64.zip).Path
           $env:GRAPH_RELEASE_ZIP = $zipPath
-          node --test release/verify-windows.mjs
+          node --test --test-concurrency=1 release/verify-windows.mjs acceptance/hub-stop.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $hash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  wayfinder-graph-windows-x64.zip" | Set-Content -NoNewline -Encoding utf8 dist-release/SHA256SUMS.txt
           Add-Content -Encoding utf8 dist-release/SHA256SUMS.txt ""

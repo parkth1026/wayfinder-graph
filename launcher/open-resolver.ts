@@ -15,6 +15,8 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { PRODUCT_VERSION } from "../server/lib/product.ts";
+import { prepareLegacyHub } from "./legacy-hub.ts";
+import { matchesHubRoot } from "../server/lib/data-dir-owner.ts";
 import { identitiesDirPath, readHubRuntime, readRegistry, runtimeDirPath } from "../server/lib/registry.ts";
 import { pidAlive } from "../server/lib/runtime.ts";
 import type {
@@ -309,6 +311,7 @@ async function ownedHub(dataRoot: string): Promise<number | null> {
   const record = readHubRuntime(dataRoot);
   if (!record || !record.port || !pidAlive(record.pid) || record.productVersion !== PRODUCT_VERSION) return null;
   if (record.phase && record.phase !== "ready") return null;
+  if (!await matchesHubRoot(dataRoot, record.pid, record.port)) return null;
   const health = await healthOf(record.port);
   if (!health || health.pid !== record.pid || health.port !== record.port || health.productVersion !== PRODUCT_VERSION)
     return null;
@@ -377,6 +380,7 @@ async function spawnHub(
 ): Promise<HubHandle> {
   const started = performance.now();
   progress("正在启动本机 Hub…");
+  await prepareLegacyHub(dataRoot);
   const entry = join(packageRoot, "hub", "hub.ts");
   const child = spawn(process.execPath, [entry, "--data-root", dataRoot, "--owned-only"], {
     detached: true,

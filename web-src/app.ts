@@ -3,7 +3,7 @@
 // 2) Billboard 具备纯函数派生自动展开（深度筛选展开命中祖先路径，清除筛选复位 status="open" 并恢复手动折叠态）；
 // 3) 点击 Issue 默认打开右侧预览（不篡改列表网址），点「完整页面」进入可复制刷新的 GitHub 风格独立完整页；
 // 4) 保持多窗口独立 sessionStorage、Hub 连接切换、SWR 项目发现、SSE 增量提醒、离线壳与脱敏诊断包全部工程契约。
-import { accessKey, createApi, connectionId, hubConnections, hubStart } from "./api.js";
+import { accessKey, basePath, createApi, connectionId, hubConnections, hubStart, isAuthFailure } from "./api.js";
 import {
   PAGE,
   actionLabels,
@@ -22,9 +22,11 @@ import { wireQuickActions } from "./shell.js";
 import { Workroom, type Repository } from "./workroom.js";
 import { connectEvents, disconnectEvents } from "./events.js";
 import type { RevisionEvent } from "./events.js";
-import { billboard as listView } from "./billboard.js";
+import { billboard as listView, renderBillboard } from "./billboard.js";
 import { graph as graphView } from "./graph.js";
 import {
+  clearCommentEdits,
+  hasCommentEdits,
   openReader,
   popOrCloseReader,
   renderReader,
@@ -32,6 +34,8 @@ import {
   returnToWorkspaceFromReader,
   syncReaderDialogPresentation,
   upgradePreviewToFullPage,
+  watchWorkspaceIntent,
+  workspaceIntent,
 } from "./reader.js";
 import {
   asElement,
@@ -323,7 +327,9 @@ function historyPush(leavingSnapshot: AppState | null, trigger?: string): void {
     if(state.section==="project") url.searchParams.set("view",state.view);
     if(state.section==="recent") url.searchParams.set("view","recent");
     state.routeQuery = url.search;
-    history.replaceState({ ...(leavingSnapshot ?? snapshotState()), trigger }, "");
+    const source = trigger && document.querySelector<HTMLElement>(`[data-history-trigger="${CSS.escape(trigger)}"]`);
+    const triggerTop = source ? source.getBoundingClientRect().top : undefined;
+    history.replaceState({ ...(leavingSnapshot ?? snapshotState()), trigger, triggerTop }, "");
     history.pushState(snapshotState(), "", url);
   } catch {}
   save();
@@ -331,9 +337,8 @@ function historyPush(leavingSnapshot: AppState | null, trigger?: string): void {
 
 function applyRoute(): void {
   const route = new URLSearchParams(location.search);
-  state.routeQuery = location.search;
-
   if (route.get("dataset") === "live") {
+    state.routeQuery = location.search;
     handleLegacyLive(route);
     return;
   }
@@ -355,13 +360,13 @@ function applyRoute(): void {
       const url = new URL(location.href);
       url.searchParams.set("project", String(project.id));
       history.replaceState(history.state, "", url);
-      state.routeQuery = url.search;
     }
   } else if (state.projectId == null && ctx.projects.length) {
     // 单项目后端默认直接打开唯一项目，减少无谓空白点击
     resetForProject(ctx.projects[0].id);
   }
 
+  state.routeQuery = location.search;
   const explicitView = route.get("view");
   const sort = route.get("sort");
   const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
@@ -449,10 +454,6 @@ function targetFocus(t: JoinTarget): HTMLElement {
   return box;
 }
 
-function isAuthFailure(e: ContextError): boolean {
-  return e.status === 401 || ["AUTH_EXPIRED", "AUTH_REQUIRED", "AUTH_GENERATION_CHANGED", "IDENTITY_CHANGED"].includes(e.code);
-}
-
 function openJoinDialog(t: JoinTarget): void {
   const dialog = byId<HTMLDialogElement>("joinDialog");
   const account = ctx.backendInfo?.identity?.username ?? ctx.backendInfo?.identityUsername ?? "?";
@@ -512,6 +513,7 @@ async function confirmJoin(): Promise<void> {
     const e = normalizeError(error);
     if (isAuthFailure(e) || isAccessDenied(e)) {
       byId<HTMLDialogElement>("joinDialog").close("confirm");
+      if (isAuthFailure(e)) revokeProject(e);
       renderJoinProblem(t, isAuthFailure(e) ? "auth" : "deny");
       return;
     }
@@ -527,7 +529,7 @@ async function confirmJoin(): Promise<void> {
   byId<HTMLDialogElement>("joinDialog").close("confirm");
   joinTarget = null;
   await loadProjects();
-  await openJoinedProject(projectId, t);
+  if (!ctx.networkError && !ctx.authError) await openJoinedProject(projectId, t);
 }
 
 async function openJoinedProject(projectId: ProjectRef, t: JoinTarget): Promise<void> {
@@ -781,7 +783,7 @@ function filterKey(filters = state.filters): string {
   return JSON.stringify([accessKey(ctx.backendInfo?.accessContext), state.projectId, buildSharedFilterParams(state, filters)]);
 }
 
-async function refreshData(reason: "refresh" | "navigate" | "restore" = "refresh"): Promise<void> {
+async function refreshData(reason: "refresh" | "navigate" | "restore" = "refresh", historyReturn = false): Promise<void> {
   if (!state.projectId && !state.allProjects) {
     renderNoProject();
     return;
@@ -789,6 +791,8 @@ async function refreshData(reason: "refresh" | "navigate" | "restore" = "refresh
   const projectId = state.projectId;
   invalidateQuery();
   const myEpoch = ctx.epoch;
+  const intent = workspaceIntent;
+  const savedTop = state.scroll[scrollKey()];
   queryController = new AbortController();
   const { signal } = queryController;
 
@@ -866,8 +870,13 @@ async function refreshData(reason: "refresh" | "navigate" | "restore" = "refresh
       clearListActions();
       graphView.render(ctx, starMap!.data);
     } else if (billboard) {
-      listView.render(billboardHost, billboard.data);
       if (billboard !== reusable?.billboard) cacheOfflineBillboard(billboard.data);
+      await renderBillboard(billboardHost, billboard.data, false);
+      if (myEpoch !== ctx.epoch || projectId !== state.projectId || state.view !== "billboard" ||
+          queryKey !== filterKey()) return;
+      if ((!historyReturn || state.reader) && intent === workspaceIntent && typeof savedTop === "number") {
+        byId("mainContent").scrollTop = savedTop;
+      }
     }
 
     focusResult();
@@ -1065,7 +1074,7 @@ function render(): void {
   const identity = byId<HTMLSpanElement>("identity");
   identity.classList.remove("auth-error");
   if (ctx.networkError) {
-    identity.textContent = "本机后端未运行";
+    identity.textContent = navigator.onLine ? "连接未确认" : "浏览器已离线";
     identity.classList.add("auth-error");
   } else if (ctx.authError) {
     identity.textContent = `${labelPlatform(ctx.backendInfo)} · ${ctx.backendInfo?.source?.host ?? ""} · 认证不可用（${ctx.authError.code}）`;
@@ -1342,8 +1351,8 @@ function armSync(): void {
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
-    if (ctx.networkError) void retryBackend();
-    armSync();
+    if (ctx.networkError?.code === "NETWORK" && navigator.onLine) void retryBackend();
+    if (shellState === "ready") armSync();
   } else {
     disconnectEvents();
   }
@@ -1432,21 +1441,22 @@ function applyDetectedChanges(changes: NonNullable<AppContext["pendingChanges"]>
 }
 
 function isAccessDenied(e: ContextError): boolean {
-  return e.status === 401 || e.status === 403 || e.status === 404 ||
-    ["PROJECT_NOT_MEMBER", "PROJECT_UNAVAILABLE", "PERMISSION_DENIED", "ISSUE_ACCESS_DENIED",
-      "AUTH_EXPIRED", "AUTH_REQUIRED", "IDENTITY_CHANGED"].includes(e.code);
+  return isAuthFailure(e) || e.status === 403 || e.status === 404 ||
+    ["PROJECT_NOT_MEMBER", "PROJECT_UNAVAILABLE", "PERMISSION_DENIED", "ISSUE_ACCESS_DENIED"].includes(e.code);
 }
 
 function revokeProject(error: ContextError, publish = true): void {
+  if (ctx.offlineSnapshot) setShell("pending");
   work.clear(true);
   const project = currentProject();
-  if (!project) return;
-  const identityRevoked = error.status === 401 ||
-    ["AUTH_EXPIRED", "AUTH_REQUIRED", "IDENTITY_CHANGED", "AUTH_GENERATION_CHANGED"].includes(error.code);
+  const identityRevoked = isAuthFailure(error);
+  if (!project && !identityRevoked) return;
   if (ctx.backendInfo) {
-    void clearWriteIntents(ctx.backendInfo.accessContext, identityRevoked ? undefined : project.id).catch(() => {});
+    void clearWriteIntents(ctx.backendInfo.accessContext, identityRevoked ? undefined : project?.id).catch(() => {});
   }
-  project.membership = false;
+  if (identityRevoked) {
+    for (const record of ctx.projects) record.membership = false;
+  } else if (project) project.membership = false;
   if (publish) {
     if (identityRevoked) {
       try {
@@ -1454,7 +1464,7 @@ function revokeProject(error: ContextError, publish = true): void {
           localStorage.removeItem(OFFLINE_KEY);
         }
       } catch {}
-    } else {
+    } else if (project) {
       writeOffline(cache => {
         const revoked = cache.projects.find(p => String(p.id) === String(project.id));
         if (revoked) revoked.membership = false;
@@ -1462,7 +1472,7 @@ function revokeProject(error: ContextError, publish = true): void {
       });
     }
   }
-  resetForProject(project.id, identityRevoked ? "identity" : "project");
+  resetForProject(project?.id ?? null, identityRevoked ? "identity" : "project");
   persistHistorySnapshot();
   save();
   render();
@@ -1485,6 +1495,7 @@ async function syncNow(reason: string, initial = false): Promise<void> {
     applyDetectedChanges(result.changes);
     if (!initial && !ctx.data && state.projectId != null) void refreshData();
   } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") return;
     const e = normalizeError(error);
     if (projectEpoch !== ctx.projectEpoch || projectId !== state.projectId) return;
     if (isAccessDenied(e)) return revokeProject(e);
@@ -1639,11 +1650,12 @@ function navigate(view: CanonicalView, id?: number, trigger?: string): void {
   void refreshData("navigate");
 }
 
-let leaveCreateForm: (revoked?: "project" | "identity") => void;
+let createForm: ReturnType<typeof wireCreate>;
 
 function resetForProject(projectId: ProjectRef | null, revoked?: "project" | "identity"): void {
   work.clear(!!revoked);
-  leaveCreateForm(revoked);
+  createForm.leave(revoked);
+  if (revoked) clearCommentEdits(revoked === "identity" ? undefined : String(projectId));
   clearListActions();
   ctx.projectEpoch += 1;
   invalidateQuery();
@@ -1915,9 +1927,10 @@ async function addAndSelectProject(address: string, feedback: HTMLElement): Prom
   try {
     const added = await api.addProject(address);
     await loadProjects();
-    if (current()) await switchProject(added.project.id);
+    if (current() && !ctx.networkError && !ctx.authError) await switchProject(added.project.id);
   } catch (error) {
-    if (current()) feedback.textContent = errorText(error);
+    if (current() && isAuthFailure(normalizeError(error))) revokeProject(normalizeError(error));
+    else if (current()) feedback.textContent = errorText(error);
   }
 }
 
@@ -1980,7 +1993,11 @@ function hubConnectionCard(connection: HubConnectionCard): HTMLElement {
       status.textContent = "正在连接…";
       try {
         const result = await hubStart(connection.connectionId);
-        if (card.isConnected && card.closest("dialog[open]")) location.assign(result.entry);
+        if (card.isConnected && card.closest("dialog[open]")) {
+          location.assign(result.entry);
+          status.textContent = "";
+          action.disabled = false;
+        }
       } catch (error) {
         status.textContent = errorText(error) + "。请重新打开连接列表。";
         action.disabled = false;
@@ -2064,18 +2081,26 @@ function mountScaleOptions(): void {
 
 // ── 事件接线 ──
 function wireEvents(): void {
+  watchWorkspaceIntent();
+  window.addEventListener("beforeunload", event => {
+    if (!hasCommentEdits() && !createForm.hasInput()) return;
+    event.preventDefault();
+    event.returnValue = true;
+  });
   window.addEventListener("storage", event => {
-    if (event.key !== OFFLINE_KEY || !ctx.backendInfo || !currentProject()?.membership) return;
+    if (!ctx.backendInfo || (event.key !== OFFLINE_KEY &&
+        !(ctx.offlineSnapshot && event.key === null && event.storageArea === localStorage))) return;
     const cache = readOffline();
-    if (cache && positionKey(cache.backendInfo) === positionKey(ctx.backendInfo) &&
-        cache.projects.some(p => String(p.id) === String(state.projectId) && p.membership)) return;
-    revokeProject({
-      code: "IDENTITY_CHANGED", message: "项目或授权已变化，请重新加载页面核对身份。", retryable: false,
-    }, false);
+    if (!cache || positionKey(cache.backendInfo) !== positionKey(ctx.backendInfo)) {
+      revokeProject({ code: "IDENTITY_CHANGED", message: "授权已变化，请重新加载页面核对身份。", retryable: false }, false);
+      return;
+    }
+    invalidateMissingProjects(cache.projects);
   });
   window.addEventListener("offline", renderUpdates);
   window.addEventListener("online", () => {
-    if (ctx.offlineSnapshot) return;
+    if (ctx.networkError?.code === "NETWORK") { void retryBackend(true); return; }
+    if (shellState !== "ready") return;
     renderUpdates();
     if (state.projectId != null && !ctx.backendDropped) void syncNow("manual");
   });
@@ -2243,7 +2268,7 @@ function wireEvents(): void {
   byId("readerScroll").addEventListener("scroll",rememberReader,{passive:true});
   window.addEventListener("scroll",rememberReader,{passive:true});
 
-  leaveCreateForm = wireCreate(ctx, openRepositoryDialog, currentProject);
+  createForm = wireCreate(ctx, openRepositoryDialog, currentProject);
 
   byId<HTMLButtonElement>("filtersButton").onclick = openFilters;
   byId<HTMLButtonElement>("applyFilters").onclick = () => {
@@ -2287,6 +2312,7 @@ function wireEvents(): void {
   byId<HTMLButtonElement>("syncButton").onclick = () => void syncNow("manual");
 
   window.addEventListener("popstate", (event) => {
+    if (shellState !== "ready") return;
     const rawState: unknown = event.state;
     let trigger: string | undefined;
     resetForProject(null);
@@ -2302,24 +2328,36 @@ function wireEvents(): void {
     ) {
       trigger = typeof rawState.trigger === "string" ? rawState.trigger : undefined;
       state = restoreWorkspace(rawState);
+      state.projectId = currentProject()?.id ?? null;
     } else {
       applyRoute();
     }
     render();
     save();
-    const epoch = ctx.projectEpoch;
-    const previous = document.activeElement;
-    void refreshData("restore").then(() => {
-      const active = document.activeElement;
-      const focusMovedByUser =
-        active != null && active !== previous && active !== document.body && Boolean(previous?.isConnected);
-      if (epoch !== ctx.projectEpoch || state.reader || focusMovedByUser) return;
-      ctx.view.restoreFocus(byId("mainContent"), { kind: "history", iid: state.selected, trigger });
+    const intent = workspaceIntent;
+    const { projectId, view, section } = state;
+    const savedTop = state.scroll[scrollKey()];
+    const key = filterKey();
+    const pending = refreshData("restore", true);
+    const { epoch, projectEpoch } = ctx;
+    void pending.then(() => {
+      if (epoch !== ctx.epoch || projectEpoch !== ctx.projectEpoch || state.reader ||
+          intent !== workspaceIntent || projectId !== state.projectId || view !== state.view ||
+          section !== state.section || key !== filterKey()) return;
+      const root = byId("mainContent");
+      if (view === "billboard" && ctx.data?.billboard) {
+        const source = trigger && document.querySelector<HTMLElement>(`[data-history-trigger="${CSS.escape(trigger)}"]`);
+        if (source && root.contains(source) && isPlainObject(rawState) && typeof rawState.triggerTop === "number") {
+          root.scrollTop += source.getBoundingClientRect().top - rawState.triggerTop;
+        } else if (typeof savedTop === "number") root.scrollTop = savedTop;
+      }
+      ctx.view.restoreFocus(root, { kind: "history", iid: state.selected, trigger });
     });
     armSync();
   });
 
   window.addEventListener("pagehide", () => {
+    invalidateQuery();
     if (state.reader?.mode === "full") state.reader.scrollTop = window.scrollY;
     rememberPosition();
   });
@@ -2448,6 +2486,19 @@ function cacheOfflineBillboard(data: BillboardQueryData): void {
   });
 }
 
+async function hubConnectionReady(id: string): Promise<boolean> {
+  try {
+    const response = await fetch(`/api/hub/connections/${encodeURIComponent(id)}/status`, {
+      cache: "no-store", signal: AbortSignal.timeout(2500),
+    });
+    if (!response.ok) return false;
+    const result = await response.json();
+    return result.connectionId === id && result.status === "ready" && result.identityVerified === true;
+  } catch {
+    return false;
+  }
+}
+
 async function loadBackendInfo(): Promise<void> {
   try {
     ctx.networkError = null;
@@ -2466,20 +2517,52 @@ async function loadBackendInfo(): Promise<void> {
   }
 }
 
+function invalidateMissingProjects(projects: ProjectRecord[]): void {
+  const current = currentProject();
+  for (const project of ctx.projects) {
+    if (!project.membership || projects.some(p => p.membership && String(p.id) === String(project.id) &&
+        p.path === project.path)) continue;
+    if (project === current) {
+      revokeProject({ code: "PROJECT_NOT_MEMBER", message: "项目访问权限已变化，请重新核对。", retryable: false }, false);
+    } else {
+      project.membership = false;
+      clearCommentEdits(String(project.id));
+      createForm.forgetProject(project.id);
+      if (ctx.backendInfo) void clearWriteIntents(ctx.backendInfo.accessContext, project.id).catch(() => {});
+    }
+  }
+}
+
 async function loadProjects(): Promise<void> {
+  const epoch = ctx.projectEpoch;
   try {
     const list = await api.projects();
+    if (ctx.projectEpoch !== epoch) return;
+    if (ctx.networkError) hideBootBar();
+    ctx.networkError = null;
+    invalidateMissingProjects(list.projects);
     ctx.projects = list.projects;
     writeOffline((cache) => {
-      cache.projects = list.projects;
       for (const id of Object.keys(cache.billboards)) {
-        if (!list.projects.some(p => String(p.id) === id && p.membership)) delete cache.billboards[id];
+        const prior = cache.projects.find(p => String(p.id) === id);
+        if (!list.projects.some(p => String(p.id) === id && p.membership && p.path === prior?.path)) {
+          delete cache.billboards[id];
+        }
       }
+      cache.projects = list.projects;
     });
   } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") return;
+    if (ctx.projectEpoch !== epoch) return;
     const e = normalizeError(error);
-    if (e.code === "NETWORK") ctx.networkError = e;
-    else ctx.authError = e;
+    if (e.code === "NETWORK") {
+      ctx.networkError = e;
+      renderBootBar("fail", 0);
+      if (navigator.onLine) void retryBackend();
+    } else {
+      ctx.authError = e;
+      if (isAuthFailure(e)) revokeProject(e);
+    }
   }
 }
 
@@ -2489,18 +2572,33 @@ function hideBootBar(): void {
   bar.dataset.kind = "";
 }
 
-function renderBootBar(kind: "connecting" | "timeout" | "fail", elapsedMs: number): void {
+function renderBootBar(kind: "connecting" | "timeout" | "fail", elapsedMs: number, starting = false): void {
   const bar = byId<HTMLElement>("bootBar");
   bar.classList.remove("hidden", "error");
   bar.dataset.kind = kind;
   if (kind === "connecting") {
     bar.textContent = `正在连接本机后端…（${(elapsedMs / 1000).toFixed(1)}s）`;
   } else if (kind === "timeout") {
-    bar.textContent = `本机后端仍在启动中…（已等待 ${(elapsedMs / 1000).toFixed(1)}s）`;
+    const label = starting ? "本机服务启动中，正在核对身份" : "仍在等待本机服务响应";
+    bar.textContent = `${label}…（已等待 ${(elapsedMs / 1000).toFixed(1)}s）`;
   } else {
     bar.classList.add("error");
-    bar.textContent = "本机服务未响应。请启动 WayfinderGraph.cmd，或运行 WayfinderGraph.cmd --diagnose 生成诊断包。";
+    const error = ctx.networkError;
+    bar.textContent = error && error.code !== "NETWORK" ? errorText(error)
+      : !navigator.onLine ? "浏览器已离线。恢复网络后将重新连接。"
+      : "本机服务未响应。请检查 logs 目录，或运行 WayfinderGraph.cmd --diagnose 生成诊断包。";
     bar.append(createButton("重新连接", () => location.reload(), "small"));
+  }
+}
+
+let shellState: "pending" | "snapshot" | "ready" = "pending";
+
+function setShell(next: typeof shellState): void {
+  shellState = next;
+  for (const id of ["worknav", "workhead", "projectFilters", "footer"]) {
+    const control = byId(id);
+    control.style.visibility = next === "pending" ? "hidden" : "";
+    control.inert = next !== "ready";
   }
 }
 
@@ -2512,11 +2610,12 @@ function renderOfflineSnapshot(): boolean {
   } catch { return false; }
   const projectId = new URLSearchParams(location.search).get("project") ??
     (state.projectId != null ? String(state.projectId) : null);
-  const cached = cache && projectId ? cache.billboards[projectId] : undefined;
-  if (!cache || !cached || !cache.projects.some(p => String(p.id) === projectId && p.membership) ||
+  const record = cache.projects.find(p => p.membership && (String(p.id) === projectId || p.path === projectId));
+  const cached = record ? cache.billboards[String(record.id)] : undefined;
+  if (!record || !cached ||
       !cache.backendInfo.identityId ||
       cache.backendInfo.auth.status !== "ready") return false;
-  state.projectId = projectId;
+  state.projectId = record.id;
   ctx.backendInfo = cache.backendInfo;
   ctx.projects = cache.projects;
   ctx.offlineSnapshot = true;
@@ -2526,10 +2625,7 @@ function renderOfflineSnapshot(): boolean {
   render();
   listView.render(billboardHost, cached.data);
   // Only the unfiltered open list is cached. No network-backed action can target a stale identity.
-  byId<HTMLElement>("projectFilters").inert = true;
-  byId<HTMLElement>("workhead").inert = true;
-  byId<HTMLElement>("worknav").inert = true;
-  byId<HTMLElement>("footer").inert = true;
+  setShell("snapshot");
   byId<HTMLButtonElement>("syncButton").disabled = true;
   byId<HTMLElement>("mainContent").inert = true;
   byId<HTMLButtonElement>("newIssueButton").disabled = true;
@@ -2538,14 +2634,39 @@ function renderOfflineSnapshot(): boolean {
   return true;
 }
 
-async function retryBackend(): Promise<void> {
+let recoverySequence = 0;
+async function retryBackend(immediate = false): Promise<void> {
+  const sequence = ++recoverySequence;
   for (let attempt = 0; attempt < 40; attempt += 1) {
-    await new Promise((r) => setTimeout(r, 2000));
+    if (!immediate || attempt) await new Promise((r) => setTimeout(r, 2000));
+    if (sequence !== recoverySequence) return;
     try {
-      await api.backend();
-      location.reload();
+      const info = await api.backend();
+      if (sequence !== recoverySequence || !ctx.networkError) return;
+      if (ctx.backendInfo && positionKey(info) !== positionKey(ctx.backendInfo)) {
+        revokeProject({ code: "IDENTITY_CHANGED", message: "授权已变化，请重新加载页面。", retryable: false });
+      }
+      if (!info.auth.error) {
+        const list = await api.projects();
+        if (sequence !== recoverySequence || !ctx.networkError) return;
+        invalidateMissingProjects(list.projects);
+      }
+      if (!hasCommentEdits() && !createForm.hasInput()) location.reload();
+      else {
+        const bar = byId("bootBar");
+        bar.classList.remove("hidden", "error");
+        bar.textContent = "连接已恢复。请保留未保存的输入，再重新加载页面。";
+        bar.append(createButton("重新加载", () => location.reload(), "small"));
+      }
       return;
-    } catch {}
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      if (sequence !== recoverySequence || !ctx.networkError) return;
+      ctx.networkError = normalizeError(error);
+      if (isAuthFailure(ctx.networkError)) revokeProject(ctx.networkError);
+      renderBootBar("fail", 0);
+      if (ctx.networkError.code !== "NETWORK" || !navigator.onLine) return;
+    }
   }
 }
 
@@ -2560,7 +2681,7 @@ function watchHub(): void {
       const response = await fetch("/api/hub/health", { cache: "no-store", signal: AbortSignal.timeout(2500) });
       banner.classList.toggle("hidden", response.ok);
     } catch {
-      banner.classList.remove("hidden");
+      banner.classList.toggle("hidden", !navigator.onLine);
     }
     setTimeout(check, 5000);
   }
@@ -2568,13 +2689,12 @@ function watchHub(): void {
 }
 
 async function boot(): Promise<void> {
+  setShell("pending");
   work.renderNavigation();
   ctx.dom.mainContent = byId<HTMLElement>("mainContent");
   byId("resultSummary").setAttribute("role", "status");
   wireEvents();
-  wireQuickActions();
   wireJoinDialog();
-  if (connectionId) watchHub();
 
   const bootStarted = Date.now();
   let answered = false;
@@ -2582,27 +2702,51 @@ async function boot(): Promise<void> {
   const earlyTimer = setTimeout(() => {
     if (!answered && !snapshotShown) snapshotShown = renderOfflineSnapshot();
   }, 300);
+  let starting = false;
+  const healthTimer = setTimeout(async () => {
+    try {
+      const health = await fetch(basePath + "api/health", { cache: "no-store", signal: AbortSignal.timeout(2000) });
+      starting = health.ok && (await health.json()).identityVerified === false;
+    } catch {}
+  }, BOOT_BUDGET_MS);
   const ticker = setInterval(() => {
     if (answered) return;
     const elapsed = Date.now() - bootStarted;
-    renderBootBar(elapsed > BOOT_BUDGET_MS ? "timeout" : "connecting", elapsed);
+    renderBootBar(elapsed >= BOOT_BUDGET_MS ? "timeout" : "connecting", elapsed, starting);
   }, 250);
 
   const stopWaiting = () => {
     answered = true;
     clearTimeout(earlyTimer);
+    clearTimeout(healthTimer);
     clearInterval(ticker);
   };
 
+  let checkedHub = false;
   for (;;) {
     await loadBackendInfo();
+    if (!checkedHub && connectionId && ctx.networkError?.status === 502 &&
+        ctx.networkError.code === "BACKEND_UNREACHABLE" && ctx.networkError.retryable === true) {
+      checkedHub = true;
+      if (await hubConnectionReady(connectionId)) await loadBackendInfo();
+    }
     if (!ctx.networkError) break;
     const elapsed = Date.now() - bootStarted;
-    if (elapsed >= BOOT_GIVE_UP_MS) {
+    const network = ctx.networkError.code === "NETWORK";
+    if (!network || !navigator.onLine || elapsed >= BOOT_GIVE_UP_MS) {
+      if (network && !snapshotShown) snapshotShown = renderOfflineSnapshot();
+      if (!network && snapshotShown) {
+        setShell("pending");
+        if (isAccessDenied(ctx.networkError)) revokeProject(ctx.networkError);
+        byId("mainContent").replaceChildren();
+        byId("updateBar").replaceChildren();
+        delete document.body.dataset.offlineSnapshot;
+        snapshotShown = false;
+      }
       stopWaiting();
       renderBootBar("fail", elapsed);
-      if (!snapshotShown && ctx.networkError) renderErrorState(ctx.networkError);
-      void retryBackend();
+      if (!snapshotShown && !network) renderErrorState(ctx.networkError);
+      if (network && navigator.onLine) void retryBackend();
       return;
     }
     await new Promise((r) => setTimeout(r, 400));
@@ -2610,13 +2754,10 @@ async function boot(): Promise<void> {
 
   stopWaiting();
   if (snapshotShown) {
+    setShell("pending");
     ctx.offlineSnapshot = false;
     delete document.body.dataset.offlineSnapshot;
     clearListActions();
-    byId<HTMLElement>("projectFilters").inert = false;
-    byId<HTMLElement>("workhead").inert = false;
-    byId<HTMLElement>("worknav").inert = false;
-    byId<HTMLElement>("footer").inert = false;
     byId<HTMLButtonElement>("syncButton").disabled = false;
     byId<HTMLElement>("mainContent").inert = false;
     byId<HTMLElement>("mainContent").replaceChildren();
@@ -2633,7 +2774,12 @@ async function boot(): Promise<void> {
   restoreState();
   state.accessKey = positionKey(ctx.backendInfo);
   await loadProjects();
-  if (state.projectId != null && !findProjectByRef(state.projectId)) resetForProject(null);
+  if (ctx.networkError) return;
+  if (state.projectId != null) {
+    const project = currentProject();
+    if (project) state.projectId = project.id;
+    else resetForProject(null);
+  }
   applyRoute();
 
   try {
@@ -2641,11 +2787,10 @@ async function boot(): Promise<void> {
   } catch {}
 
   render();
+  setShell("ready");
+  if (connectionId) watchHub();
+  wireQuickActions();
 
-  if (ctx.networkError) {
-    renderErrorState(ctx.networkError);
-    return;
-  }
   if (ctx.authError) {
     renderErrorState(ctx.authError);
     return;

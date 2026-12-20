@@ -70,7 +70,7 @@ async function visit(t, name, { project = 1001, route = "", width = 760, hub = f
     }
   });
   page.setDefaultTimeout(3500);
-  await page.goto(hub ? workspace.ghEntry : origin + "/?project=" + project + route,
+  await page.goto(hub ? (project === 2390 ? workspace.glEntry : workspace.ghEntry) : origin + "/?project=" + project + route,
     { waitUntil: "domcontentloaded" });
   return page;
 }
@@ -286,6 +286,45 @@ test("V5 13, 30: keyboard opens the matching issue, Escape retains the query", a
   assert.equal(await search(page).inputValue(), "#141");
   await search(page).fill("#131");
   await button(page, /^#131 .*已关闭/).waitFor();
+});
+
+for (const [project, width, control, other] of [
+  [1001, 1440, "管理仓库范围", "gitlab"],
+  [2390, 375, "工作空间导航", "github"],
+]) test("V5 36: first navigation survives startup at " + width, async t => {
+  const foreign = project === 1001 ? workspace.glEntry : workspace.ghEntry;
+  const requests = [];
+  const page = await visit(t, "first-navigation-" + width, {
+    project, width, hub: true,
+    onRequest(request) {
+      if (request.url().startsWith(foreign)) requests.push(request.url());
+    },
+  });
+  await button(page, control).click();
+  const join = button(page, new RegExp("^加入 " + other, "i"));
+  await join.waitFor();
+  await page.getByRole("heading", { name: "工作概览", includeHidden: true }).waitFor({ state: "attached" });
+  assert.ok(await join.isVisible());
+  assert.deepEqual(requests, []);
+
+  const gate = Promise.withResolvers();
+  await page.route("**/api/projects", async route => {
+    await gate.promise;
+    await route.fallback();
+  });
+  try {
+    const pending = page.waitForRequest("**/api/projects");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await pending;
+    assert.equal(await button(page, control).isVisible(), false);
+    assert.equal(await search(page).isVisible(), false);
+    assert.equal(await button(page, "星图").isVisible(), false);
+  } finally {
+    gate.resolve();
+  }
+  await button(page, control).click();
+  await join.waitFor();
+  assert.deepEqual(requests, []);
 });
 
 test("V5 36: Hub requires explicit selection before exposing a second account's matches", async t => {

@@ -23,7 +23,7 @@ function* visibleRows(data, state) {
             stack.push(node.childIids.values());
     }
 }
-function mountBillboardRows(root, ctx, data) {
+async function mountBillboardRows(root, ctx, data) {
     const { state } = ctx;
     const mounted = new Map();
     const list = document.createElement("div");
@@ -104,8 +104,9 @@ function mountBillboardRows(root, ctx, data) {
         more.hidden = end >= count;
         more.textContent = `加载更多 · 当前 ${start + 1}–${end} / ${count}`;
     }
-    draw();
     root.append(previous, list, more);
+    await draw();
+    return list;
 }
 export const billboard = {
     render: renderBillboard,
@@ -358,7 +359,7 @@ function renderOverview(ctx, data) {
         control.prepend(caption);
     }
 }
-function renderBillboard(ctx, data) {
+export async function renderBillboard(ctx, data, restore = true) {
     const { state } = ctx;
     const root = ctx.dom.mainContent;
     if (!root)
@@ -390,13 +391,10 @@ function renderBillboard(ctx, data) {
         root.append(empty);
         return;
     }
-    mountBillboardRows(root, ctx, data);
-    if (state.projectId != null) {
-        const savedTop = state.scroll[`${state.projectId}:${state.view}`];
-        if (typeof savedTop === "number") {
-            root.scrollTop = savedTop;
-        }
-    }
+    const savedTop = state.scroll[`${state.projectId}:${state.view}`];
+    const list = await mountBillboardRows(root, ctx, data);
+    if (restore && typeof savedTop === "number" && list.isConnected)
+        root.scrollTop = savedTop;
 }
 function buildBillboardRow(params) {
     const { ctx, node, visualDepth, hasChildren, expanded, data, refresh } = params;

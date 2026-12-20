@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { test } from "node:test";
 import { platformApi } from "../fixtures/index.mjs";
 import { launchBrowser } from "./lib/browser.mjs";
@@ -12,11 +12,16 @@ async function setup(t) {
   const datasets = platformApi.generateDatasets();
   const mock = await startMockGitLab(datasets);
   t.after(() => mock.stop());
-  const backend = await startBackend({
-    sourceBaseUrl: mock.baseUrl, token: "token-reviewer-fixed",
-    dataDir: mkdtempSync("data/tmp/selection-"), env: { ...process.env, WAYFINDER_REMOTE_WRITES: "0" },
+  const dataDir = mkdtempSync("data/tmp/selection-");
+  let backend;
+  t.after(async () => {
+    await backend?.stop();
+    rmSync(dataDir, { recursive: true });
   });
-  t.after(() => backend.stop());
+  backend = await startBackend({
+    sourceBaseUrl: mock.baseUrl, token: "token-reviewer-fixed",
+    dataDir, env: { ...process.env, WAYFINDER_REMOTE_WRITES: "0" },
+  });
   const alpha = await addAndSync(backend, mock, "team/alpha");
   const beta = await addAndSync(backend, mock, "team/beta");
   const browser = await launchBrowser();

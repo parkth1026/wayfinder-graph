@@ -1,6 +1,6 @@
 import { mountAnalysis } from "./graph-analysis.js";
 import { safe } from "./dom.js";
-import { arrangeStars, indexProject, rowConnector } from "./constellation.js";
+import { arrangeStars, indexProject } from "./constellation.js";
 const origin = {
     "native-sub-issues": "平台原生父子",
     "native-dependencies": "平台原生依赖",
@@ -33,18 +33,23 @@ function place(element, box) {
 }
 function drawEdges(edges, layout) {
     const { positions, path, routes } = layout;
+    const marker = path ? 'markerWidth="5" markerHeight="5"' : 'markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8"';
     const ns = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(ns, "svg");
     svg.setAttribute("class", "star-edges");
+    if (!path) {
+        svg.style.width = layout.w + "px";
+        svg.style.height = layout.h + "px";
+    }
     svg.innerHTML =
-        '<defs><marker id="starArrowBlocks" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#ff987f"/></marker></defs>';
+        '<defs><marker id="starArrowBlocks" viewBox="0 0 10 10" refX="10" refY="5" ' + marker + ' orient="auto"><path d="M0 0L10 5L0 10Z" fill="#ff987f"/></marker></defs>';
     const lines = new Map();
     const overpasses = document.createDocumentFragment();
     for (const edge of edges) {
         const a = positions.get(edge.from), b = positions.get(edge.to);
         if (!a || !b || a === b)
             continue;
-        const route = routes ? routes.get(edge) : rowConnector(a, b, layout.w);
+        const route = routes.get(edge);
         if (!route)
             continue;
         const line = document.createElementNS(ns, "path");
@@ -311,17 +316,31 @@ function renderProjectStarMap(ctx, data) {
         stage.append(caption);
     }
     const dense = mode === "issues" && positions.size > 20;
-    const busyPath = (layout.routes?.size ?? 0) > 20;
+    const busyPath = !!path && layout.routes.size > 20;
     let allEdges = !dense && !busyPath;
     let { svg, lines } = drawEdges([], layout);
     function refreshEdges(center = selected.iid) {
-        const visible = new Set();
-        const candidates = allEdges ? buttons.keys() : [center];
-        for (const id of candidates) {
-            for (const edge of incident.get(id) ?? []) {
-                if (buttons.has(edge.from) && buttons.has(edge.to))
-                    visible.add(edge);
+        let topRow = Infinity, bottomRow = -Infinity;
+        if (dense && allEdges) {
+            for (const id of buttons.keys()) {
+                const y = positions.get(id).y;
+                topRow = Math.min(topRow, y);
+                bottomRow = Math.max(bottomRow, y);
             }
+        }
+        const candidates = allEdges ? layout.routes.keys() : incident.get(center) ?? [];
+        const visible = [];
+        for (const edge of candidates) {
+            if (!allEdges && !layout.routes.has(edge))
+                continue;
+            if (path && (!buttons.has(edge.from) || !buttons.has(edge.to)))
+                continue;
+            if (dense && allEdges) {
+                const a = positions.get(edge.from), b = positions.get(edge.to);
+                if (Math.max(a.y, b.y) < topRow || Math.min(a.y, b.y) > bottomRow)
+                    continue;
+            }
+            visible.push(edge);
         }
         const next = drawEdges(visible, layout);
         for (const edge of incident.get(center) ?? [])
@@ -661,15 +680,27 @@ function renderProjectStarMap(ctx, data) {
         };
     }
     let camera = { ...(state.cameras[key] ?? fit()) };
+    function pageOffset(target) {
+        const clearance = 9 * camera.z;
+        for (const box of positions.values()) {
+            const top = target + (box.y - box.h / 2) * camera.z;
+            const bottom = top + box.h * camera.z;
+            if (top >= 0 && top < clearance)
+                target += clearance - top;
+            if (bottom <= height && bottom > height - clearance)
+                target -= bottom - (height - clearance);
+        }
+        return target;
+    }
+    let lastPage = 0, pageZoom = 0;
     function turn(direction) {
-        const remaining = height - layout.h * camera.z - 6;
         const step = Math.max(70, height - 92 * camera.z);
-        camera.y = Math.min(6, Math.max(remaining, camera.y - direction * step));
+        camera.y = Math.min(6, Math.max(lastPage, pageOffset(camera.y - direction * step)));
         apply(true);
     }
     const virtual = positions.size > 20;
     function updateNodes() {
-        const margin = 88;
+        const margin = dense ? 88 + height / (3 * camera.z) : 88;
         let changed = false;
         const top = -camera.y / camera.z - margin;
         const bottom = (height - camera.y) / camera.z + margin;
@@ -689,7 +720,7 @@ function renderProjectStarMap(ctx, data) {
                 changed = true;
             }
         }
-        if (changed)
+        if (changed && (allEdges || path))
             refreshEdges();
     }
     updateNodes();
@@ -703,8 +734,12 @@ function renderProjectStarMap(ctx, data) {
         sky.dataset.panX = String(camera.x);
         sky.dataset.panY = String(camera.y);
         if (dense) {
+            if (camera.z !== pageZoom) {
+                pageZoom = camera.z;
+                lastPage = pageOffset(height - layout.h * camera.z - 6);
+            }
             prev.disabled = camera.y >= 6;
-            next.disabled = camera.y + layout.h * camera.z <= height - 5;
+            next.disabled = camera.y <= lastPage + 1;
             const visible = [...buttons.keys()].filter(id => {
                 const box = positions.get(id);
                 const y = camera.y + camera.z * box.y;

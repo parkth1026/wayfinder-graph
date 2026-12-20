@@ -3,12 +3,13 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, lstatSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadIssueFixture } from "../../fixtures/index.mjs";
 import { Backend } from "../../server/lib/api.ts";
 import { fromFixtureDataset } from "../../server/domain/kernel.ts";
+import { matchesBackend, matchesHubRoot } from "../../server/lib/data-dir-owner.ts";
 import { pidAlive } from "../../server/lib/runtime.ts";
 import { seedStoreFromDomainInput } from "./review-workspace.mjs";
 import { startMockPlatformServer } from "./write-upstream.mjs";
@@ -283,33 +284,79 @@ async function waitDead(pid, ms = 5000) {
   return !pidAlive(pid);
 }
 
-/** 只停本数据根记录的 Hub 与连接（核对运行记录归属，不碰其他实例）。 */
+function plainDirectory(dir) {
+  try {
+    return lstatSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function cleanupRecord(path) {
+  try {
+    return lstatSync(path).isFile() ? readJson(path) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function stopBound(record, owns, hub = false) {
+  const { pid, port, exitedAt } = record ?? {};
+  if (exitedAt || pid === process.pid || !Number.isInteger(port) || port < 1 || port > 65535 || !pidAlive(pid)) return;
+  if (!(await owns().catch(() => false))) return;
+  const api = `http://127.0.0.1:${port}/api`;
+  const health = await fetch(api + (hub ? "/hub/health" : "/health"), {
+    redirect: "error", signal: AbortSignal.timeout(1500),
+  }).then(r => r.ok ? r.json() : null).catch(() => null);
+  if (health?.ok !== true || health.pid !== pid || (hub && health.port !== port)) return;
+  if (!pidAlive(pid) || !(await owns().catch(() => false))) return;
+  const response = await fetch(api + (hub ? "/hub/shutdown" : "/backend/shutdown"), {
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(hub ? 5000 : 3000),
+  }).catch(() => null);
+  if (response?.ok) await waitDead(pid);
+}
+
 export async function stopDataRoot(dataRoot) {
-  const hub = readJson(join(dataRoot, "runtime", "hub.json"));
-  if (hub?.pid && hub.pid !== process.pid && pidAlive(hub.pid)) {
-    const health = await fetch(`http://127.0.0.1:${hub.port}/api/hub/health`, { signal: AbortSignal.timeout(1500) })
-      .then((r) => r.json()).catch(() => null);
-    if (health?.pid === hub.pid)
-      await fetch(`http://127.0.0.1:${hub.port}/api/hub/shutdown`, { method: "POST", signal: AbortSignal.timeout(5000) }).catch(() => {});
-    if (!(await waitDead(hub.pid))) try { process.kill(hub.pid); } catch {}
-  }
-  const registry = readJson(join(dataRoot, "backends.json"));
-  for (const entry of registry?.backends ?? []) {
-    if (!entry.pid || entry.pid === process.pid || !pidAlive(entry.pid)) continue;
-    if (!String(entry.dataDir ?? "").startsWith(dataRoot)) continue;
-    await fetch(`http://127.0.0.1:${entry.port}/api/backend/shutdown`, { method: "POST", signal: AbortSignal.timeout(3000) }).catch(() => {});
-    if (!(await waitDead(entry.pid))) try { process.kill(entry.pid); } catch {}
-  }
-  const { readdirSync } = await import("node:fs");
-  const identities = join(dataRoot, "identities");
-  if (existsSync(identities))
-    for (const name of readdirSync(identities)) {
-      const rt = readJson(join(identities, name, "runtime.json"));
-      if (rt?.pid && rt.pid !== process.pid && !rt.exitedAt && pidAlive(rt.pid)) {
-        await fetch(`http://127.0.0.1:${rt.port}/api/backend/shutdown`, { method: "POST", signal: AbortSignal.timeout(3000) }).catch(() => {});
-        if (!(await waitDead(rt.pid))) try { process.kill(rt.pid); } catch {}
-      }
+  const root = resolve(dataRoot);
+  function localRoot() {
+    if (!root.startsWith(TMP + sep)) return false;
+    let dir = TMP;
+    if (!plainDirectory(dir)) return false;
+    for (const part of root.slice(TMP.length + 1).split(sep)) {
+      dir = join(dir, part);
+      if (!plainDirectory(dir)) return false;
     }
+    return true;
+  }
+  if (!localRoot()) return;
+  const runtime = join(root, "runtime");
+  if (plainDirectory(runtime)) {
+    const hub = cleanupRecord(join(runtime, "hub.json"));
+    await stopBound(hub, async () => localRoot() && plainDirectory(runtime) &&
+      matchesHubRoot(root, hub.pid, hub.port), true);
+  }
+
+  const identities = join(root, "identities");
+  if (!localRoot() || !plainDirectory(identities)) return;
+  const registry = cleanupRecord(join(root, "backends.json"));
+  const entries = Array.isArray(registry?.backends) ? registry.backends : [];
+  for (const name of readdirSync(identities)) {
+    const dir = join(identities, name);
+    const local = () => localRoot() && plainDirectory(identities) && plainDirectory(dir);
+    if (!local()) continue;
+    const rt = cleanupRecord(join(dir, "runtime.json"));
+    const targets = entries.filter(entry => entry?.dataDir === dir);
+    if (rt && (rt.dataDir === undefined || rt.dataDir === dir)) targets.push(rt);
+    const seen = new Set();
+    for (const target of targets) {
+      const { backendId, pid, port } = target;
+      if (typeof backendId !== "string" || !backendId || target.exitedAt) continue;
+      const key = JSON.stringify([backendId, pid, port]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      await stopBound(target, async () => local() && matchesBackend(dir, backendId, pid, port));
+    }
+  }
 }
 
 // ── 证据 ──

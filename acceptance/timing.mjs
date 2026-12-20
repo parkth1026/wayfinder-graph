@@ -1,4 +1,4 @@
-// Node 24, Chrome, from repo root: node acceptance/timing.mjs
+// Node 24, Playwright Chromium, from repo root: node acceptance/timing.mjs
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -7,7 +7,7 @@ import { cpus } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
-import { chromium } from "playwright";
+import { launchBrowser } from "./lib/browser.mjs";
 import { buildWeb } from "../scripts/build-web.mjs";
 import { loadIssueFixture, platformApi } from "../fixtures/index.mjs";
 import { addAndSync } from "./lib/harness.mjs";
@@ -285,7 +285,7 @@ try {
   prepare();
   const { startReviewWorkspace } = await import(pathToFileURL(resolve("acceptance/lib/review-workspace.mjs")));
   review = await startReviewWorkspace({ isolatedWriteTest: false });
-  browser = await chromium.launch({ channel: "chrome" });
+  browser = await launchBrowser();
   report.env.chrome = browser.version();
   const url = review.ghBase + "/?project=1001&view=billboard";
   await ordinary(url);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chromium } from "playwright";
+import { launchBrowser } from "./lib/browser.mjs";
 import { startReviewWorkspace, hasPrivateGitLab } from "./lib/review-workspace.mjs";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -12,7 +12,7 @@ import { addAndSync } from "./lib/harness.mjs";
 async function workspace(t) {
   const review = await startReviewWorkspace({ isolatedWriteTest: false });
   t.after(() => review.close());
-  const browser = await chromium.launch({ channel: "chrome" });
+  const browser = await launchBrowser();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 760, height: 850 }, serviceWorkers: "block" });
   page.setDefaultTimeout(7000);
@@ -65,7 +65,7 @@ test("Handoff includes third-hop impact and platform evidence for every step", {
   }
 });
 
-async function capacity(t) {
+async function capacity(t, additional = []) {
   mkdirSync("data/tmp", { recursive: true });
   const dataDir = mkdtempSync(join(process.cwd(), "data/tmp", "capacity-"));
   const mock = await startMockGitLab(platformApi.generateDatasets());
@@ -83,7 +83,8 @@ async function capacity(t) {
   });
   const { sync } = await addAndSync(backend, mock, "scale/mega");
   assert.equal(sync.json.summary.total, 10000);
-  browser = await chromium.launch({ channel: "chrome" });
+  for (const path of additional) await addAndSync(backend, mock, path);
+  browser = await launchBrowser();
   const page = await browser.newPage({ viewport: { width: 760, height: 850 }, serviceWorkers: "block" });
   page.setDefaultTimeout(10000);
   return { page, base: backend.baseUrl };
@@ -339,4 +340,174 @@ test("Reload preserves the current preview tab on an explicit view but fresh nav
   await page.getByRole("button", { name: "项目全景" }).click();
   await page.waitForSelector("body[data-app-ready] .star-node");
   assert.equal(await page.locator("#reader[open]").count(), 0);
+});
+
+test("10k returns to the original row after graph and full reading", { timeout: 60000 }, async t => {
+  const { page, base } = await capacity(t, ["team/alpha"]);
+  const locate = page.locator('[data-locate="4198"]');
+  const open = page.locator('[data-row-open="4198"]');
+  const position = target => target.evaluate(el => {
+    const bounds = document.querySelector("#mainContent").getBoundingClientRect();
+    const { top, bottom } = el.getBoundingClientRect();
+    return { top, visible: top >= bounds.top && bottom <= bounds.bottom,
+      focused: document.activeElement === el, active: document.activeElement.id,
+      scroll: document.querySelector("#mainContent").scrollTop };
+  });
+  const check = (before, after) => {
+    assert.ok(before.visible && before.scroll > 0);
+    assert.ok(after.visible && after.focused);
+    assert.ok(Math.abs(before.top - after.top) <= 1);
+  };
+  await page.goto(base + "/?project=104&view=billboard");
+  const loadFour = async () => {
+    for (const end of [200, 300, 400]) {
+      await page.click("#loadMoreRows");
+      await page.waitForFunction(n => document.querySelector("#loadMoreRows")?.textContent.includes("–" + n + " /"), end);
+    }
+    assert.match(await page.innerText("#loadMoreRows"), /201–400/);
+  };
+  await loadFour();
+  await locate.evaluate(el => el.scrollIntoView({ block: "center" }));
+  await locate.focus();
+  const before = await position(locate);
+  await locate.press("Enter");
+  await page.waitForURL(/view=graph/);
+  await page.waitForSelector('.wfgraph [data-node="4198"]');
+  await page.goBack();
+  const after = await position(locate);
+  t.diagnostic(JSON.stringify({ before, after }));
+  await open.evaluate(el => el.scrollIntoView({ block: "center" }));
+  const original = await position(open);
+  await open.click();
+  await page.click("#readerFullPage");
+  await page.waitForURL(/issue=4198/);
+  assert.equal(await page.evaluate(() => history.state.routeQuery), new URL(page.url()).search);
+  await page.click("#readerReturnList");
+  const returned = await position(open);
+  const route = await page.evaluate(() => ({ search: location.search, saved: history.state.routeQuery }));
+  t.diagnostic(JSON.stringify({ original, returned, route }));
+  assert.equal(route.saved, route.search);
+  assert.equal(new URL(page.url()).searchParams.has("issue"), false);
+  check(original, returned);
+  check(before, after);
+  const assertFullRoute = async () => {
+    await page.waitForURL(/issue=4198/);
+    const { search, saved } = await page.evaluate(() => ({ search: location.search, saved: history.state.routeQuery }));
+    assert.equal(saved, search);
+    assert.equal(new URLSearchParams(search).get("issue"), "4198");
+  };
+  await page.goBack();
+  await page.waitForSelector("#reader[open] #readerReturnList");
+  await assertFullRoute();
+  await page.goForward();
+  check(original, await position(open));
+  assert.equal(new URL(page.url()).searchParams.has("issue"), false);
+
+  const graph = page.locator('.wfgraph [data-node="4198"]');
+  const enterGraph = async () => {
+    await locate.evaluate(el => el.scrollIntoView({ block: "center" }));
+    const start = await position(locate);
+    await locate.click();
+    await graph.waitFor();
+    return start;
+  };
+  const delayedBack = async action => {
+    const held = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const done = Promise.withResolvers();
+    const range = url => url.pathname.endsWith("/billboard") &&
+      url.searchParams.get("rows")?.split(",").includes("4198");
+    await page.route(range, async route => {
+      const response = await route.fetch();
+      held.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+      done.resolve();
+    }, { times: 1 });
+    await page.goBack();
+    await held.promise;
+    try {
+      await action();
+    } finally {
+      release.resolve();
+    }
+    await done.promise;
+  };
+  const cached = await enterGraph();
+  const requests = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname.endsWith("/billboard")) requests.push(request.url());
+  });
+  await page.getByRole("button", { name: "事项", exact: true }).first().click();
+  const reused = await position(locate);
+  t.diagnostic(JSON.stringify({ cached, reused, requests: requests.length }));
+  assert.equal(requests.length, 0);
+  assert.ok(reused.visible && Math.abs(reused.top - cached.top) <= 1);
+
+  const mouse = await enterGraph();
+  await delayedBack(async () => {});
+  check(mouse, await position(locate));
+  await page.goForward();
+  await graph.waitFor();
+  for (let i = 0; i < 3; i++) {
+    await delayedBack(async () => {
+      await page.goForward();
+      await graph.waitFor();
+    });
+    assert.equal(await locate.count(), 0);
+  }
+  await page.goBack();
+  check(mouse, await position(locate));
+
+  for (const event of ["wheel", "pointerdown", "touchmove", "keydown", "focus"]) {
+    await enterGraph();
+    await delayedBack(async () => {
+      if (event === "focus") await page.focus("#query");
+      else if (event === "keydown") await page.keyboard.press("Shift");
+      else await page.dispatchEvent("#mainContent", event);
+    });
+    const interrupted = await position(locate);
+    t.diagnostic(JSON.stringify({ event, interrupted }));
+    assert.equal(interrupted.focused, false);
+    assert.equal(interrupted.scroll, 0);
+    if (event === "focus") assert.equal(interrupted.active, "query");
+  }
+  await enterGraph();
+  await delayedBack(async () => {
+    await page.fill("#query", "#100");
+    await page.waitForSelector('[data-row-open="100"]');
+  });
+  assert.equal(await locate.count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement.id), "query");
+
+  await page.fill("#query", "");
+  await loadFour();
+  await enterGraph();
+  await delayedBack(async () => {
+    await page.click("#repository");
+    await page.locator("#repositoryOptions .repo-choice").filter({ hasText: "team/alpha" }).click();
+    await page.waitForURL(/project=101/);
+    await page.waitForSelector('[data-row-open="10"]');
+  });
+  assert.equal(await locate.count(), 0);
+  assert.equal(new URL(page.url()).searchParams.get("project"), "101");
+  assert.equal(await page.locator('[data-row-open="10"]').isVisible(), true);
+
+  await page.goto(base + "/?project=104&issue=4198");
+  await page.waitForSelector("#reader[open] .reader-title-iid");
+  await assertFullRoute();
+  await page.click("#readerReturnList");
+  await page.waitForSelector(".record");
+  const listUrl = new URL(page.url());
+  t.diagnostic(listUrl.search);
+  assert.equal(listUrl.searchParams.has("issue"), false);
+  const fresh = await page.context().browser().newPage({ serviceWorkers: "block" });
+  await fresh.goto(listUrl.href);
+  await fresh.waitForSelector("body[data-app-ready]");
+  t.diagnostic(JSON.stringify(await fresh.locator("#mainContent").evaluate(root => ({
+    rows: root.querySelectorAll(".record").length, content: root.innerText.slice(0, 80)
+  }))));
+  assert.equal(listUrl.searchParams.get("view"), "billboard");
+  await fresh.waitForSelector(".record");
+  assert.equal(await fresh.locator("#reader[open]").count(), 0);
 });

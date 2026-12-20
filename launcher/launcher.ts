@@ -32,6 +32,8 @@ import {
   parseJsonUnknown,
   readCliStringOption,
 } from "../server/lib/parse.ts";
+import { prepareLegacyHub } from "./legacy-hub.ts";
+import { matchesHubRoot, acquireDataDir, configDigest } from "../server/lib/data-dir-owner.ts";
 import { pidAlive } from "../server/lib/runtime.ts";
 import type { AuthStatus, BackendInfo, HubHealthResponse, Platform } from "../shared/types.ts";
 import {
@@ -117,7 +119,7 @@ if (dataRootOpt.kind === "missing-value") {
   process.exit(2);
 }
 const dataRoot = resolve(dataRootOpt.kind === "present" ? dataRootOpt.value : defaultDataRoot());
-if (!args.verify) ensureWritableDir(dataRoot);
+if (!args.verify && !args.diagnose) ensureWritableDir(dataRoot);
 const identitiesDir = join(dataRoot, "identities");
 
 function readRegistry(): Registry {
@@ -574,7 +576,7 @@ interface LaunchTarget {
   apiBase?: string;
 }
 
-function spawnBackend(dataDir: string, port: number): ChildProcess {
+function spawnBackend(dataDir: string, port: number, digest: string): ChildProcess {
   // 后端完全独立（ignore stdio + detached）：启动器退出不影响服务；死因由后端自己的日志落盘。
   const child = spawn(
     RUNTIME,
@@ -587,7 +589,8 @@ function spawnBackend(dataDir: string, port: number): ChildProcess {
       "--web-root",
       join(PACKAGE_ROOT, "web"),
     ],
-    { cwd: dataRoot, stdio: ["ignore", "ignore", "ignore"], windowsHide: true, detached: true },
+    { cwd: dataRoot, stdio: "ignore", windowsHide: true, detached: true,
+      env: { ...process.env, WAYFINDER_START_CONFIG_SHA256: digest } },
   );
   child.unref();
   return child;
@@ -598,7 +601,6 @@ function writeBackendConfig(
   dataDir: string,
   port: number,
 ): { backendId: string } {
-  mkdirSync(dataDir, { recursive: true });
   const configFile = join(dataDir, "backend.json");
   let existing: Record<string, unknown> = {};
   try {
@@ -639,7 +641,7 @@ async function waitHealthy(child: ChildProcess, port: number, timeoutMs = 30000)
       {},
       500,
     );
-    if (health?.ok) return health.pid;
+    if (health?.ok && health.pid === child.pid) return health.pid;
     await new Promise((r) => setTimeout(r, 40));
   }
   throw new Error(
@@ -706,8 +708,18 @@ async function launchTarget(
     ).listen?.port;
   } catch {}
   const port = await pickPort(preferredPort);
-  const { backendId } = writeBackendConfig(target, dataDir, port);
-  const child = spawnBackend(dataDir, port);
+  mkdirSync(dataDir, { recursive: true });
+  const owner = await acquireDataDir(dataDir).catch(() => null);
+  if (!owner) throw new Error("无法独占数据目录，请确认原后端已退出。");
+  let backendId: string;
+  let digest: string;
+  try {
+    ({ backendId } = writeBackendConfig(target, dataDir, port));
+    digest = configDigest(dataDir);
+  } finally {
+    await owner.release();
+  }
+  const child = spawnBackend(dataDir, port, digest);
   const url = `http://127.0.0.1:${port}/`;
   printHandoff(url);
   console.log(`  后端启动中…`);
@@ -757,7 +769,13 @@ async function launchTarget(
           : `      glab auth login --hostname ${target.host}`,
       );
       // 不静默换身份：关掉本进程刚启动的这个后端（经其本机接口，目标是启动时捕获的端口/PID）。
-      await fetchJson(`http://127.0.0.1:${port}/api/backend/shutdown`, { method: "POST" });
+      const health = await fetchJson<{ pid: number }>(`http://127.0.0.1:${port}/api/health`);
+      if (health?.pid === child.pid && child.exitCode == null && child.signalCode == null)
+        await fetchJson(`http://127.0.0.1:${port}/api/backend/shutdown`, { method: "POST" });
+      const deadline = Date.now() + 3000;
+      while (pidAlive(pid!) && Date.now() < deadline)
+        await new Promise(resolve => setTimeout(resolve, 30));
+      if (pidAlive(pid!)) throw new Error("原后端尚未退出，请稍后重试。");
       const registry = readRegistry();
       registry.backends = registry.backends.filter((b) => b.pid !== pid!);
       writeRegistry(registry);
@@ -1260,7 +1278,7 @@ async function main(): Promise<void> {
   --import-from <dir> 从旧发行包（Graph）导入配置：搬 backend.json / projects.json / backends.json，缓存不搬
   --candidate <n>     非交互：直接选择第 n 个可用候选
   --slot-prefix <p>   只发现目标名以 <p> 开头的凭据槽（受控验收隔离）
-  --diagnose          生成诊断包（版本/身份/最近 synclog/最近日志/目录清单，token 脱敏并计数）
+  --diagnose          生成诊断包（版本/身份/最近 synclog/同步摘要/脱敏清单，token 脱敏并计数）
   --verify            离线核对发行清单中的文件与内置运行时
   --list              列出候选与已登记后端，不做交互
   --open              启动后打开浏览器（双击入口默认带上）
@@ -1275,15 +1293,11 @@ async function main(): Promise<void> {
     console.log("  收集中…");
     const { generateDiagnosticsPackage } = await import("../server/lib/diagnose.ts");
     const desktop = join(process.env.USERPROFILE ?? os.homedir(), "Desktop");
-    const identityDirs = existsSync(identitiesDir)
-      ? readdirSync(identitiesDir).map((name) => join(identitiesDir, name))
-      : [];
     const result = generateDiagnosticsPackage({
       dataRoot,
-      identityDirs,
       outputDir: existsSync(desktop) ? desktop : undefined,
     });
-    for (const item of result.collected) console.log(`    ${item.padEnd(24, "　")} OK`);
+    for (const item of result.collected) console.log(`    ${item}`);
     if (!result.ok) {
       console.error(`  生成失败：${result.error}`);
       await finish(1);
@@ -1381,25 +1395,23 @@ async function startHubFlow(): Promise<void> {
       1200,
     );
 
+  const healthyRecord = async (hub: NonNullable<ReturnType<typeof readHub>>) => {
+    if ((pinned && hub.port !== pinned) || !Number.isInteger(hub.port) ||
+        hub.port <= 0 || hub.port > 65535 || !pidAlive(hub.pid)) return false;
+    if (!await matchesHubRoot(dataRoot, hub.pid, hub.port)) return false;
+    const health = await healthOf(hub.port);
+    return health?.ok && health.productVersion === PRODUCT_VERSION && health.pid === hub.pid;
+  };
   const recorded = readHub();
-  // 隔离端口仅复用本数据根登记的进程，禁止回退探测默认端口。
-  const candidates = pinned == null ? [recorded?.port, 17600] : [pinned || recorded?.port];
-  const preCheck = candidates.filter(
-    (port): port is number => typeof port === "number" && port > 0,
-  );
-  const probes = await Promise.all(
-    [...new Set(preCheck)].map(async (port) => ({ port, health: await healthOf(port) })),
-  );
-  const reuse = probes.find((p) => p.health?.ok && p.health.productVersion === PRODUCT_VERSION &&
-    (pinned == null || (recorded?.pid === p.health.pid && recorded.port === p.port)));
-  if (reuse) {
-    printHandoff(`http://127.0.0.1:${reuse.port}/`);
+  if (recorded && await healthyRecord(recorded)) {
+    printHandoff(`http://127.0.0.1:${recorded.port}/`);
     console.log(
-      `  复用运行中的 hub  pid ${reuse.health!.pid}  port ${reuse.port}   [${sinceStart()}]`,
+      `  复用运行中的 hub  pid ${recorded.pid}  port ${recorded.port}   [${sinceStart()}]`,
     );
     await finish(0);
   }
 
+  await prepareLegacyHub(dataRoot);
   const before = readHub();
   const child = spawn(RUNTIME, [hubEntry, "--data-root", dataRoot], {
     cwd: dataRoot,
@@ -1419,11 +1431,17 @@ async function startHubFlow(): Promise<void> {
       printed.add(hub.message);
       console.log(`  ${hub.message}`);
     }
-    if (hub && hub.pid !== before?.pid && (hub.phase === "ready" || hub.phase === "reused")) {
-      // hub.json 的 ready 在 listen 回调之后写入，端口此刻已可接受连接；不再补一笔 health
-      // 探测（G1 关键路径上省一个往返），起浏览器即连。
+    if (hub?.pid === child.pid && hub?.phase === "ready") {
       printHandoff(`http://127.0.0.1:${hub.port}/`);
       await finish(0);
+    }
+    if (child.exitCode === 0) {
+      if (hub && await healthyRecord(hub)) {
+        printHandoff(`http://127.0.0.1:${hub.port}/`);
+        await finish(0);
+      }
+      console.error("  hub 复用后无法确认运行实例。");
+      await finish(1);
     }
     if (hub?.phase === "failed" && hub.pid === child.pid) {
       console.error(

@@ -24,7 +24,7 @@ function* visibleRows(data: BillboardQueryData, state: AppState): Generator<[num
   }
 }
 
-function mountBillboardRows(root: HTMLElement, ctx: BillboardHost, data: BillboardQueryData): void {
+async function mountBillboardRows(root: HTMLElement, ctx: BillboardHost, data: BillboardQueryData): Promise<HTMLElement> {
   const { state } = ctx;
   const mounted = new Map<number, { expanded: boolean; element: HTMLElement }>();
   const list = document.createElement("div");
@@ -97,8 +97,9 @@ function mountBillboardRows(root: HTMLElement, ctx: BillboardHost, data: Billboa
     more.hidden = end >= count;
     more.textContent = `加载更多 · 当前 ${start + 1}–${end} / ${count}`;
   }
-  draw();
   root.append(previous, list, more);
+  await draw();
+  return list;
 }
 
 export const billboard: ProjectView<BillboardQueryData, BillboardHost> = {
@@ -345,7 +346,8 @@ function renderOverview(ctx: BillboardHost, data: BillboardQueryData): void {
   }
 }
 
-function renderBillboard(ctx: BillboardHost, data: BillboardQueryData): void {
+export async function renderBillboard(ctx: BillboardHost, data: BillboardQueryData,
+  restore = true): Promise<void> {
   const { state } = ctx;
   const root = ctx.dom.mainContent;
   if (!root) return;
@@ -375,14 +377,9 @@ function renderBillboard(ctx: BillboardHost, data: BillboardQueryData): void {
     return;
   }
 
-  mountBillboardRows(root, ctx, data);
-
-  if (state.projectId != null) {
-    const savedTop = state.scroll[`${state.projectId}:${state.view}`];
-    if (typeof savedTop === "number") {
-      root.scrollTop = savedTop;
-    }
-  }
+  const savedTop = state.scroll[`${state.projectId}:${state.view}`];
+  const list = await mountBillboardRows(root, ctx, data);
+  if (restore && typeof savedTop === "number" && list.isConnected) root.scrollTop = savedTop;
 }
 
 function buildBillboardRow(params: {

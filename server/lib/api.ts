@@ -1,11 +1,9 @@
 // Backend：一后端 = 一个平台实例（GitLab / GitHub）+ 一套本机认证 + 一个数据目录。
 // 只监听 127.0.0.1；业务响应携带 backendId/projectId/identityId/platform；错误走闭集 envelope。
-import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync, rmSync } from "node:fs";
 import { basename, join, dirname } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import type { SyncRoundResult } from "./sync.ts";
 import { pidAlive } from "./runtime.ts";
 import { STEADY_BUDGET_PER_HOUR } from "./scheduler.ts";
@@ -33,7 +31,7 @@ import { generateDiagnosticsPackage } from "./diagnose.ts";
 import type { FileLogger } from "./logger.ts";
 import { registerRuntimeRedaction } from "./logger.ts";
 import { errorMessage, errorStack, isPlainObject, isPlatform, parseJsonObject } from "./parse.ts";
-import { readRegistry } from "./registry.ts";
+import { accessContextDirName, credentialFingerprint, readRegistry, retryWindowsRename } from "./registry.ts";
 import { canonicalApiBase, projectOwner } from "./project-list.ts";
 import { EtagStore, withUpstreamContext, currentUpstreamContext, upstreamStats, withUpstreamScope } from "./outlet.ts";
 import { LinksReconciler, staleIidsOf } from "./reconcile.ts";
@@ -62,7 +60,6 @@ import { parseBodyBlockedBy, parseBodyPartOf, parseSharedFilterInput } from "../
 import { CommandService } from "./command-service.ts";
 import { createRemoteWriter, restrictedWriteCapabilities } from "./remote-write.ts";
 import { normalizeLegacyNotes, sanitizeProjectDirName } from "./partition-store.ts";
-import { accessContextDirName } from "./registry.ts";
 import type {
   CommandPayloadMap,
   CommandSubmissionInput,
@@ -143,20 +140,6 @@ function writeBackendConfigPreservingTrustProxy(dataDir: string, config: Backend
   } catch (error) {
     rmSync(tmp, { force: true });
     throw error;
-  }
-}
-
-async function retryWindowsRename(write: () => void): Promise<void> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      write();
-      return;
-    } catch (error) {
-      const { code, syscall } = error as NodeJS.ErrnoException;
-      if (process.platform !== "win32" || syscall !== "rename" ||
-          (code !== "EPERM" && code !== "EBUSY") || attempt >= 4) throw error;
-      await delay(25 * 2 ** attempt);
-    }
   }
 }
 
@@ -250,7 +233,7 @@ export class Backend {
   }
 
   private invalidateAccess(error: ApiError): void {
-    if (error.code !== "AUTH_EXPIRED" && error.code !== "IDENTITY_CHANGED") return;
+    if (!["AUTH_EXPIRED", "IDENTITY_CHANGED", "IDENTITY_MISMATCH"].includes(error.code)) return;
     this.credential = null;
     this.authError = error;
     this.retireAccess();
@@ -265,11 +248,7 @@ export class Backend {
 
   private bindCredential(token: string): void {
     const file = join(this.dataDir, "access-binding.json");
-    const { account, adapter, sourceKind, host } = this.config.auth;
-    const fingerprint = createHash("sha256").update(JSON.stringify([
-      this.backendId, this.platform, this.apiBase, this.identity?.id,
-      adapter, sourceKind, host, account, token,
-    ])).digest("hex");
+    const fingerprint = credentialFingerprint(this.config, this.identity!.id, token);
     const previous = existsSync(file)
       ? JSON.parse(readFileSync(file, "utf8")) as { fingerprint: string; generation: number; revoked?: boolean }
       : null;
@@ -1289,11 +1268,16 @@ export class Backend {
         });
       }
       if (path === "/api/diagnostics/package" && method === "POST") {
+        this.checkExpectedAccess();
+        const token = this.requireToken();
         const dataRoot = this.deriveDataRoot();
         const result = generateDiagnosticsPackage({
           dataRoot,
-          logsDir: this.logger?.dir,
-          identityDirs: [this.dataDir],
+          current: {
+            fingerprint: credentialFingerprint(this.config, this.identity!.id, token),
+            dir: this.dataDir, config: this.config, access: this.currentAccessContext(), port: this.port,
+            projects: this.projects.filter(p => this.stores.get(String(p.id))?.data.syncState !== "forbidden"),
+          },
           outputDir: join(dataRoot, "diagnostics"),
         });
         if (!result.ok) throw errors.upstreamUnavailable(result.error ?? "诊断包生成失败");
@@ -1629,8 +1613,10 @@ export class Backend {
         const project = this.findProject(projectId);
         const entry = store.issue(iid);
         if (!entry) throw errors.notFound(`#${iid} 不在当前快照；可能尚未同步或已删除`);
-        const refresh = this.queueReaderRefresh(store, iid, url.searchParams.get("refresh"));
-        if (refresh) await this.subresourceRefresher.waitForRefresh(projectId, iid);
+        const requested = url.searchParams.get("refresh");
+        const refresh = this.queueReaderRefresh(store, iid, requested);
+        if (refresh && (requested === "notes" || requested === "relations"))
+          await this.subresourceRefresher.waitForRefresh(projectId, iid);
         this.checkExpectedAccess();
         const latest = store.issue(iid);
         if (!latest) throw errors.notFound("事项已从快照移除");

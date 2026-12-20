@@ -11,9 +11,9 @@ description: 验证 Wayfinder Graph 新建 Issue 的防重复写入、回读确�
 
 改动以下任一处，改完就跑：
 
-1. `server/lib/command-service.ts`（`load` / `persist` / `submitCommand` / `submitDraft` / `recheckWriteRefusals` / `dispatchPersistedEntry` / `verifyUnknownOperation` / 屏障与重复创建守卫）。
+1. `server/lib/command-service.ts`（`load` / `commitEntry` / `persistEntries` / `submitCommand` / `submitDraft` / `recheckWriteRefusals` / `dispatchPersistedEntry` / `verifyUnknownOperation` / 屏障与重复创建守卫）。
 2. `server/lib/remote-write.ts`（`createRemoteWriter` 的 `targetFrom` / `confirm` / `execute` / `verify`）。
-3. `server/lib/kernel.ts`，或任何写路径的 `transport (传输层)`。
+3. `server/domain/kernel.ts`，或任何写路径的 `transport (传输层)`。
 4. `operations.json` 的格式或分区目录布局。
 
 只改界面、只读接口、CLI 展示层时不需要跑。
@@ -143,7 +143,7 @@ foreach ($mode in 'doctor','default','mutants') {
 
 检查脚本对这类故障是 `fail-closed (故障即停)` 的：落盘失败、或产品抛出 `ApiError` 以外的异常，整次检查以退出码 2 中止，不把故障之后的走向当成被测行为。看到 `EPERM` / `EBUSY`，重跑或去掉 `--real-fs`。
 
-改了 `persist()` / `load()` 本身时，建议在默认运行之外再跑一次 `--real-fs`。被打断就重跑。
+修改 `commitEntry`、`persistEntries` 或 `load` 后，另跑 `--real-fs --workers 1`。保留中断记录。用 `--mutants` 分别核对新建和重交草稿。检查器通过 TypeScript 语法树定位 `CommandService.commitEntry`，只允许该方法内有一次直接持久化调用。缺失或不唯一时退出 2。两条路径都须命中 `persist-before-send`。新建漏写时磁盘上没有该请求键。重交漏写时磁盘上仍是旧草稿。
 
 ## 建模假设
 
@@ -156,7 +156,7 @@ foreach ($mode in 'doctor','default','mutants') {
 
 - 崩溃 = 进程在任意两个 `await` 之间丢失全部内存；`operations.json` 已落盘的内容不丢。落盘本身的崩溃一致性（写到一半断电）没有建模。每次落盘都成功。
 - 上游只有上表列出的行为。真实平台的超时、限流、5xx 没有建模。
-- 单进程。多个进程同时写同一分区目录没有建模。
+- 单进程。检查器不证明多个进程写同一分区时的安全性。
 - 默认模式下 `operations.json` 在内存文件系统里（`memfs.mjs`，接管 5 个同步调用）。它与真实磁盘的等价性由第 4 条（磁盘对照）在 52 条浅层顺序上见证，不是全面证明。
 - 两个状态按下面这些字段判等：磁盘上的操作日志、内存里的记录、上游账本、仍可响应的在途请求，加上到达它所用的动作次数。行为不同但字段相同的两个状态会被合并。没有证明这种合并不存在。
 - 回读时的身份是 `principalId = 7`，写权限为真。
@@ -196,7 +196,8 @@ foreach ($mode in 'doctor','default','mutants') {
 读列表时会遇到，它们不是检查脚本的缺陷：
 
 - **收到 201 之后、回读完成之前崩溃**：回执（事项编号）只存在于内存。重启后操作是 unknown 且没有 `target`，`verifyUnknownOperation` 永远无结论。这个行为是安全的（不会重复创建，不会报成功），但相同内容的新建会被一直拒绝。要不要在收到 201 时立即落盘回执，是产品决定。
-- **`persist()` 对 `EPERM` / `EBUSY` 没有重试**（`command-service.ts` 的 `persist`：一次 `writeFileSync` 加一次 `renameSync`）。在 `submitCommand` 里、发送之前落盘失败时，调用抛出异常，而内存里已经有一条 `dispatched/pending` 的记录：这次检查抓到过一条这样的顺序（`提交 k2 … → 拒绝：EPERM › k2: 新记录 → pending`）。按代码推断，这条记录会让同内容的提交在重启前一直被挡住。确认成功之后落盘失败，产品会降级为 unknown，屏障保留。要不要加重试，是产品决定。
+- **发送前落盘失败**。用 `node --test acceptance/draft-atomicity.test.mjs` 另行核对。新建和重交草稿都应保留原操作集合，不得发送请求。默认模型假定落盘成功，不能替代这组测试。
+- **发送后或核验时落盘失败**。同一测试还检查回执、写入屏障、临时文件清理和并发投影。发送后结果未能落盘时，当前服务保留已有回执和 `unknown`，仅通过核验恢复。核验结果落盘成功后才能解除屏障。进程退出或断电会丢失尚未落盘的回执。若磁盘只留下 `pending`，重启后恢复为 `unknown`。缺少回执时，平台回读可能一直没有结论，不能据此重发。
 
 ## Cleanup
 

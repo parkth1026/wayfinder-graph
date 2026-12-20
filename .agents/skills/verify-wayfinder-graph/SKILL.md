@@ -1,6 +1,6 @@
 ---
 name: verify-wayfinder-graph
-description: 用真实浏览器验证 Wayfinder Graph 的 Web 界面。复现界面缺陷或验收连接、概览、列表、星图、阅读器和新建 Issue 时使用。仅连接本机模拟平台。
+description: 用真实浏览器验证 Wayfinder Graph 的 Web 界面。复现界面缺陷或验收桌面打开、连接、概览、列表、星图、阅读器和新建 Issue 时使用。仅连接本机模拟平台。
 ---
 
 # Verify Wayfinder Graph
@@ -130,9 +130,11 @@ Get-ChildItem -LiteralPath $instance.evidenceDir -Recurse -File
 
 ## 不覆盖的范围
 
-- 发行包、启动器 CLI（`WayfinderGraph.cmd --verify` / `--diagnose` / `--pick`）、`%LOCALAPPDATA%\AES\wayfinder-graph\` 的真实数据、真实 GitHub / GitLab。这些走仓库自己的门禁：`npm run release` 加 `release/verify-windows.mjs`、`node --test hub/verify-control.mjs`。
+- [桌面打开](./features/desktop-open.md) 只验证本轮 Hub 和连接页。此技能不运行发行打包、发布、插件安装或授权，不读真实数据，不连接真实平台。
 - 不驾驭用户用启动器打开的真实实例。
-- 断言级回归套件：`node acceptance/run.mjs --suite <name> --run-id <id> --output <file>`（suite 列表见该文件的 `suiteModules`）和 `node --test acceptance/v5-*.test.mjs`。特征映射是用户路径的来源，套件是断言的来源。
+- 独立回归入口有 `node acceptance/run.mjs --suite <name> --run-id <id> --output <file>`（名称见 `suiteModules`）和 `node --test acceptance/v5-*.test.mjs`。
+- 桌面套件另需隔离的 Windows x64 环境、浏览器和本机空闲端口 17600 至 17609。Git 历史须包含 `acceptance/lib/desktop-open.mjs` 的 `BEFORE_DESKTOP_OPEN` 基线。测试会构建临时 Windows 包，部分用例使用测试凭据。端口占用或无权使用时，记录缺项。不要停止用户 Hub 或并行跑两套命令。
+- `npm run test:desktop-open` 包含本机 Orca 的只读 `plugin validate` 和 `plugin inspect`。窗口交互由受控宿主命令模拟。`npm run test:desktop-open:portable` 仅排除 `acceptance/portable-desktop.mjs` 列出的 5 项宿主检查。它仍需上述环境，不能证明真实宿主通过。
 
 ## Helpers
 
