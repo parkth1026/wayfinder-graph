@@ -175,39 +175,46 @@ test("仅 IPv6 回环端口有监听时保留登记且不发 HTTP 请求", windo
   assertProbeLog(root, "NO_IPV4_OWNER");
 });
 
-test("端口仍有监听但 CIM 返回空列表时保留旧登记", windows, async t => {
-  const root = tmpDir("hub-snapshot-");
-  const server = createServer(socket => socket.destroy()).listen(0, "127.0.0.1");
-  t.after(() => {
-    server.close();
-    removeDir(root);
-  });
-  await once(server, "listening");
-  mkdirSync(join(root, "runtime"));
-  const record = JSON.stringify({ phase: "ready", pid: process.pid, port: server.address().port, productVersion: "1.4.0" });
-  writeFileSync(file(root), record);
-  const { spawnSync } = childProcess;
-  let injected = false;
-  const probe = t.mock.method(childProcess, "spawnSync", (exe, args, options) => {
-    const script = args.at(-1);
-    const empty = script.replace("LocalPort=$env:WF_PORT", "LocalPort=0");
-    injected = empty !== script;
-    const result = spawnSync(exe, [...args.slice(0, -1), empty], options);
-    assert.equal(result.status, 0, result.stderr);
-    return result;
-  });
-  syncBuiltinESMExports();
-  try {
-    await prepareLegacyHub(root);
-  } finally {
-    probe.mock.restore();
+for (const [failure, replace, reason] of [
+  ["返回空列表", script => script.replace("LocalPort=$env:WF_PORT", "LocalPort=0"), "SNAPSHOT_MISMATCH"],
+  ["返回部分结果并报错", script => script.replace(/Get-CimInstance .*MSFT_NetTCPConnection.*/, "$&; Write-Error 'private' -ErrorAction Continue"), "OWNER_QUERY_FAILED"],
+]) {
+  test("端口仍有监听但 CIM " + failure + "时保留旧登记", windows, async t => {
+    const root = tmpDir("hub-snapshot-");
+    const server = createServer(socket => socket.destroy()).listen(0, "127.0.0.1");
+    t.after(() => {
+      server.close();
+      removeDir(root);
+    });
+    await once(server, "listening");
+    mkdirSync(join(root, "runtime"));
+    const record = JSON.stringify({ phase: "ready", pid: process.pid, port: server.address().port, productVersion: "1.4.0" });
+    writeFileSync(file(root), record);
+    const requests = t.mock.method(globalThis, "fetch", async () => { throw new Error("unexpected HTTP"); });
+    const { spawnSync } = childProcess;
+    let injected = false;
+    const probe = t.mock.method(childProcess, "spawnSync", (exe, args, options) => {
+      const script = args.at(-1);
+      const broken = replace(script);
+      injected = broken !== script;
+      const result = spawnSync(exe, [...args.slice(0, -1), broken], options);
+      assert.equal(result.status, 0, result.stderr);
+      return result;
+    });
     syncBuiltinESMExports();
-  }
-  assert.ok(injected);
-  assertProbeLog(root, "SNAPSHOT_MISMATCH");
-  assert.equal(readFileSync(file(root), "utf8"), record);
-  assert.ok(server.listening);
-});
+    try {
+      await prepareLegacyHub(root);
+    } finally {
+      probe.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.ok(injected);
+    assert.equal(requests.mock.callCount(), 0);
+    assertProbeLog(root, reason);
+    assert.equal(readFileSync(file(root), "utf8"), record);
+    assert.ok(server.listening);
+  });
+}
 
 for (const [name, exe, args] of [
   ["Node eval", process.execPath, ["--no-warnings", "-e", "process.stdin.resume()"]],

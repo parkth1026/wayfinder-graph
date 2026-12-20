@@ -46,11 +46,22 @@ function inspectProcess(root: string, pid: number, port: number) {
       "$network=[Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()",
       "function ListenerAddresses { $network.GetActiveTcpListeners().Where({ $_.Port -eq [int]$env:WF_PORT }).Address.IPAddressToString | Sort-Object }",
       "$before=(ListenerAddresses) -join ','",
-      '$p=Get-CimInstance Win32_Process -Filter "ProcessId=$env:WF_PID"',
+      "if ($before) {",
+      "  $owner=[PowerShell]::Create().AddScript({",
+      '    Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetTCPConnection -Filter "State=2 AND LocalPort=$env:WF_PORT" -ErrorAction Stop',
+      "  })",
+      "  $job=$owner.BeginInvoke()",
+      "}",
+      "try {",
+      '  $p=Get-CimInstance Win32_Process -Filter "ProcessId=$env:WF_PID"',
+      "  if ($before) {",
+      "    $tcp=$owner.EndInvoke($job)",
+      "    if ($owner.HadErrors) { return 'OWNER_QUERY_FAILED' }",
+      "  }",
+      "} finally { if ($before) { $owner.Dispose() } }",
       "if (!$p.CommandLine -or !$p.ExecutablePath) { return 'NO_PROCESS_INFO' }",
       "$listening=$false",
       "if ($before) {",
-      '  $tcp=Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetTCPConnection -Filter "State=2 AND LocalPort=$env:WF_PORT"',
       "  if (($tcp.LocalAddress | Sort-Object) -join ',' -ne $before) { return 'SNAPSHOT_MISMATCH' }",
       "  $local=@($tcp | Where-Object { $_.LocalAddress -eq '127.0.0.1' })",
       "  $listening=$local.Count -eq 1 -and $local[0].OwningProcess -eq $p.ProcessId",
@@ -67,7 +78,7 @@ function inspectProcess(root: string, pid: number, port: number) {
   if (result.status !== 0) return failed("EXIT_" + result.status);
   const output = result.stdout.trim();
   if (!output) return failed("EMPTY");
-  if (output === "NO_PROCESS_INFO" || output === "SNAPSHOT_MISMATCH") return failed(output);
+  if (output === "NO_PROCESS_INFO" || output === "SNAPSHOT_MISMATCH" || output === "OWNER_QUERY_FAILED") return failed(output);
   let info;
   try {
     info = JSON.parse(output);
