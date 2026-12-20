@@ -411,28 +411,6 @@ test("10k returns to the original row after graph and full reading", { timeout: 
     await graph.waitFor();
     return start;
   };
-  const delayedBack = async action => {
-    const held = Promise.withResolvers();
-    const release = Promise.withResolvers();
-    const done = Promise.withResolvers();
-    const range = url => url.pathname.endsWith("/billboard") &&
-      url.searchParams.get("rows")?.split(",").includes("4198");
-    await page.route(range, async route => {
-      const response = await route.fetch();
-      held.resolve();
-      await release.promise;
-      await route.fulfill({ response });
-      done.resolve();
-    }, { times: 1 });
-    await page.goBack();
-    await held.promise;
-    try {
-      await action();
-    } finally {
-      release.resolve();
-    }
-    await done.promise;
-  };
   const cached = await enterGraph();
   const requests = [];
   page.on("request", request => {
@@ -444,6 +422,27 @@ test("10k returns to the original row after graph and full reading", { timeout: 
   assert.equal(requests.length, 0);
   assert.ok(reused.visible && Math.abs(reused.top - cached.top) <= 1);
 
+  const range = url => url.pathname.endsWith("/billboard") &&
+    url.searchParams.get("rows")?.split(",").includes("4198");
+  let nextRange;
+  await page.route(range, route => {
+    if (!nextRange) return route.continue();
+    const accept = nextRange;
+    nextRange = undefined;
+    accept(route);
+  });
+  const delayedBack = async action => {
+    const pending = Promise.withResolvers();
+    nextRange = pending.resolve;
+    await page.goBack();
+    const route = await pending.promise;
+    const response = await route.fetch();
+    try {
+      await action();
+    } finally {
+      await route.fulfill({ response });
+    }
+  };
   const mouse = await enterGraph();
   await delayedBack(async () => {});
   check(mouse, await position(locate));
