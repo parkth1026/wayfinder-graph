@@ -4,7 +4,6 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { startMockPlatformServer } from "./write-upstream.mjs";
 import { join } from "node:path";
 import { listIssueFixtures, loadIssueFixture } from "../../fixtures/index.mjs";
-import { acquireDataDir, bindHubRoot } from "../../server/lib/data-dir-owner.ts";
 import { Backend } from "../../server/lib/api.ts";
 import { HubServer } from "../../hub/lib/server.ts";
 import { PRODUCT_VERSION } from "../../server/lib/product.ts";
@@ -194,6 +193,7 @@ export const workflowConflictInput = {
 
 export async function startReviewWorkspace({ hub = false, directGitLab = false, isolatedWriteTest = true, upstream = {}, githubFixture = ghFixture } = {}) {
   assert.notEqual(process.env.WAYFINDER_CLI_READS, "1", "隔离工作区仅使用本机模拟平台");
+  const ownership = hub ? await import("../../server/lib/data-dir-owner.ts") : null;
   const tmp = join(process.cwd(), "data", "tmp");
   mkdirSync(tmp, {recursive:true});
   const dataRoot = hub ? mkdtempSync(join(tmp, "wf-review-")) : null;
@@ -215,7 +215,7 @@ export async function startReviewWorkspace({ hub = false, directGitLab = false, 
   const close = () => cleanup.disposeAsync();
 
   async function startBackend(options) {
-    const owner = dataRoot ? await acquireDataDir(options.dataDir) : null;
+    const owner = ownership ? await ownership.acquireDataDir(options.dataDir) : null;
     if (owner) {
       cleanup.defer(owner.release);
       writeFileSync(join(options.dataDir, "backend.json"), JSON.stringify(options.config));
@@ -237,7 +237,7 @@ export async function startReviewWorkspace({ hub = false, directGitLab = false, 
       });
       cleanup.defer(() => hubServer.stop());
       const { port } = await hubServer.bind();
-      const binding = await bindHubRoot(dataRoot, port);
+      const binding = await ownership.bindHubRoot(dataRoot, port);
       cleanup.defer(() => new Promise((resolve, reject) =>
         binding.close(error => error ? reject(error) : resolve())));
       writeHubRuntime(dataRoot, {

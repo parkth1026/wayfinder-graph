@@ -346,7 +346,7 @@ function renderOverview(ctx: BillboardHost, data: BillboardQueryData): void {
   }
 }
 
-export async function renderBillboard(ctx: BillboardHost, data: BillboardQueryData,
+async function renderBillboard(ctx: BillboardHost, data: BillboardQueryData,
   restore = true): Promise<void> {
   const { state } = ctx;
   const root = ctx.dom.mainContent;

@@ -10,7 +10,7 @@ import { wireCreate } from "./create.js";
 import { wireQuickActions } from "./shell.js";
 import { Workroom } from "./workroom.js";
 import { connectEvents, disconnectEvents } from "./events.js";
-import { billboard as listView, renderBillboard } from "./billboard.js";
+import { billboard as listView } from "./billboard.js";
 import { graph as graphView } from "./graph.js";
 import { clearCommentEdits, hasCommentEdits, openReader, popOrCloseReader, renderReader, refreshReaderStatus, returnToWorkspaceFromReader, syncReaderDialogPresentation, upgradePreviewToFullPage, watchWorkspaceIntent, workspaceIntent, } from "./reader.js";
 import { asElement, asNode, byId, classifyTagVisual, createButton, createTagBadge, errorText, isPlainObject, labelPlatform, maybeById, normalizeError, shortTime, textSpan, } from "./dom.js";
@@ -853,7 +853,7 @@ async function refreshData(reason = "refresh", historyReturn = false) {
         else if (billboard) {
             if (billboard !== reusable?.billboard)
                 cacheOfflineBillboard(billboard.data);
-            await renderBillboard(billboardHost, billboard.data, false);
+            await listView.render(billboardHost, billboard.data, false);
             if (myEpoch !== ctx.epoch || projectId !== state.projectId || state.view !== "billboard" ||
                 queryKey !== filterKey())
                 return;

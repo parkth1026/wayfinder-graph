@@ -81,7 +81,8 @@ test("external parent handoff keeps the upstream repository and number", async t
     await page.waitForTimeout(30);
   }
   await page.goto(env.ghBase + "/?project=1001&show=" + child.iid);
-  await page.getByRole("button", { name: "交接预览" }).click();
+  await page.getByRole("button", { name: "交接预览", exact: true })
+    .or(page.getByRole("tab", { name: "交接给 Agent", exact: true })).click();
   const prompt = await page.inputValue(".prompt-text");
   assert.ok(prompt.includes(repository_url + "#" + outside.number));
   assert.match(prompt, /未收录|状态未知/);
@@ -152,7 +153,7 @@ test("GitLab switch keeps the old #10 inert from the first frame through delayed
   const title = id => datasets.issues[id].find(row => row.iid === 10).title;
   const row = page.locator('[data-row-open="10"]');
   await page.fill("#query", "#10");
-  await page.locator("#resultSummary").filter({ hasText: /^1 \// }).waitFor();
+  await page.locator("#resultSummary").filter({ hasText: /^(?:命中 )?1 \// }).waitFor();
   assert.ok((await row.innerText()).includes(title(101)));
   const gate = await pauseRequest(t, page, "**/projects/102/billboard*");
   const requests = [];

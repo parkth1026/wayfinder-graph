@@ -22,7 +22,7 @@ import { wireQuickActions } from "./shell.js";
 import { Workroom, type Repository } from "./workroom.js";
 import { connectEvents, disconnectEvents } from "./events.js";
 import type { RevisionEvent } from "./events.js";
-import { billboard as listView, renderBillboard } from "./billboard.js";
+import { billboard as listView } from "./billboard.js";
 import { graph as graphView } from "./graph.js";
 import {
   clearCommentEdits,
@@ -871,7 +871,7 @@ async function refreshData(reason: "refresh" | "navigate" | "restore" = "refresh
       graphView.render(ctx, starMap!.data);
     } else if (billboard) {
       if (billboard !== reusable?.billboard) cacheOfflineBillboard(billboard.data);
-      await renderBillboard(billboardHost, billboard.data, false);
+      await listView.render(billboardHost, billboard.data, false);
       if (myEpoch !== ctx.epoch || projectId !== state.projectId || state.view !== "billboard" ||
           queryKey !== filterKey()) return;
       if ((!historyReturn || state.reader) && intent === workspaceIntent && typeof savedTop === "number") {

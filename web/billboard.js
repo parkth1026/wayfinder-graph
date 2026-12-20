@@ -359,7 +359,7 @@ function renderOverview(ctx, data) {
         control.prepend(caption);
     }
 }
-export async function renderBillboard(ctx, data, restore = true) {
+async function renderBillboard(ctx, data, restore = true) {
     const { state } = ctx;
     const root = ctx.dom.mainContent;
     if (!root)
