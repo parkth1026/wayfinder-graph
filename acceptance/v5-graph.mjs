@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
+import { chromiumLaunchOptions } from "./lib/browser.mjs";
 import { startReviewWorkspace, hasPrivateGitLab } from "./lib/review-workspace.mjs";
 
 const dir = resolve("data/v5-product/reader", String(Date.now()));
@@ -10,7 +11,7 @@ console.log(dir);
 const ws = await startReviewWorkspace({ isolatedWriteTest: false });
 let browser;
 try {
-  browser = await chromium.launch({ channel: "chrome", headless: true });
+  browser = await chromium.launch({ channel: "chrome", headless: true, ...chromiumLaunchOptions });
   const page = await browser.newPage({ viewport: { width: 760, height: 850 }, serviceWorkers: "block" });
   const errors = [];
   const calls = [];

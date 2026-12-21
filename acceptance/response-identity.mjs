@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright";
+import { chromiumLaunchOptions } from "./lib/browser.mjs";
 import { startReviewWorkspace } from "./lib/review-workspace.mjs";
 
 let browser, workspace;
 before(async () => {
-  browser = await chromium.launch({ channel: "chrome" });
+  browser = await chromium.launch({ channel: "chrome", ...chromiumLaunchOptions });
   workspace = await startReviewWorkspace({ isolatedWriteTest: false });
 });
 after(async () => {

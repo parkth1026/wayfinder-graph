@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { startReviewWorkspace } from "../../acceptance/lib/review-workspace.mjs";
+import { chromiumLaunchOptions } from "../../acceptance/lib/browser.mjs";
 
 const out = "data/test-results/wayfinder90/product";
 mkdirSync(out, { recursive: true });
 const workspace = await startReviewWorkspace({ isolatedWriteTest: false });
-const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || "chrome" });
+const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || "chrome", ...chromiumLaunchOptions });
 const results = [], errors = [], screenshots = [];
 try {
   for (const width of [760, 375, 480, 640, 820, 999, 1440]) {

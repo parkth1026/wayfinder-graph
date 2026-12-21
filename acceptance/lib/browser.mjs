@@ -1,13 +1,43 @@
 // 浏览器 harness：Playwright Chromium（真实浏览器输入链路），剪贴板权限，受控时钟。
 import { chromium } from "playwright";
 
+// Chromium ≥153 在未加入域的 Windows 上，每个新 profile 的首个 tab 会用空密码调用 LogonUser，
+// 探测当前账户是否为空密码（https://issues.chromium.org/issues/541310282）。Windows 把它记为
+// 一次密码错误；在账户锁定策略下反复 launch 会锁死运行验收的账户，PIN/密码解锁、SSH、RDP
+// 一起失败。关闭触发探测的两个 feature 即可避免。
+// Chrome 只读取最后一个 --disable-features，Playwright 1.56 不会合并它自带的列表，
+// 所以这里必须整条传入「Playwright 默认列表 + 这两个 feature」，不能只传两个 feature。
+const DISABLED_FEATURES = [
+  // playwright-core 1.56.1 chromiumSwitches.js 的默认列表；升级 Playwright 时同步。
+  "AcceptCHFrame",
+  "AvoidUnnecessaryBeforeUnloadCheckSync",
+  "DestroyProfileOnBrowserClose",
+  "DialMediaRouteProvider",
+  "GlobalMediaControls",
+  "HttpsUpgrades",
+  "LensOverlay",
+  "MediaRouter",
+  "PaintHolding",
+  "ThirdPartyStoragePartitioning",
+  "Translate",
+  "AutoDeElevate",
+  "RenderDocument",
+  "AutofillAiWalletPrivatePasses",
+  "AutofillAmbientAutofill",
+].join(",");
+
+// 每个 chromium.launch() 都要展开它，且不要再单独传 --disable-features。
+export const chromiumLaunchOptions = Object.freeze({
+  args: [`--disable-features=${DISABLED_FEATURES}`],
+});
+
 export async function launchBrowser() {
   try {
-    return await chromium.launch({ headless: true });
+    return await chromium.launch({ headless: true, ...chromiumLaunchOptions });
   } catch {
     for (const channel of ["chrome", "msedge"]) {
       try {
-        return await chromium.launch({ headless: true, channel });
+        return await chromium.launch({ headless: true, channel, ...chromiumLaunchOptions });
       } catch {}
     }
     throw new Error("No Playwright Chromium, Chrome, or Edge binary available");

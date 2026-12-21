@@ -623,8 +623,9 @@ test("Hub 在后端退出期间重启，可识别停机并等待释放后再启�
 if (process.env.GRAPH_HUB_BROWSER) {
   test("浏览器显示停机过程，退出后可重启，认证被拒后可重试", async t => {
     const { chromium } = await import("playwright");
+    const { chromiumLaunchOptions } = await import("../acceptance/lib/browser.mjs");
     const w = await workspace(t, { exitDelay: 2000 });
-    const browser = await chromium.launch({ executablePath: process.env.GRAPH_HUB_BROWSER });
+    const browser = await chromium.launch({ executablePath: process.env.GRAPH_HUB_BROWSER, ...chromiumLaunchOptions });
     try {
       const page = await browser.newPage({ serviceWorkers: "block" });
       await page.route("**/*", route => new URL(route.request().url()).origin === w.url

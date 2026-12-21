@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright";
 import { loadIssueFixture } from "../fixtures/index.mjs";
+import { chromiumLaunchOptions } from "./lib/browser.mjs";
 import { hasPrivateGitLab, startReviewWorkspace } from "./lib/review-workspace.mjs";
 
 let browser;
-before(async () => { browser = await chromium.launch({ channel: "chrome" }); });
+before(async () => { browser = await chromium.launch({ channel: "chrome", ...chromiumLaunchOptions }); });
 after(async () => { await browser?.close(); });
 
 function fixtureFor(side) {

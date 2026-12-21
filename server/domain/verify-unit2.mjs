@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { startReviewWorkspace, hasPrivateGitLab, ghExpectedLease, glExpectedMapTaskOr, workflowConflictInput } from "../../acceptance/lib/review-workspace.mjs";
+import { chromiumLaunchOptions } from "../../acceptance/lib/browser.mjs";
 
 const { ghBackend, glBackend, ghBase, glBase, ghMock, glMock, reset, close } = await startReviewWorkspace();
 let browser = null;
@@ -34,7 +35,7 @@ try {
     } catch {
       for (const channel of ["chrome", "msedge"]) {
         try {
-          return await chromium.launch({ headless: true, channel });
+          return await chromium.launch({ headless: true, channel, ...chromiumLaunchOptions });
         } catch {}
       }
       throw new Error("No Chromium, Chrome, or Edge executable available for Playwright");

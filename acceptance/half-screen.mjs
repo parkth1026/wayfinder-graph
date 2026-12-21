@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
+import { chromiumLaunchOptions } from "./lib/browser.mjs";
 import { startReviewWorkspace, hasPrivateGitLab } from "./lib/review-workspace.mjs";
 
 async function setup(t) {
   const env = await startReviewWorkspace({ isolatedWriteTest: false });
   t.after(() => env.close());
-  const browser = await chromium.launch({ channel: "chrome" });
+  const browser = await chromium.launch({ channel: "chrome", ...chromiumLaunchOptions });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 760, height: 850 }, serviceWorkers: "block" });
   page.setDefaultTimeout(4500);

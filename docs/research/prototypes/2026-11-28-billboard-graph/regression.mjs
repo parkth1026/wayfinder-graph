@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {chromium} from 'playwright';
+import {chromiumLaunchOptions} from '../../../../acceptance/lib/browser.mjs';
 import {here,normalize} from './real-data.mjs';
 import {loadIssueFixture,loadIssueFixtureEvidence} from '../../../../fixtures/index.mjs';
 import {dataPaths} from '../../../../fixtures/issues/paths.mjs';
@@ -346,7 +347,7 @@ for(const platform of ['github','gitlab']){
  else{assert.equal(saved.issues.find(i=>i.id===180).parent,179);assert(saved.edges.some(e=>e.kind==='blocks'));assert(saved.edges.some(e=>e.kind==='relates'));}
  results.push({check:'hash + raw replay + known relations',platform,issues:saved.issues.length,edges:saved.edges.length});
 }
-const browser=await (async()=>{try{return await chromium.launch({headless:true});}catch{for(const channel of ['chrome','msedge']){try{return await chromium.launch({headless:true,channel});}catch{}}throw new Error('No browser executable found');}})();
+const browser=await (async()=>{try{return await chromium.launch({headless:true});}catch{for(const channel of ['chrome','msedge']){try{return await chromium.launch({headless:true,channel,...chromiumLaunchOptions});}catch{}}throw new Error('No browser executable found');}})();
 try{
  const page=await browser.newPage({viewport:{width:1440,height:1100}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('http://127.0.0.1:4318/');

@@ -3,12 +3,13 @@ import { test } from "node:test";
 import { join } from "node:path";
 import { chromium } from "playwright";
 import { loadIssueFixture } from "../fixtures/index.mjs";
+import { chromiumLaunchOptions } from "./lib/browser.mjs";
 import { startReviewWorkspace, hasPrivateGitLab } from "./lib/review-workspace.mjs";
 
 async function graph(t, project, { width = 760, priority = false, githubFixture } = {}) {
   const review = await startReviewWorkspace({ isolatedWriteTest: false, githubFixture });
   t.after(() => review.close());
-  const browser = await chromium.launch({ channel: "chrome" });
+  const browser = await chromium.launch({ channel: "chrome", ...chromiumLaunchOptions });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width, height: 850 }, serviceWorkers: "block" });
   page.setDefaultTimeout(5000);

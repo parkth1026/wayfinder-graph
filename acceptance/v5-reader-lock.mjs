@@ -3,12 +3,13 @@ import { test } from "node:test";
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { chromium } from "playwright";
+import { chromiumLaunchOptions } from "./lib/browser.mjs";
 import { startReviewWorkspace, hasPrivateGitLab } from "./lib/review-workspace.mjs";
 
 test("同号交接保持锁定，双向切换需要指定仓库，失去授权后不得代抄", { skip: !hasPrivateGitLab }, async (t) => {
   const ws = await startReviewWorkspace({ hub: true, isolatedWriteTest: false });
   t.after(() => ws.close());
-  const browser = await chromium.launch({ channel: "chrome" });
+  const browser = await chromium.launch({ channel: "chrome", ...chromiumLaunchOptions });
   t.after(() => browser.close());
   const dir = resolve("data/v5-product/reader", "lock-" + Date.now());
   mkdirSync(dir, { recursive: true });

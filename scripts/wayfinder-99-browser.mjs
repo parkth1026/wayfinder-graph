@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
+import { chromiumLaunchOptions } from "../acceptance/lib/browser.mjs";
 
 const baseline = "d482649ac38d84c7e4436a306cbe61c84ed03b28";
 const options = {viewport: {width: 760, height: 850}, locale: "zh-CN", deviceScaleFactor: 1, serviceWorkers: "block"};
@@ -31,7 +32,7 @@ async function withProduct(root, work) {
     const api = await import(pathToFileURL(resolve("acceptance/lib/review-workspace.mjs")));
     assert(api.hasPrivateGitLab, "FULL fixtures required");
     workspace = await api.startReviewWorkspace({isolatedWriteTest:false});
-    browser = await chromium.launch({channel:"chrome"});
+    browser = await chromium.launch({channel:"chrome", ...chromiumLaunchOptions});
     const {ghBase, glBase} = workspace;
     const newPage = async () => {
       const page = await browser.newPage(options);
