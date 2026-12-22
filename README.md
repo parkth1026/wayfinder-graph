@@ -63,11 +63,23 @@ Pass each option to `WayfinderGraph.cmd`.
 
 </details>
 
+## Open a project or issue on Windows (unreleased)
+
+These commands require a Windows build that contains `wayfinder.cmd`. Earlier downloads still use `WayfinderGraph.cmd`. The existing launcher flags, backend and stop scripts, numeric project links, and `dataset=live` links remain available.
+
+1. In PowerShell, go to the extracted package folder. Run `.\wayfinder.cmd open "<repository directory or issue URL>"` with your own path or link. Use `--target browser` to choose your browser.
+2. If the Hub asks for an account, check the host and project. Choose a matching account or select **清除目标** to clear the target.
+3. If the project is missing from that account, select **加入并打开** to add it locally. Select **暂不加入** or press Esc to cancel. Adding a project does not grant permission to post issues or comments.
+
+For the optional [Orca plugin](integrations/orca-wayfinder/README.md), run `.\wayfinder.cmd setup orca` for installation instructions. Append `--uninstall` for removal instructions. Both commands only display guidance. Neither installs, authorizes, nor removes the plugin. The status bar opens the current issue or workspace. If the target is unclear, choose a target. The workspace command keeps the platform page open. The plugin sets no default shortcuts.
+
 ## Common questions
 
 **Why is a task still blocked?** The overview compares candidates across repositories. Each simulation uses the loaded relationships in one project. An unverified blocker stays unknown. An open subtask or pending decision can also prevent work from starting.
 
 **Can a simulation close my issues?** No. Remote writes are off by default. Creating issues or posting comments requires an explicit opt-in with `WAYFINDER_REMOTE_WRITES=1`. A simulation never writes to the platform.
+
+**When can I post in the development build?** The platform checks permission when you submit. A list of supported fields or an enabled button does not prove access. Unsaved comment text stays on the current page. Save a local draft before you reload or leave. If a submission has no confirmed result, check the platform before you try again.
 
 **Where is my data?** The Hub and backends listen on `127.0.0.1`. They contact your selected hosts for sync. Settings, per-account snapshots, and rotating logs live in `%LOCALAPPDATA%\AES\wayfinder-graph\`. You can read cached issues offline. See the [security policy](SECURITY.md) for credential handling and private reporting.
 
@@ -92,7 +104,7 @@ Open the printed `portfolio` URL in your browser. Pass `--test-writes` to `node 
 
 ### Build and test
 
-Run typechecking, public fixture checks, and domain tests from a source checkout.
+The full test suite requires local Orca plugin validation and inspection. Use an isolated Windows x64 environment with ports 17600 through 17609 free. The desktop tests need the Git baseline named by `BEFORE_DESKTOP_OPEN` and build a local package. Without Orca, use `npm run test:desktop-open:portable` for the desktop subset. It excludes five host checks.
 
 ```powershell
 npm ci

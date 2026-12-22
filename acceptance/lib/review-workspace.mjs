@@ -191,8 +191,9 @@ export const workflowConflictInput = {
   })),
 };
 
-export async function startReviewWorkspace({ hub = false, isolatedWriteTest = true, upstream = {}, githubFixture = ghFixture } = {}) {
+export async function startReviewWorkspace({ hub = false, directGitLab = false, isolatedWriteTest = true, upstream = {}, githubFixture = ghFixture } = {}) {
   assert.notEqual(process.env.WAYFINDER_CLI_READS, "1", "隔离工作区仅使用本机模拟平台");
+  const ownership = hub ? await import("../../server/lib/data-dir-owner.ts") : null;
   const tmp = join(process.cwd(), "data", "tmp");
   mkdirSync(tmp, {recursive:true});
   const dataRoot = hub ? mkdtempSync(join(tmp, "wf-review-")) : null;
@@ -204,17 +205,28 @@ export async function startReviewWorkspace({ hub = false, isolatedWriteTest = tr
   let hubBase = null;
   let ghMock = null;
   let glMock = null;
-  let ghBackend = null;
-  let glBackend = null;
-  async function close() {
-    hubServer?.stop();
-    ghBackend?.stop();
-    glBackend?.stop();
-    if (ghMock) await new Promise((r) => ghMock.close(r));
-    if (glMock) await new Promise((r) => glMock.close(r));
+  const cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => {
     for (const dir of dataRoot ? [dataRoot] : [tmpGhDir, tmpGlDir])
       rmSync(dir, { recursive: true, force: true });
+  });
+  cleanup.defer(() => glMock && new Promise(resolve => glMock.close(resolve)));
+  cleanup.defer(() => ghMock && new Promise(resolve => ghMock.close(resolve)));
+  const close = () => cleanup.disposeAsync();
+
+  async function startBackend(options) {
+    const owner = ownership ? await ownership.acquireDataDir(options.dataDir) : null;
+    if (owner) {
+      cleanup.defer(owner.release);
+      writeFileSync(join(options.dataDir, "backend.json"), JSON.stringify(options.config));
+    }
+    const backend = new Backend(options);
+    cleanup.defer(() => backend.stop());
+    await backend.start();
+    await owner?.publish(backend.backendId, backend.port);
+    return backend;
   }
+
   try {
     if (dataRoot) {
       hubServer = new HubServer({
@@ -223,7 +235,11 @@ export async function startReviewWorkspace({ hub = false, isolatedWriteTest = tr
         webRoot: join(process.cwd(), "hub", "web"), productVersion: PRODUCT_VERSION,
         log(level, message) { if (level === "error") console.error(message); },
       });
+      cleanup.defer(() => hubServer.stop());
       const { port } = await hubServer.bind();
+      const binding = await ownership.bindHubRoot(dataRoot, port);
+      cleanup.defer(() => new Promise((resolve, reject) =>
+        binding.close(error => error ? reject(error) : resolve())));
       writeHubRuntime(dataRoot, {
         port, pid: process.pid, productVersion: PRODUCT_VERSION, startedAt: new Date().toISOString(),
       });
@@ -260,7 +276,7 @@ export async function startReviewWorkspace({ hub = false, isolatedWriteTest = tr
     const ghMockPort = ghMock.address().port;
     const glMockPort = glMock.address().port;
 
-    ghBackend = new Backend({
+    const ghBackend = await startBackend({
       isolatedWriteTest,
       dataDir: tmpGhDir,
       webRoot: WEB_ROOT,
@@ -277,14 +293,14 @@ export async function startReviewWorkspace({ hub = false, isolatedWriteTest = tr
       },
     });
 
-    glBackend = new Backend({
+    const glBackend = await startBackend({
       isolatedWriteTest,
       dataDir: tmpGlDir,
       webRoot: WEB_ROOT,
       portOverride: 0,
       config: {
-        backendId: "u2-gl-binding",
-        trustProxy: hub ? { proxyToken: randomBytes(32).toString("base64url") } : undefined,
+        backendId: directGitLab ? "direct" : "u2-gl-binding",
+        trustProxy: hub && !directGitLab ? { proxyToken: randomBytes(32).toString("base64url") } : undefined,
         source: {
           platform: "gitlab",
           baseUrl: `http://127.0.0.1:${glMockPort}`,
@@ -294,8 +310,6 @@ export async function startReviewWorkspace({ hub = false, isolatedWriteTest = tr
       },
     });
 
-    await ghBackend.start();
-    await glBackend.start();
     if (ghBackend.authReady) await ghBackend.authReady;
     if (glBackend.authReady) await glBackend.authReady;
 
@@ -326,7 +340,7 @@ export async function startReviewWorkspace({ hub = false, isolatedWriteTest = tr
     }
     reset();
     const ghEntry = hubBase ? hubBase + "/c/" + ghBackend.backendId + "/" : ghBase + "/";
-    const glEntry = hubBase ? hubBase + "/c/" + glBackend.backendId + "/" : glBase + "/";
+    const glEntry = hubBase && !directGitLab ? hubBase + "/c/" + glBackend.backendId + "/" : glBase + "/";
     return { ghBackend, glBackend, ghBase, glBase, ghMock, glMock, reset, close, hubBase, ghEntry, glEntry };
   } catch (error) {
     await close();

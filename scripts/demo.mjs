@@ -6,6 +6,7 @@ import { startMockPlatformServer } from "../acceptance/lib/write-upstream.mjs";
 import { loadDemoProjects } from "../fixtures/index.mjs";
 import { HubServer } from "../hub/lib/server.ts";
 import { Backend } from "../server/lib/api.ts";
+import { acquireDataDir, bindHubRoot } from "../server/lib/data-dir-owner.ts";
 import { PRODUCT_VERSION } from "../server/lib/product.ts";
 import { registerBackendEntry, writeHubRuntime } from "../server/lib/registry.ts";
 
@@ -19,8 +20,8 @@ const hub = new HubServer({
   serverEntry: join(root, "server", "index.ts"), webRoot: join(root, "hub", "web"),
   log(level, message) { if (level === "error") console.error(message); },
 });
-const backends = [];
-const platforms = [];
+const cleanup = new AsyncDisposableStack();
+cleanup.defer(() => rmSync(dataRoot, { recursive: true, force: true, maxRetries: 3 }));
 const { promise: stopped, resolve: stop } = Promise.withResolvers();
 const terminal = process.stdin.isTTY ? createInterface({ input: process.stdin, output: process.stdout }) : null;
 terminal?.once("line", stop);
@@ -40,19 +41,24 @@ async function connect(snapshot) {
   mkdirSync(dataDir, { recursive: true });
   writeFileSync(join(dataDir, "projects.json"), JSON.stringify([project]));
   const mock = await startMockPlatformServer(platform, [project], "demo", { 1: snapshot });
-  platforms.push(mock);
+  cleanup.defer(() => new Promise(resolve => mock.close(resolve)));
   const token = mock.rotateToken({ id: 1, login: "demo", username: "demo", name: "Demo" });
   const baseUrl = "http://127.0.0.1:" + mock.address().port;
   const apiBase = baseUrl + (platform === "github" ? "/" : "/api/v4/");
+  const owner = await acquireDataDir(dataDir);
+  cleanup.defer(owner.release);
+  const config = {
+    backendId, trustProxy: { proxyToken: randomBytes(32).toString("base64url") },
+    source: { platform, baseUrl, apiBase }, auth: { adapter: "static-token", token },
+  };
+  writeFileSync(join(dataDir, "backend.json"), JSON.stringify(config));
   const backend = new Backend({
     dataDir, webRoot: join(root, "web"), portOverride: 0, isolatedWriteTest: false, onShutdown: stop,
-    config: {
-      backendId, trustProxy: { proxyToken: randomBytes(32).toString("base64url") },
-      source: { platform, baseUrl, apiBase }, auth: { adapter: "static-token", token },
-    },
+    config,
   });
-  backends.push(backend);
+  cleanup.defer(() => backend.stop());
   await backend.start();
+  await owner.publish(backendId, backend.port);
   await backend.authReady;
   if (backend.authError) throw backend.authError;
   const endpoint = `http://127.0.0.1:${backend.port}/api/projects/1`;
@@ -74,7 +80,10 @@ async function connect(snapshot) {
 }
 
 try {
+  cleanup.defer(() => hub.stop());
   const { port } = await hub.bind();
+  const binding = await bindHubRoot(dataRoot, port);
+  cleanup.defer(() => binding.close());
   writeHubRuntime(dataRoot, { port, pid: process.pid, productVersion: PRODUCT_VERSION, startedAt: new Date().toISOString() });
   for (const project of loadDemoProjects()) await connect(project);
   console.log(`Wayfinder Graph demo: http://127.0.0.1:${port}/c/demo-github/`);
@@ -83,8 +92,5 @@ try {
   await stopped;
 } finally {
   terminal?.close();
-  hub.stop();
-  for (const backend of backends) backend.stop();
-  for (const mock of platforms) mock.close();
-  rmSync(dataRoot, { recursive: true, force: true, maxRetries: 3 });
+  await cleanup.disposeAsync();
 }

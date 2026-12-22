@@ -30,7 +30,10 @@
   "type": "module",
   "scripts": {
     "start": "node server/index.ts",
-    "test": "npm run typecheck && npm run test:fixtures && node --test acceptance/v5-graph-simulation.test.mjs acceptance/v5-workspace.test.mjs acceptance/wayfinder-99.test.mjs",
+    "test": "npm run typecheck && npm run test:fixtures && npm run test:golden && npm run test:regression && npm run test:desktop-open",
+    "test:regression": "node --test --test-concurrency=1 acceptance/v5-graph-simulation.test.mjs acceptance/v5-workspace.test.mjs acceptance/wayfinder-99.test.mjs acceptance/timing.test.mjs acceptance/v5-journeys.test.mjs acceptance/project-state.mjs acceptance/query-projections.mjs acceptance/draft-atomicity.test.mjs acceptance/comment-navigation.test.mjs acceptance/data-dir-owner.test.mjs acceptance/detail-diagnostics.test.mjs acceptance/hub-runtime.test.mjs acceptance/hub-root-binding.test.mjs hub/verify-control.mjs",
+    "test:desktop-open": "node --test --test-concurrency=1 acceptance/desktop-open-*.test.mjs",
+    "test:desktop-open:portable": "node acceptance/portable-desktop.mjs",
     "acceptance": "node acceptance/run.mjs",
     "test:fixtures": "node fixtures/check.mjs",
     "test:fixtures:full": "node fixtures/check.mjs --full",

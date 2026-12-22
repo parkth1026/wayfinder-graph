@@ -35,20 +35,26 @@ jobs:
         run: npm run typecheck
 
       - name: Verify deterministic web build
-        shell: pwsh
-        run: |
-          npm run build:web
-          git diff --exit-code -- web
+        run: npm run build:web
+
+      - name: Check tracked web output
+        run: git diff --exit-code -- web
 
       - name: Run public fixture gates
         run: npm run test:fixtures
 
-      - name: Build and verify Windows release package
+      - name: Verify public golden baselines
+        run: npm run test:golden
+
+      - name: Build Windows release package
+        run: npm run release
+
+      - name: Verify Windows release package
         shell: pwsh
         run: |
-          npm run release
           $env:GRAPH_RELEASE_ZIP = (Resolve-Path dist-release/wayfinder-graph-windows-x64.zip).Path
-          node --test release/verify-windows.mjs
+          node --test --test-concurrency=1 release/verify-windows.mjs acceptance/hub-stop.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   browser-acceptance:
     name: Browser Acceptance (Windows x64)
@@ -57,6 +63,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          # Release boundary compares the launcher and core process calls with the pre-desktop commit.
+          fetch-depth: 0
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v7
@@ -73,11 +82,15 @@ jobs:
       - name: Verify the README walkthrough
         run: node --test acceptance/readme-demo.test.mjs
 
-      - name: Run browser acceptance suites
-        shell: pwsh
-        run: |
-          node acceptance/navigation.mjs
-          node acceptance/graph-routes.mjs
-          node acceptance/visual-access.mjs
-          node acceptance/project-selection.mjs
-          node acceptance/view-replacement.mjs
+      - name: Run shared regression tests
+        run: npm run test:regression
+
+      - run: node acceptance/navigation.mjs
+      - run: node acceptance/graph-routes.mjs
+      - run: node acceptance/visual-access.mjs
+      - run: node acceptance/project-selection.mjs
+      - run: node acceptance/view-replacement.mjs
+
+      # Local npm test also requires real Orca validation, inspection and setup checks.
+      - name: Run portable desktop-open tests (controlled host only)
+        run: npm run test:desktop-open:portable

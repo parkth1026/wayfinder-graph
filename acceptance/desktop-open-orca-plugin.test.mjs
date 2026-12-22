@@ -2,6 +2,7 @@
 // 断言状态栏、三条命令、零默认快捷键、目标提示、原位接管、复用、右分栏、另开与双击合并。
 // setup orca 两向只读并经 PowerShell 解析器校验；授权请求与内容变化由桩与本机 inspect 复现。
 import assert from "node:assert/strict";
+import { hostCases } from "./portable-desktop.mjs";
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -48,7 +49,7 @@ function psParse(text) {
 }
 
 describe("实际插件：本机 Orca validate / inspect", () => {
-  test("插件校验通过：trusted-worker、仅 workspace:read、三条命令、状态栏、零默认快捷键", () => {
+  test(hostCases.validate, () => {
     assert.ok(existsSync(REAL_ORCA), `本机未安装 Orca：${REAL_ORCA}`);
     for (const verb of ["validate", "inspect"]) {
       const r = realOrca(["plugin", verb, PLUGIN_DIR, "--json"]);
@@ -311,7 +312,7 @@ describe("setup orca：两向只读指引、PowerShell 可解析、授权由宿�
   });
   after(() => removeDir(stubDir));
 
-  test("安装与卸载指引：只调用只读命令，命令文本经 PowerShell 解析无错误", () => {
+  test(hostCases.instructions, () => {
     return (async () => {
       for (const [mode, installed] of [["install", false], ["install", true], ["uninstall", false], ["uninstall", true]]) {
         stub.set({ ...stub.state(), installedPlugins: installed ? ["local.wayfinder-orca"] : [] });
@@ -354,7 +355,7 @@ describe("setup orca：两向只读指引、PowerShell 可解析、授权由宿�
     })();
   });
 
-  test("授权请求与内容变化：宿主随内容签发新指纹，setup 不用文件哈希拼授权指令", async () => {
+  test(hostCases.approval, async () => {
     const install = (fingerprint) => {
       stub.set({ ...stub.state(), approvalFingerprint: fingerprint });
       const r = spawnSync(process.execPath, [ORCA_STUB, "plugin", "install", PLUGIN_DIR, "--json"], { encoding: "utf8", env, windowsHide: true });

@@ -286,7 +286,7 @@ export interface ViewInteraction {
 }
 
 export interface ProjectView<Data, Host> extends ViewInteraction {
-  render(host: Host, data: Data): void;
+  render(host: Host, data: Data, restoreScroll?: boolean): void | Promise<void>;
 }
 
 export type GraphHost = Pick<AppContext, "state" | "dom" | "openReader" | "save" | "persistHistory" | "refreshWorkspace" |

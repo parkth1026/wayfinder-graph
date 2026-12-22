@@ -1,6 +1,6 @@
 // U5 四层平台能力矩阵驱动的 Command 写回服务、幂等受理去重、离线草稿、同字段冲突检测与 unknown 写入屏障（ADR-0002）。
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type {
@@ -466,6 +466,7 @@ export class CommandService {
   private readonly nowFn: () => Date;
   private readonly dedupWindowMs: number;
   private entries: PersistedOperationEntry[] = [];
+  private readonly projections = new Map<string, "running" | "pending" | "applied">();
   private roleCheckSequence = 0;
   private localRevision = 0;
 
@@ -526,21 +527,37 @@ export class CommandService {
       }
     }
 
+    if (mutatedOnRecovery) this.persistEntries(loaded);
     this.entries = loaded;
-    if (mutatedOnRecovery) {
-      this.persist();
-    }
   }
 
-  persist(): void {
+  private commitEntry(entry: PersistedOperationEntry, original?: PersistedOperationEntry): void {
+    const next = this.entries.slice();
+    if (original) {
+      const index = next.indexOf(original);
+      if (index < 0) throw new ApiError(409, "OPERATION_NOT_DRAFT", "操作已变更，请重新载入");
+      next[index] = entry;
+    } else {
+      next.push(entry);
+    }
+    this.persistEntries(next);
+    this.entries = next;
+  }
+
+  private persistEntries(entries: PersistedOperationEntry[]): void {
     mkdirSync(dirname(this.file), { recursive: true });
     const tmp = `${this.file}.${process.pid}.${randomUUID()}.tmp`;
     const schema: OperationsDiskSchema = {
       schemaVersion: 1,
-      entries: this.entries,
+      entries,
     };
-    writeFileSync(tmp, JSON.stringify(schema, null, 2), "utf8");
-    renameSync(tmp, this.file);
+    try {
+      writeFileSync(tmp, JSON.stringify(schema, null, 2), "utf8");
+      renameSync(tmp, this.file);
+    } catch (error) {
+      try { unlinkSync(tmp); } catch { /* Preserve the write error. */ }
+      throw error;
+    }
   }
 
   private writeRefusals(ctx: AccessContextRef) {
@@ -557,14 +574,20 @@ export class CommandService {
     const eligible = await checkRole(ctx).catch(() => false);
     if (sequence !== this.roleCheckSequence || !this.isAuthAvailableFn(ctx) ||
         !isDeepStrictEqual(this.getAccessContext(), ctx)) return;
+    const next = this.entries.slice();
     let changed = false;
     for (const { entry, error } of denied) {
       // A new refusal while the GET was pending must survive this older check.
       if (entry.record.error !== error || Boolean(entry.projectRoleRechecked) === eligible) continue;
-      entry.projectRoleRechecked = eligible;
+      const index = next.indexOf(entry);
+      if (index < 0) continue;
+      next[index] = { ...entry, projectRoleRechecked: eligible };
       changed = true;
     }
-    if (changed) this.persist();
+    if (changed) {
+      this.persistEntries(next);
+      this.entries = next;
+    }
   }
 
   evaluateCapabilities(draft = false): CapabilityMatrix {
@@ -1237,7 +1260,7 @@ export class CommandService {
       throw new ApiError(400, "BAD_REQUEST", "clientRequestId 不能为空", null, false);
     }
 
-    const ctx = this.getAccessContext();
+    const ctx = structuredClone(this.getAccessContext());
     const payloadHash = computeCommandPayloadHash(input.action, input.payload);
     const nowMs = this.nowFn().getTime();
 
@@ -1257,7 +1280,8 @@ export class CommandService {
         );
       }
       if (existing.payloadHash !== payloadHash &&
-          (!(input.action === "create-issue" || input.action === "create-comment") ||
+          (existing.payloadHash !== computeCommandPayloadHash(existing.record.action, existing.payload) ||
+           !(input.action === "create-issue" || input.action === "create-comment") ||
            !this.sameCreation(existing, this.buildResolvedRemoteCommand(toTypedCommandVariant(input.action, input.payload), null)))) {
         throw new ApiError(
           409,
@@ -1277,6 +1301,7 @@ export class CommandService {
       };
     }
 
+    input = structuredClone(input);
     const typedCmd = toTypedCommandVariant(input.action, input.payload);
     const saveAsDraft = input.saveAsDraftOnly === true || this.isOfflineFn();
     const capabilities = this.evaluateCapabilities(saveAsDraft);
@@ -1311,11 +1336,10 @@ export class CommandService {
       const entry: PersistedOperationEntry = {
         record,
         payloadHash,
-        payload: structuredClone(input.payload),
+        payload: input.payload,
         resolvedCommand: null,
       };
-      this.entries.push(entry);
-      this.persist();
+      this.commitEntry(entry);
       return {
         operation: structuredClone(record),
         deduplicated: false,
@@ -1327,6 +1351,10 @@ export class CommandService {
       typedCmd,
       input.baseVersion ?? null,
     );
+    this.assertDispatchContext(ctx);
+    if (this.entries.some(matchesRequest)) return this.submitCommand(input, extra);
+    this.validatePayloadAndCapabilities(typedCmd, this.evaluateCapabilities(), extra);
+    this.assertNoTargetWriteBarrier(target);
     if (diffs.length > 0) {
       const record = createOperationRecord(
         {
@@ -1356,12 +1384,11 @@ export class CommandService {
       const entry: PersistedOperationEntry = {
         record,
         payloadHash,
-        payload: structuredClone(input.payload),
+        payload: input.payload,
         resolvedCommand: null,
         conflictDiffs: diffs,
       };
-      this.entries.push(entry);
-      this.persist();
+      this.commitEntry(entry);
       return {
         operation: structuredClone(record),
         deduplicated: false,
@@ -1370,9 +1397,6 @@ export class CommandService {
       };
     }
 
-    // Recheck after the asynchronous conflict probe, before inserting the dispatch record.
-    if (this.entries.some(matchesRequest)) return this.submitCommand(input, extra);
-    this.assertNoTargetWriteBarrier(target);
     const resolvedCommand = this.buildResolvedRemoteCommand(typedCmd, currentIssue);
     this.guardDuplicateCreation(resolvedCommand, ctx);
     const record = createOperationRecord(
@@ -1398,13 +1422,21 @@ export class CommandService {
     const entry: PersistedOperationEntry = {
       record,
       payloadHash,
-      payload: structuredClone(input.payload),
+      payload: input.payload,
       resolvedCommand,
     };
-    this.entries.push(entry);
-    this.persist();
+    this.commitEntry(entry);
 
     return await this.dispatchPersistedEntry(entry);
+  }
+
+  private assertDispatchContext(draftCtx: AccessContextRef): void {
+    if (!isDeepStrictEqual(this.getAccessContext(), draftCtx) || !this.isAuthAvailableFn(draftCtx)) {
+      throw new ApiError(409, "AUTH_GENERATION_CHANGED", "授权上下文已变更，禁止跨身份代次提交");
+    }
+    if (this.isOfflineFn()) {
+      throw new ApiError(503, "OFFLINE_CANNOT_SUBMIT_DRAFT", "当前离线，请待网络恢复后人工提交", null, true);
+    }
   }
 
   /**
@@ -1418,50 +1450,25 @@ export class CommandService {
       baseVersion?: string | null;
     },
   ): Promise<CommandExecutionResponse> {
-    const entry = this.entries.find((e) => e.record.operationId === operationId);
-    if (!entry) {
+    const original = this.entries.find((e) => e.record.operationId === operationId);
+    if (!original) {
       throw new ApiError(404, "NOT_FOUND", `未找到草稿操作 ${operationId}`, null, false);
     }
-    if (entry.record.dispatchState !== "draft") {
+    if (original.record.dispatchState !== "draft") {
       throw new ApiError(
         409,
         "OPERATION_NOT_DRAFT",
-        `操作 ${operationId} 当前状态为 ${entry.record.dispatchState}，仅 draft 状态允许人工提交`,
+        `操作 ${operationId} 当前状态为 ${original.record.dispatchState}，仅 draft 状态允许人工提交`,
         null,
         false,
       );
     }
 
-    const currentCtx = this.getAccessContext();
-    const draftCtx = entry.record.accessContext;
-    if (
-      currentCtx.bindingId !== draftCtx.bindingId ||
-      currentCtx.authGeneration !== draftCtx.authGeneration ||
-      currentCtx.principalId !== draftCtx.principalId ||
-      !this.isAuthAvailableFn(draftCtx)
-    ) {
-      throw new ApiError(
-        409,
-        "AUTH_GENERATION_CHANGED",
-        "当前授权上下文或 authGeneration 已变更，原账号离线草稿禁止跨身份代次直接提交",
-        null,
-        false,
-      );
-    }
-
-    if (this.isOfflineFn()) {
-      throw new ApiError(
-        503,
-        "OFFLINE_CANNOT_SUBMIT_DRAFT",
-        "当前仍处于离线状态，草稿继续保留在本地，请待网络恢复后人工提交",
-        null,
-        true,
-      );
-    }
-
+    const currentCtx = original.record.accessContext;
+    this.assertDispatchContext(currentCtx);
+    const entry = structuredClone(original);
     if (overrides?.payload !== undefined) {
       entry.payload = structuredClone(overrides.payload);
-      entry.payloadHash = computeCommandPayloadHash(entry.record.action, entry.payload);
     }
     if (overrides?.baseVersion !== undefined) {
       entry.record.baseVersion = overrides.baseVersion;
@@ -1478,27 +1485,30 @@ export class CommandService {
       draftCmd,
       entry.record.baseVersion,
     );
+    if (!this.entries.includes(original) || original.record.dispatchState !== "draft")
+      throw new ApiError(409, "OPERATION_NOT_DRAFT", "该草稿已变更，请重新载入");
+    this.assertDispatchContext(currentCtx);
+    this.validatePayloadAndCapabilities(draftCmd, this.evaluateCapabilities());
+    this.assertNoTargetWriteBarrier(entry.record.target, operationId);
     if (diffs.length > 0) {
-      entry.conflictDiffs = diffs;
-      entry.record.updatedAt = this.nowFn().toISOString();
-      entry.record.error = {
+      const conflict = structuredClone(original);
+      conflict.conflictDiffs = diffs;
+      conflict.record.updatedAt = this.nowFn().toISOString();
+      conflict.record.error = {
         code: "CONCURRENT_EDIT_CONFLICT",
         message: "检测到远端同字段并发变更，已保留本地草稿供差异对比裁决",
         retryable: false,
         action: null,
       };
-      this.persist();
+      this.commitEntry(conflict, original);
       return {
-        operation: structuredClone(entry.record),
+        operation: structuredClone(conflict.record),
         deduplicated: false,
         conflictDiffs: structuredClone(diffs),
         revision: this.getRevisionFn(),
       };
     }
 
-    if (entry.record.dispatchState !== "draft")
-      throw new ApiError(409, "OPERATION_NOT_DRAFT", "该草稿已提交");
-    this.assertNoTargetWriteBarrier(entry.record.target, entry.record.operationId);
     const resolvedCommand = this.buildResolvedRemoteCommand(draftCmd, currentIssue);
     this.guardDuplicateCreation(resolvedCommand, currentCtx);
     entry.conflictDiffs = undefined;
@@ -1511,10 +1521,9 @@ export class CommandService {
     entry.record.error = null;
     delete entry.projectRoleRechecked;
     entry.record.updatedAt = this.nowFn().toISOString();
-    // 远端发送前必须先原子落盘 dispatched 状态
-    this.persist();
+    this.commitEntry(entry, original);
 
-    return await this.dispatchPersistedEntry(entry);
+    return await this.dispatchPersistedEntry(entry, original);
   }
 
   private sameCreation(entry: PersistedOperationEntry, cmd: ResolvedRemoteCommand): boolean {
@@ -1538,10 +1547,15 @@ export class CommandService {
     }
   }
 
-  private async dispatchPersistedEntry(entry: PersistedOperationEntry): Promise<CommandExecutionResponse> {
+  private async dispatchPersistedEntry(
+    pending: PersistedOperationEntry,
+    original?: PersistedOperationEntry,
+  ): Promise<CommandExecutionResponse> {
     if (!this.executor) {
       throw new ApiError(500, "EXECUTOR_NOT_CONFIGURED", "未配置远端 Command 执行器", null, false);
     }
+    let entry = structuredClone(pending);
+    let refusal: ApiError | undefined;
     const resolvedCommand = entry.resolvedCommand!;
 
     try {
@@ -1568,69 +1582,62 @@ export class CommandService {
       }
 
       entry.record.updatedAt = this.nowFn().toISOString();
-      this.persist();
-
-      return {
-        operation: structuredClone(entry.record),
-        deduplicated: false,
-        revision: this.getRevisionFn(),
-      };
     } catch (err) {
       if (isUncertainError(err) || entry.record.remoteOutcome === "succeeded") {
-        if (err instanceof UncertainDeliveryError && err.receipt) entry.record.target = err.receipt;
+        if (entry.record.remoteOutcome === "succeeded") {
+          this.projections.set(entry.record.operationId, "pending");
+        } else if (err instanceof UncertainDeliveryError && err.receipt) {
+          entry.record.target = structuredClone(err.receipt);
+        }
+        this.markUnknown(entry.record, err instanceof Error ? err.message : "结果未知，请核验远端状态");
+      } else {
+        if (original && this.restrictCapabilities) {
+          entry = structuredClone(original);
+          delete entry.projectRoleRechecked;
+        }
         applyOperationLifecycle(
           entry.record,
           {
-            kind: "dispatched-unknown",
-            dispatchState: "dispatched",
-            remoteOutcome: "unknown",
-            projectionState: "pending",
-            verificationState: "verifying",
-            blocksTargetWrites: true,
-            error: {
-              code: "OUTCOME_UNKNOWN",
-              message:
-                err instanceof Error
-                  ? err.message
-                  : "远端写回超时或连接中断，结果未知，同目标写入已锁定等待核验",
-              retryable: false,
-              action: null,
-            },
+            kind: "dispatched-failed",
+            dispatchState: this.restrictCapabilities ? "draft" : "dispatched",
+            remoteOutcome: "failed",
+            projectionState: "skipped",
+            verificationState: "not-needed",
+            blocksTargetWrites: false,
+            error: toErrorPayload(err),
           },
           this.nowFn().toISOString(),
         );
-        this.persist();
-        return {
-          operation: structuredClone(entry.record),
-          deduplicated: false,
-          revision: this.getRevisionFn(),
-        };
+        if (err instanceof ApiError) refusal = err;
       }
-
-      applyOperationLifecycle(
-        entry.record,
-        {
-          kind: "dispatched-failed",
-          dispatchState: this.restrictCapabilities ? "draft" : "dispatched",
-          remoteOutcome: "failed",
-          projectionState: "skipped",
-          verificationState: "not-needed",
-          blocksTargetWrites: false,
-          error: toErrorPayload(err),
-        },
-        this.nowFn().toISOString(),
-      );
-      this.persist();
-
-      if (err instanceof ApiError) {
-        throw err;
-      }
-      return {
-        operation: structuredClone(entry.record),
-        deduplicated: false,
-        revision: this.getRevisionFn(),
-      };
     }
+
+    try {
+      this.commitEntry(entry, pending);
+    } catch (error) {
+      const index = this.entries.indexOf(pending);
+      if (index >= 0) {
+        if (entry.record.remoteOutcome === "failed") entry = structuredClone(pending);
+        if (entry.record.projectionState === "applied") this.projections.set(entry.record.operationId, "applied");
+        this.markUnknown(entry.record, "发送后未能保存操作结果，请核验远端状态，勿重复提交");
+        this.entries[index] = entry;
+      }
+      throw error;
+    }
+    if (refusal) throw refusal;
+    return { operation: structuredClone(entry.record), deduplicated: false, revision: this.getRevisionFn() };
+  }
+
+  private markUnknown(record: OperationRecord, message: string): void {
+    applyOperationLifecycle(record, {
+      kind: "dispatched-unknown",
+      dispatchState: "dispatched",
+      remoteOutcome: "unknown",
+      projectionState: "pending",
+      verificationState: "verifying",
+      blocksTargetWrites: true,
+      error: { code: "OUTCOME_UNKNOWN", message, retryable: false, action: null },
+    }, this.nowFn().toISOString());
   }
 
   /**
@@ -1644,134 +1651,110 @@ export class CommandService {
     operationId: string,
     verifier: UnknownOperationVerifier,
   ): Promise<CommandExecutionResponse> {
-    const entry = this.entries.find((e) => e.record.operationId === operationId);
-    if (!entry) {
-      throw new ApiError(404, "NOT_FOUND", `未找到待核验操作 ${operationId}`, null, false);
-    }
-    if (entry.record.remoteOutcome !== "unknown") {
-      return {
-        operation: structuredClone(entry.record),
-        deduplicated: false,
-        revision: this.getRevisionFn(),
-      };
-    }
+    const current = () => {
+      const entry = this.entries.find(e => e.record.operationId === operationId);
+      if (!entry) throw new ApiError(404, "NOT_FOUND", `未找到待核验操作 ${operationId}`, null, false);
+      return entry;
+    };
+    const response = (entry: PersistedOperationEntry, deduplicated = false) => ({
+      operation: structuredClone(entry.record), deduplicated, revision: this.getRevisionFn(),
+    });
+    const original = current();
+    if (original.record.remoteOutcome !== "unknown") return response(original);
+    if (this.projections.get(operationId) === "running") return response(original, true);
 
-    const opCtx = entry.record.accessContext;
-    if (!this.isAuthAvailableFn(opCtx)) {
-      entry.record.verificationState = "verification-blocked";
-      entry.record.blocksTargetWrites = true;
+    const ctx = original.record.accessContext;
+    const authorized = () => this.isAuthAvailableFn(ctx) && isDeepStrictEqual(this.getAccessContext(), ctx);
+    const outcome: UnknownVerificationOutcome = authorized()
+      ? await verifier(structuredClone(original.record), structuredClone(original.payload), structuredClone(original.resolvedCommand))
+      : { status: "inconclusive", authUnavailable: true };
+
+    const latest = current();
+    if (latest.record.remoteOutcome !== "unknown" || this.projections.get(operationId) === "running") {
+      return response(latest, true);
+    }
+    if (latest !== original && (outcome.status === "inconclusive" ||
+        !isDeepStrictEqual(latest.record.accessContext, ctx) ||
+        !isDeepStrictEqual(latest.record.target, original.record.target) ||
+        !isDeepStrictEqual(latest.resolvedCommand, original.resolvedCommand))) {
+      return response(latest, true);
+    }
+    const entry = structuredClone(latest);
+    const record = entry.record;
+    const commit = () => {
       entry.record.updatedAt = this.nowFn().toISOString();
-      entry.record.error = {
+      this.commitEntry(entry, latest);
+      if (entry.record.remoteOutcome !== "unknown") this.projections.delete(operationId);
+      return response(entry);
+    };
+    const blocked = (reason?: string) => {
+      record.verificationState = "verification-blocked";
+      record.error = {
         code: "VERIFICATION_AUTH_BLOCKED",
-        message: "发起该写回的原授权上下文已失权或移除，禁止借其他账号核验，需恢复原授权后继续",
+        message: reason ?? "发起该写回的原授权上下文已失权或移除，禁止借其他账号核验，需恢复原授权后继续",
         retryable: false,
         action: null,
       };
-      this.persist();
-      return {
-        operation: structuredClone(entry.record),
-        deduplicated: false,
-        revision: this.getRevisionFn(),
-      };
-    }
-
-    const outcome = await verifier(
-      structuredClone(entry.record),
-      structuredClone(entry.payload),
-      entry.resolvedCommand ? structuredClone(entry.resolvedCommand) : null,
-    );
-
-    if (entry.record.remoteOutcome !== "unknown")
-      return { operation: structuredClone(entry.record), deduplicated: true, revision: this.getRevisionFn() };
-
+      return commit();
+    };
+    if (!authorized()) return blocked();
     switch (outcome.status) {
-      case "inconclusive": {
-        if (outcome.authUnavailable === true) {
-          entry.record.verificationState = "verification-blocked";
-          entry.record.blocksTargetWrites = true;
-          entry.record.updatedAt = this.nowFn().toISOString();
-          entry.record.error = {
-            code: "VERIFICATION_AUTH_BLOCKED",
-            message:
-              outcome.reason ??
-              "发起该写回的原授权上下文已失权或移除，禁止借其他账号核验，需恢复原授权后继续",
-            retryable: false,
-            action: null,
-          };
-          this.persist();
-          return {
-            operation: structuredClone(entry.record),
-            deduplicated: false,
-            revision: this.getRevisionFn(),
-          };
-        }
-        entry.record.remoteOutcome = "unknown";
-        entry.record.verificationState = "verifying";
-        entry.record.blocksTargetWrites = true;
-        entry.record.updatedAt = this.nowFn().toISOString();
-        this.persist();
-        return {
-          operation: structuredClone(entry.record),
-          deduplicated: false,
-          revision: this.getRevisionFn(),
-        };
-      }
+      case "inconclusive":
+        if (outcome.authUnavailable) return blocked(outcome.reason);
+        record.verificationState = "verifying";
+        return commit();
       case "succeeded": {
-        const confirmed = structuredClone(entry.record);
-        if (outcome.resolvedTarget) confirmed.target = structuredClone(outcome.resolvedTarget);
+        if (outcome.resolvedTarget) record.target = structuredClone(outcome.resolvedTarget);
+        const confirmed = structuredClone(record);
         confirmed.remoteOutcome = "succeeded";
         confirmed.verificationState = "verified";
         confirmed.blocksTargetWrites = false;
         confirmed.error = null;
-        try {
-          const rev =
-            this.onProject && entry.resolvedCommand
+        if (this.projections.get(operationId) !== "applied") {
+          this.projections.set(operationId, "running");
+          try {
+            const rev = this.onProject && entry.resolvedCommand
               ? await this.onProject(
-                  confirmed,
+                  structuredClone(confirmed),
                   entry.resolvedCommand,
                   outcome.resolvedTarget
                     ? { target: outcome.resolvedTarget, item: outcome.item, verified: true }
                     : undefined,
                 )
               : undefined;
-          this.localRevision = typeof rev === "number" ? rev : this.localRevision + 1;
-          confirmed.projectionState = "applied";
-          entry.record = confirmed;
-        } catch {
-          entry.record.error = {
-            code: "PROJECTION_PENDING",
-            message: "远端已回读，本地更新失败。请刷新项目后重新核验，勿重复提交。",
-            action: null,
-            retryable: true,
-          };
+            this.projections.set(operationId, "applied");
+            this.localRevision = typeof rev === "number" ? rev : this.localRevision + 1;
+          } catch {
+            this.projections.set(operationId, "pending");
+            record.error = {
+              code: "PROJECTION_PENDING",
+              message: "远端已回读，本地更新失败。请刷新项目后重新核验，勿重复提交。",
+              action: null,
+              retryable: true,
+            };
+          }
+          const afterProjection = current();
+          if (afterProjection !== latest) return response(afterProjection, true);
+          if (!authorized()) return blocked();
+          if (this.projections.get(operationId) === "pending") return commit();
         }
-
-        entry.record.updatedAt = this.nowFn().toISOString();
-        this.persist();
-        return {
-          operation: structuredClone(entry.record),
-          deduplicated: false,
-          revision: this.getRevisionFn(),
-        };
+        confirmed.projectionState = "applied";
+        entry.record = confirmed;
+        return commit();
       }
       case "not-applied": {
-        entry.record.remoteOutcome = "failed";
-        entry.record.projectionState = "skipped";
-        entry.record.verificationState = "verified";
-        entry.record.blocksTargetWrites = false;
-        entry.record.updatedAt = this.nowFn().toISOString();
-        entry.record.error = {
+        if (this.projections.has(operationId) || record.error?.code === "PROJECTION_PENDING") return response(latest, true);
+        record.remoteOutcome = "failed";
+        record.projectionState = "skipped";
+        record.verificationState = "verified";
+        record.blocksTargetWrites = false;
+        record.error = {
           code: "VERIFIED_NOT_APPLIED",
           message: outcome.reason ?? "经远端权威核验，前置未知写回未生效，已解除目标写入屏障并保留原载荷",
           retryable: true,
           action: null,
         };
-        this.persist();
-        return {
-          operation: structuredClone(entry.record),
-          deduplicated: false,
-          revision: this.getRevisionFn(),
-        };
+        return commit();
       }
       default: {
         const _exhaustive: never = outcome;

@@ -11,7 +11,7 @@ import os from "node:os";
 import { PRODUCT_NAME, PRODUCT_VERSION } from "../server/lib/product.ts";
 import { FileLogger } from "../server/lib/logger.ts";
 import { errorMessage, errorStack, readCliStringOption } from "../server/lib/parse.ts";
-import { writeHubRuntime } from "../server/lib/registry.ts";
+import { hubRuntimePublisher } from "../server/lib/registry.ts";
 import { HubServer } from "./lib/server.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -67,14 +67,13 @@ process.on("SIGTERM", () => process.exit(0));
 
 /** 端口探测用过 fetch 后带活动句柄直接 process.exit 会在 Windows 触发 libuv 断言、退出码失真：
  * 先销毁全局连接池，再让事件循环自然结束（同 launcher/wayfinder.ts exitWith）。 */
-async function exitClean(code: number): Promise<never> {
+async function exitClean(code: number): Promise<void> {
   process.exitCode = code;
   const dispatcher = (
     globalThis as unknown as Record<symbol, { destroy(): Promise<void> } | undefined>
   )[Symbol.for("undici.globalDispatcher.1")];
   await dispatcher?.destroy().catch(() => {});
   setTimeout(() => process.exit(code), 3000).unref();
-  return new Promise<never>(() => {});
 }
 
 const startedAt = performance.now();
@@ -101,12 +100,13 @@ const initialRuntime = {
   phase: "starting" as const,
   message: null,
 };
-const report = (
+const publish = hubRuntimePublisher(dataRoot);
+const report = async (
   phase: "starting" | "yielding" | "ready" | "reused" | "failed",
   message: string,
 ) => {
-  if (ownedOnly) return;
-  writeHubRuntime(dataRoot, {
+  if (ownedOnly || phase === "reused") return;
+  await publish({
     ...initialRuntime,
     port: hub.port ?? 0,
     phase,
@@ -114,46 +114,39 @@ const report = (
   });
 };
 
-let result: { port: number; reused: boolean };
-try {
-  result = await hub.bind(report);
-} catch (error) {
-  const msg = errorMessage(error);
-  log("error", `bind failed: ${msg}`);
-  console.error(`hub 启动失败：${msg}`);
-  result = await exitClean((error as { code?: unknown }).code === "PORTS_EXHAUSTED" ? 3 : 1);
-}
-const { port, reused } = result;
-if (reused) {
-  // 同版本 hub 已在跑（A9）：不二启，直接退出。hub.json 记录现有实例的端口与 pid，
-  // 供 launcher/验收读取——不写 0（下游会把它当实际端口用）。owned-only 已由记录证明归属，保持原记录。
-  if (!ownedOnly) writeHubRuntime(dataRoot, {
+async function start(): Promise<void> {
+  let result: { port: number; reused: boolean };
+  try {
+    result = await hub.bind(report);
+  } catch (error) {
+    const msg = errorMessage(error);
+    log("error", `bind failed: ${msg}`);
+    console.error(`hub 启动失败：${msg}`);
+    return exitClean((error as { code?: unknown }).code === "PORTS_EXHAUSTED" ? 3 : 1);
+  }
+  const { port, reused } = result;
+  if (reused) {
+    console.log(
+      `${PRODUCT_NAME} ${PRODUCT_VERSION} · hub 已在运行 http://127.0.0.1:${port}/（复用，不二启）`,
+    );
+    return exitClean(0);
+  }
+  await publish({
     schemaVersion: 1,
     port,
     pid: process.pid,
     productVersion: PRODUCT_VERSION,
     startedAt: new Date().toISOString(),
-    phase: "reused",
+    phase: "ready",
     message: null,
   });
+  log("info", "started", { pid: process.pid, port, dataRoot });
+  console.log(`${PRODUCT_NAME} ${PRODUCT_VERSION} · hub`);
+  console.log(`  数据    ${dataRoot}\\`);
   console.log(
-    `${PRODUCT_NAME} ${PRODUCT_VERSION} · hub 已在运行 http://127.0.0.1:${port}/（复用，不二启）`,
+    `  hub     http://127.0.0.1:${port}/        [${((performance.now() - startedAt) / 1000).toFixed(2)}s]`,
   );
-  await exitClean(0);
+  console.log(`已就绪。此窗口可关；停止全部服务：Stop-WayfinderGraph.cmd（无参）`);
 }
-writeHubRuntime(dataRoot, {
-  schemaVersion: 1,
-  port,
-  pid: process.pid,
-  productVersion: PRODUCT_VERSION,
-  startedAt: new Date().toISOString(),
-  phase: "ready",
-  message: null,
-});
-log("info", "started", { pid: process.pid, port, dataRoot });
-console.log(`${PRODUCT_NAME} ${PRODUCT_VERSION} · hub`);
-console.log(`  数据    ${dataRoot}\\`);
-console.log(
-  `  hub     http://127.0.0.1:${port}/        [${((performance.now() - startedAt) / 1000).toFixed(2)}s]`,
-);
-console.log(`已就绪。此窗口可关；停止全部服务：Stop-WayfinderGraph.cmd（无参）`);
+
+await start();

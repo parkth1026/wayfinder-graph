@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Windows builds include `wayfinder.cmd open` for repository directories and issue links. The Hub can prompt for an account on the target host. You can clear the target or decline to add a project.
+- The optional Orca plugin adds a status bar action and three commands with no default shortcuts. `wayfinder.cmd setup orca` and its `--uninstall` option print instructions only.
+
+### Changed
+- When remote writes are enabled, the first prompt explains that the platform checks permission on submission. Field hints and enabled controls do not establish write access.
+- Unsaved comment text stays on the current page. Reloading, leaving the page, or losing authorization clears it. A saved draft stays local. A pending submission has no confirmed outcome. Check the platform before resubmitting.
+- Backend write protection covers processes of the same version on one machine that use the same physical data directory. It does not coordinate older builds or other machines.
+- Diagnostics summarize up to 20 recent sync records per identity by default. Wayfinder omits raw logs and projects whose access it cannot verify. Offline diagnostics skip system credentials. A missing summary does not mean that no sync ran.
+
 ## [1.4.0] - 2026-12-15
 
 ### Added

@@ -66,22 +66,34 @@ async function checkPages(browser, base, project, expected) {
 }
 
 test("每个可用的登记样本都能在单仓列表逐批读到全部编号", async t => {
-  const ws = await startReviewWorkspace({ hub: true, isolatedWriteTest: false });
-  t.after(ws.close);
   const browser = await launchBrowser();
   t.after(() => browser.close());
   const inputs = listIssueFixtures({ includePrivate: true }).filter(meta => meta.available);
   let total = 0, pages = 0;
   for (const meta of inputs) {
-    const input = fromFixtureDataset(loadIssueFixture(meta.id));
-    const [backend, base, project] = input.platform === "github" ?
-      [ws.ghBackend, ws.ghEntry, "1001"] : [ws.glBackend, ws.glEntry, "2390"];
-    seedStoreFromDomainInput(backend.store(project), input);
+    const fixture = loadIssueFixture(meta.id);
+    const input = fromFixtureDataset(fixture);
+    const github = input.platform === "github";
+    const project = github ? "1001" : "2390";
+    const ws = await startReviewWorkspace({
+      hub: true, isolatedWriteTest: false, upstream: { [project]: fixture },
+    });
     try {
+      const [backend, base] = github ? [ws.ghBackend, ws.ghEntry] : [ws.glBackend, ws.glEntry];
+      seedStoreFromDomainInput(backend.store(project), input);
+      const response = await fetch(base + "api/projects/" + project + "/sync", {
+        method: "POST", body: JSON.stringify({ reason: "auto" }),
+      });
+      assert.equal(response.status, 200);
+      const sync = await response.json();
+      assert.deepEqual(sync.changes.removed, []);
+      assert.equal(sync.summary.total, input.issues.length);
       pages += await checkPages(browser, base, project, input.issues.map(i => i.iid));
     } catch (error) {
       t.diagnostic(meta.id);
       throw error;
+    } finally {
+      await ws.close();
     }
     total += input.issues.length;
   }

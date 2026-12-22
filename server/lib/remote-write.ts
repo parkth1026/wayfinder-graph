@@ -1,7 +1,7 @@
 import type { AccessContextRef, CapabilityMatrix, OperationRecord, RemoteRef } from "../../shared/types.ts";
 import { CliTransport } from "./cli-transport.ts";
 import { UncertainDeliveryError, type RemoteCommandResult, type ResolvedRemoteCommand, type UnknownOperationVerifier } from "./command-service.ts";
-import { ApiError } from "./errors.ts";
+import { ApiError, errors } from "./errors.ts";
 import { currentUpstreamContext } from "./outlet.ts";
 import { isPositiveIid } from "./parse.ts";
 
@@ -40,15 +40,22 @@ export function restrictedWriteCapabilities(matrix: CapabilityMatrix, enabled: b
   const result = { ...matrix, createComment: matrix.commentCrud };
   for (const key of Object.keys(matrix) as (keyof CapabilityMatrix)[]) {
     const decl = matrix[key];
-    if (!decl || (key === "createIssue" && enabled) || !decl.implemented) continue;
+    if (!decl || key === "createIssue" || !decl.implemented) continue;
     result[key] = { ...decl, implemented: false, status: "unimplemented", reason: "尚未提供可独立回读的写入路径，已停用" };
   }
+  for (const key of ["createIssue", "createComment"] as const) {
+    const cap = result[key];
+    if (cap.status === "supported")
+      result[key] = { ...cap, authorized: "unknown", reason: "提交时由平台检查写入权限。" };
+  }
   if (!enabled) {
-    result.createComment = result.createIssue = { ...matrix.createIssue, implemented: false, status: "unimplemented",
+    result.createComment = result.createIssue = { ...result.createIssue, implemented: false, status: "unimplemented",
       reason: "此连接仅保存草稿。远端写入默认关闭。" };
   }
   return result;
 }
+
+class WriteContextChanged extends ApiError {}
 
 const cli = new CliTransport();
 const positive = isPositiveIid;
@@ -62,13 +69,16 @@ export function createRemoteWriter(opts: {
   current: () => AccessContextRef;
 }) {
   const apiBase = new URL(opts.apiBase);
-  const request = async (ctx: AccessContextRef, endpoint: string, payload?: object) => {
+  const assertCurrent = (ctx: AccessContextRef) => {
     if (!opts.enabled) throw new ApiError(403, "WRITE_DISABLED", "未启用远端写入");
     const current = opts.current();
     if (!ctx.principalId || ctx.principalId !== current.principalId || ctx.authGeneration !== current.authGeneration ||
         ctx.bindingId !== current.bindingId || ctx.platform !== current.platform || ctx.host !== current.host) {
-      throw new ApiError(403, "AUTH_GENERATION_CHANGED", "连接身份已变化，请重新载入项目");
+      throw new WriteContextChanged(403, "AUTH_GENERATION_CHANGED", "连接身份已变化，请重新载入项目");
     }
+  };
+  const request = async (ctx: AccessContextRef, endpoint: string, payload?: object) => {
+    assertCurrent(ctx);
     const method = payload ? "POST" : "GET";
     const token = opts.getToken();
     if (opts.isolatedWriteTest) {
@@ -84,6 +94,7 @@ export function createRemoteWriter(opts: {
     const settle = await currentUpstreamContext()?.admission?.(new URL(endpoint, apiBase).href, signal);
     let result;
     try {
+      assertCurrent(ctx);
       result = await cli.execute<WireItem>({
         auth: { accessContext: ctx, token }, method, endpoint, jsonBody: payload, signal, timeoutMs: 15000,
       });
@@ -170,15 +181,23 @@ export function createRemoteWriter(opts: {
         cmd.gitlabRelatesToLinks.length || cmd.labels.length || cmd.assignees.length))
       throw new ApiError(422, "CAPABILITY_UNIMPLEMENTED", "当前仅支持不带标签、负责人和关系的新建 Issue");
     const user = await request(ctx, "user");
-    if (user.status !== 200 || String(user.json?.id) !== ctx.principalId)
-      throw new ApiError(403, "IDENTITY_MISMATCH", "无法确认原平台身份，未发送写入");
+    assertCurrent(ctx);
+    if (user.status === 401) throw errors.authExpired(ctx.host);
+    if (user.status !== 200 || !positive(user.json?.id))
+      throw new ApiError(403, "WRITE_REJECTED", "无法确认原平台身份，未发送写入");
+    if (String(user.json.id) !== ctx.principalId)
+      throw new ApiError(403, "IDENTITY_MISMATCH", "原平台身份已变化，未发送写入");
     const payload = cmd.kind === "create-comment" ? { body: cmd.body } :
       { title: cmd.title, [cmd.platform === "github" ? "body" : "description"]: cmd.body };
     let target: RemoteRef | null = null;
     try {
       const { status, json } = await request(ctx, path(cmd), payload);
-      if (status && [400, 401, 403, 404, 405, 409, 410, 413, 415, 422, 429].includes(status))
-        throw new ApiError(status, status === 401 || status === 403 ? "WRITE_FORBIDDEN" : "WRITE_REJECTED", "平台拒绝写入 (HTTP " + status + ")，请检查权限和内容");
+      if (status === 401) {
+        assertCurrent(ctx);
+        throw errors.authExpired(ctx.host);
+      }
+      if (status && [400, 403, 404, 405, 409, 410, 413, 415, 422, 429].includes(status))
+        throw new ApiError(status, status === 403 ? "WRITE_FORBIDDEN" : "WRITE_REJECTED", "平台拒绝写入 (HTTP " + status + ")，请检查权限和内容");
       if (status === 201 && json) target = targetFrom(ctx, cmd, json);
       if (target) {
         const result = await confirm(ctx, cmd, target);
@@ -186,7 +205,7 @@ export function createRemoteWriter(opts: {
       }
     } catch (err) {
       if (!target && err instanceof ApiError &&
-          ["WRITE_REJECTED", "WRITE_FORBIDDEN", "RATE_LIMITED"].includes(err.code)) throw err;
+          (err instanceof WriteContextChanged || ["AUTH_EXPIRED", "WRITE_REJECTED", "WRITE_FORBIDDEN", "RATE_LIMITED"].includes(err.code))) throw err;
     }
     const err = new UncertainDeliveryError("未能回读与本次写入一致的远端内容，请核对原平台，勿重复提交。");
     err.receipt = target ?? undefined;

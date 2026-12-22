@@ -73,14 +73,14 @@ const MUTANTS = {
   },
   "persist-after-send": {
     file: "/server/lib/command-service.ts",
-    pattern: /this\.entries\.push\(entry\);\s*this\.persist\(\);(\s*)return await this\.dispatchPersistedEntry\(entry\);/,
-    replacement: "this.entries.push(entry);$1return await this.dispatchPersistedEntry(entry);",
+    scope: "commitEntry",
+    guard: 'original || entry.record.dispatchState !== "dispatched"',
     breaks: "persist-before-send",
   },
   "draft-persist-after-send": {
     file: "/server/lib/command-service.ts",
-    pattern: /entry\.record\.updatedAt = this\.nowFn\(\)\.toISOString\(\);\s*(?:\/\/[^\n]*\n\s*)?this\.persist\(\);\s*return await this\.dispatchPersistedEntry\(entry\);/,
-    replacement: "entry.record.updatedAt = this.nowFn().toISOString();\n    return await this.dispatchPersistedEntry(entry);",
+    scope: "commitEntry",
+    guard: 'original?.record.dispatchState !== "draft" || entry.record.dispatchState !== "dispatched"',
     breaks: "persist-before-send",
   },
   "no-request-key-dedup": {
@@ -127,8 +127,11 @@ if (MEMFS) {
       const result = nextLoad(url, context);
       if (!url.endsWith("/server/lib/command-service.ts")) return result;
       const source = String(result.source);
-      if (!source.includes('from "node:fs";')) throw new Error("memfs: command-service.ts 不再直接从 node:fs 导入，内存文件系统无法接管");
-      return { ...result, source: source.replace('from "node:fs";', `from ${JSON.stringify(shim)};`) };
+      const fsImport = 'import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";';
+      if (!source.includes(fsImport)) throw new Error("memfs: command-service.ts 文件系统导入已改变，需重新核对接管范围");
+      const shimImport = `import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from ${JSON.stringify(shim)};
+import { unlinkSync } from "node:fs";`;
+      return { ...result, source: source.replace(fsImport, shimImport) };
     },
   });
 }
@@ -141,11 +144,32 @@ if (args.mutant && typeof args.mutant === "string") {
     console.error(`unknown mutant: ${mutantName}; known: ${Object.keys(MUTANTS).join(", ")}`);
     process.exit(2);
   }
+  const ts = mutant.scope ? (await import("typescript")).default : null;
   registerHooks({
     load(url, context, nextLoad) {
       const result = nextLoad(url, context);
       if (!url.endsWith(mutant.file)) return result;
       const source = String(result.source);
+      if (mutant.scope) {
+        const file = ts.createSourceFile(mutant.file, source, ts.ScriptTarget.Latest);
+        const methods = file.statements
+          .filter(node => ts.isClassDeclaration(node) && node.name?.text === "CommandService")
+          .flatMap(node => node.members.filter(m => ts.isMethodDeclaration(m) && m.name.getText(file) === mutant.scope));
+        const body = methods[0]?.body;
+        const call = "this.persistEntries(next);";
+        const statement = body?.statements.find(node => node.getText(file) === call);
+        let calls = 0;
+        function countCalls(node) {
+          if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+              node.expression.name.text === "persistEntries") calls++;
+          ts.forEachChild(node, countCalls);
+        }
+        if (body) countCalls(body);
+        if (methods.length !== 1 || !statement || calls !== 1)
+          throw new Error(`mutant ${mutantName} requires one persistence call in CommandService.${mutant.scope}`);
+        const changed = source.slice(0, statement.getStart(file)) + `if (${mutant.guard}) ${call}` + source.slice(statement.end);
+        return { ...result, source: changed };
+      }
       if (!mutant.pattern.test(source)) throw new Error(`mutant ${mutantName} no longer applies to ${mutant.file}: the covered code changed`);
       mutant.pattern.lastIndex = 0;
       return { ...result, source: source.replace(mutant.pattern, mutant.replacement) };
@@ -275,11 +299,11 @@ function createWorld(dir, platform, violations) {
       now: () => T0,
     });
     world.svc.submitCommand = guard(world.svc.submitCommand.bind(world.svc), "submitCommand");
-    const persist = world.svc.persist.bind(world.svc);
-    world.svc.persist = () => {
+    const persist = world.svc.persistEntries.bind(world.svc);
+    world.svc.persistEntries = (entries) => {
       world.persistCount += 1;
       try {
-        return persist();
+        return persist(entries);
       } catch (error) {
         // 模型假设每次落盘都成功。落盘失败（例如 EPERM）时产品会按自己的逻辑处理，有的路径还会把异常收起来，
         // 所以要在源头记为故障：这一步结束后整次检查中止，不把「落盘失败之后的走向」当成被测行为。
@@ -943,8 +967,11 @@ if (!isMainThread) {
     const expected = MUTANTS[mutantName].breaks;
     const byCoverage = Boolean(failed?.coverage);
     const hit = expected === "coverage" ? byCoverage : Boolean(failed?.violations?.some((v) => v.invariant === expected));
-    const how = byCoverage ? `coverage (never reached: ${failed.coverage.join(",")})` : `invariant=${[...new Set(failed.violations.map((v) => v.invariant))].join(",")}`;
-    const verdict = hit ? `KILLED by ${how}` : failed ? `killed by ${how}` : "SURVIVED";
+    let verdict = "SURVIVED";
+    if (failed) {
+      const how = failed.disk ? "disk-equivalence" : byCoverage ? `coverage (never reached: ${failed.coverage.join(",")})` : `invariant=${[...new Set(failed.violations.map((v) => v.invariant))].join(",")}`;
+      verdict = `${hit ? "KILLED" : "unexpected failure"} by ${how}`;
+    }
     console.log(`mutant ${mutantName} on ${[...platforms].join("+")} ${verdict} (expected ${expected === "coverage" ? "coverage" : `invariant=${expected}`})`);
     process.exit(hit ? 0 : 1);
   }

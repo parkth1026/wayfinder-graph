@@ -1,4 +1,4 @@
-import { accessKey } from "./api.js";
+import { accessKey, rejectedBeforeDispatch } from "./api.js";
 import { byId, createButton, errorText } from "./dom.js";
 import { intentSlot } from "./write-intent.js";
 import { openReader } from "./reader.js";
@@ -13,6 +13,8 @@ export function wireCreate(ctx, openRepositoryDialog, currentProject) {
     const saveDraft = byId("saveCreateIssueDraft");
     let draftId = null;
     let writing = false;
+    let edited = false;
+    titleInput.oninput = bodyInput.oninput = () => { edited = true; };
     let formEpoch = -1;
     let trusted = false;
     let permit = false;
@@ -21,9 +23,9 @@ export function wireCreate(ctx, openRepositoryDialog, currentProject) {
     let awaitingReceipt = null;
     let loadSequence = 0;
     const unsaved = new Map();
-    function formKey() {
+    function formKey(project = ctx.state.projectId) {
         const access = accessKey(ctx.backendInfo?.accessContext);
-        return access && ctx.state.projectId != null ? JSON.stringify([access, String(ctx.state.projectId)]) : null;
+        return access && project != null ? JSON.stringify([access, String(project)]) : null;
     }
     function lockForm() {
         publish.disabled = writing || !permit || !trusted;
@@ -34,15 +36,25 @@ export function wireCreate(ctx, openRepositoryDialog, currentProject) {
     async function applyReceipt(op) {
         const epoch = formEpoch;
         awaitingReceipt = null;
+        const iid = op.dispatchState === "dispatched" && op.remoteOutcome === "succeeded" &&
+            op.verificationState === "verified" && op.projectionState === "applied" && op.target.kind === "issue"
+            ? op.target.displayNumber : null;
+        if (edited) {
+            requestId = crypto.randomUUID();
+            draftId = null;
+            saveDraft.textContent = "存为离线草稿";
+            feedback.textContent = iid
+                ? `上次提交已确认创建 #${iid}，请勿重复提交。当前编辑尚未提交。`
+                : (op.error?.message ?? "已收到上次操作的回执。") + " 当前编辑尚未提交。";
+            return;
+        }
         if (op.dispatchState === "draft") {
             draftId = op.operationId;
             requestId = crypto.randomUUID();
             saveDraft.textContent = "另存草稿";
             feedback.textContent = op.error ? "未发布，已保留草稿。" + op.error.message : "已保存本地草稿，未提交到平台。";
         }
-        else if (op.remoteOutcome === "succeeded" && op.verificationState === "verified" &&
-            op.projectionState === "applied" && op.target.kind === "issue" && op.target.displayNumber) {
-            const iid = op.target.displayNumber;
+        else if (iid) {
             feedback.textContent = `远端已确认创建 #${iid}`;
             if (draftId === op.operationId || op.clientRequestId.endsWith(requestId)) {
                 titleInput.value = bodyInput.value = "";
@@ -82,9 +94,11 @@ export function wireCreate(ctx, openRepositoryDialog, currentProject) {
                 return;
             restored = prior;
             if (prior) {
-                titleInput.value = prior.title ?? "";
-                bodyInput.value = prior.body;
-                draftId = prior.operationId ?? null;
+                if (!edited) {
+                    titleInput.value = prior.title ?? "";
+                    bodyInput.value = prior.body;
+                    draftId = prior.operationId ?? null;
+                }
                 requestId = prior.clientRequestId;
                 awaitingReceipt = prior.operationId ? { operationId: prior.operationId } : { clientRequestId: requestId };
             }
@@ -100,7 +114,8 @@ export function wireCreate(ctx, openRepositoryDialog, currentProject) {
                     await applyReceipt(receipt);
                 }
                 else if (prior) {
-                    feedback.textContent = "已恢复本机暂存的输入。未查到提交回执，请核对后重试。";
+                    feedback.textContent = edited ? "上次请求仍在暂存。当前编辑尚未提交，请先核对。"
+                        : "已恢复本机暂存的输入。未查到提交回执，请核对后重试。";
                     const discard = createButton("丢弃暂存", async () => {
                         try {
                             await slot.clear(prior.clientRequestId);
@@ -110,7 +125,8 @@ export function wireCreate(ctx, openRepositoryDialog, currentProject) {
                             restored = undefined;
                             draftId = null;
                             requestId = crypto.randomUUID();
-                            titleInput.value = bodyInput.value = "";
+                            if (!edited)
+                                titleInput.value = bodyInput.value = "";
                             saveDraft.textContent = "存为离线草稿";
                             feedback.textContent = "已清除本机暂存。";
                             discard.remove();
@@ -147,6 +163,7 @@ export function wireCreate(ctx, openRepositoryDialog, currentProject) {
                 const load = createButton(`载入草稿 · ${title}`, () => {
                     titleInput.value = title ?? "";
                     bodyInput.value = body ?? "";
+                    edited = true;
                     draftId = draft.operationId;
                     feedback.textContent = "已载入草稿。立即创建会提交当前内容，另存会保留原草稿。";
                     saveDraft.textContent = "另存草稿";
@@ -177,6 +194,9 @@ export function wireCreate(ctx, openRepositoryDialog, currentProject) {
             writing = false;
             const key = formKey();
             const input = key ? unsaved.get(key) : undefined;
+            if (key)
+                unsaved.delete(key);
+            edited = Boolean(input);
             titleInput.value = input?.title ?? "";
             bodyInput.value = input?.body ?? "";
             feedback.textContent = input ? "已恢复此项目在当前标签页的输入，尚未提交。" : "";
@@ -203,13 +223,19 @@ export function wireCreate(ctx, openRepositoryDialog, currentProject) {
         writing = true;
         lockForm();
         feedback.textContent = mode === "save" ? "正在保存…" : "正在核对远端结果…";
+        const clientRequestId = requestId;
+        const slot = intentSlot(ctx.backendInfo.accessContext, project);
+        const previous = restored;
         try {
             const operationId = opId ?? (mode === "send" ? draftId : null);
-            const clientRequestId = requestId;
-            const slot = intentSlot(ctx.backendInfo.accessContext, project);
             if (!opId) {
+                if (previous && (previous.title !== title || previous.body !== body || previous.draft !== (mode === "save") ||
+                    previous.operationId !== (operationId ?? undefined))) {
+                    feedback.textContent = "上次请求尚未核对。请按暂存内容重试，或先丢弃暂存。";
+                    return;
+                }
                 try {
-                    await slot.save({ clientRequestId, draft: mode === "save", title, body, operationId: operationId ?? undefined }, restored?.clientRequestId);
+                    await slot.save({ clientRequestId, draft: mode === "save", title, body, operationId: operationId ?? undefined });
                 }
                 catch {
                     feedback.textContent = "本机暂存失败，未发送。请保留输入，并检查浏览器存储权限或其他标签页。";
@@ -217,6 +243,7 @@ export function wireCreate(ctx, openRepositoryDialog, currentProject) {
                 }
                 if (epoch !== ctx.projectEpoch)
                     return;
+                edited = false;
                 feedback.textContent = "已在本机暂存，正在核对操作结果…";
             }
             awaitingReceipt = operationId ? { operationId } : { clientRequestId };
@@ -237,8 +264,20 @@ export function wireCreate(ctx, openRepositoryDialog, currentProject) {
         catch (err) {
             if (epoch !== ctx.projectEpoch)
                 return;
+            const refused = !opId && !previous && rejectedBeforeDispatch(err);
+            if (refused) {
+                await slot.clear(clientRequestId).catch(() => { });
+                if (epoch !== ctx.projectEpoch)
+                    return;
+                awaitingReceipt = null;
+                edited = true;
+                requestId = crypto.randomUUID();
+            }
             feedback.textContent = errorText(err);
             await loadDrafts();
+            if (epoch === ctx.projectEpoch && rejectedBeforeDispatch(err)) {
+                feedback.textContent = errorText(err) + (restored ? " 上次请求仍在暂存，请先核对。" : "");
+            }
         }
         finally {
             if (epoch !== ctx.projectEpoch)
@@ -249,14 +288,22 @@ export function wireCreate(ctx, openRepositoryDialog, currentProject) {
     }
     publish.onclick = () => void submitCreate("send");
     saveDraft.onclick = () => void submitCreate("save");
-    return (revoked) => {
+    function forgetProject(id) {
+        const key = formKey(id);
+        if (key)
+            unsaved.delete(key);
+    }
+    function hasInput() {
+        return unsaved.size > 0 || (edited && Boolean(titleInput.value || bodyInput.value));
+    }
+    function leave(revoked) {
         const key = formKey();
         if (revoked === "identity")
             unsaved.clear();
         else if (key && revoked)
             unsaved.delete(key);
         else if (key && formEpoch === ctx.projectEpoch) {
-            if (!writing && !awaitingReceipt && (titleInput.value || bodyInput.value)) {
+            if ((edited || (!writing && !awaitingReceipt)) && (titleInput.value || bodyInput.value)) {
                 unsaved.set(key, { title: titleInput.value, body: bodyInput.value, draftId });
             }
             else
@@ -264,7 +311,13 @@ export function wireCreate(ctx, openRepositoryDialog, currentProject) {
         }
         titleInput.value = bodyInput.value = feedback.textContent = "";
         draftList.replaceChildren();
+        restored = undefined;
+        awaitingReceipt = null;
+        ++loadSequence;
+        edited = false;
+        writing = false;
         trusted = permit = false;
         lockForm();
-    };
+    }
+    return { leave, forgetProject, hasInput };
 }

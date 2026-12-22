@@ -1,26 +1,118 @@
-// Rows share an empty horizontal track. A dependency that skips rows
-// uses the outside track instead of crossing the intervening titles.
-export function rowConnector(a, b, width) {
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const sign = Math.sign(dy) || -Math.sign(dx);
-    if (!dy && Math.abs(dx) < (a.w + b.w) / 2 + 40) {
-        const direction = Math.sign(dx);
-        const y = a.y + direction * 4;
-        return `M${a.x + direction * a.w / 2} ${y} H${b.x - direction * b.w / 2}`;
+function reserve(bank, key, order = 0) {
+    if (!bank.has(key))
+        bank.set(key, []);
+    const slot = { position: 0, order };
+    bank.get(key).push(slot);
+    return slot;
+}
+function routeRows(edges, positions, width, grid, height, lanes, captions) {
+    const { cols, halfGap, groups, inset } = grid;
+    const pitch = width / cols;
+    const ports = new Map();
+    const tracks = new Map();
+    const gutters = new Map();
+    function terminal(box, side, peer) {
+        const y = box.y + side * box.h / 2;
+        const gap = y + side * halfGap;
+        const column = Math.floor((box.w > pitch ? peer.x : box.x) / pitch);
+        if (!ports.has(gap))
+            ports.set(gap, new Map());
+        return { y, gap, port: reserve(ports.get(gap), column, peer.x) };
     }
-    const fan = 0.34 * dx / (Math.abs(dx) + 90);
-    const x1 = a.x + a.w * fan + sign * 5;
-    const x2 = b.x - b.w * fan + sign * 5;
-    const y1 = a.y + sign * a.h / 2;
-    const y2 = b.y + (dy ? -sign : sign) * b.h / 2;
-    if (dy && Math.abs(y2 - y1) < 38) {
-        const mid = (y1 + y2) / 2;
-        return `M${x1} ${y1} C${x1} ${mid} ${x2} ${mid} ${x2} ${y2}`;
+    const firstRow = (edge) => Math.min(positions.get(edge.from).y, positions.get(edge.to).y);
+    edges.sort((a, b) => firstRow(a) - firstRow(b) || a.from - b.from || a.to - b.to || a.kind.localeCompare(b.kind));
+    const paths = edges.map(edge => {
+        const a = positions.get(edge.from), b = positions.get(edge.to);
+        const direction = Math.sign(b.y - a.y);
+        const start = terminal(a, direction || 1, b);
+        const end = terminal(b, -direction || 1, a);
+        end.port.arrow = edge.kind === "blocks";
+        const first = reserve(tracks, start.gap, start.y);
+        if (start.gap === end.gap)
+            return { edge, start, end, first };
+        // Only the two outer gutters continue past a full-width goal or caption.
+        const sameGroup = groups.get(edge.from) === groups.get(edge.to);
+        const choices = sameGroup ? Array.from({ length: cols + 1 }, (_, i) => i) : [0, cols];
+        const low = Math.min(start.gap, end.gap);
+        let column = 0, best = Infinity;
+        for (const col of choices) {
+            const active = gutters.get(col)?.reduce((n, slot) => n + Number(slot.order >= low), 0) ?? 0;
+            const cost = active * pitch + Math.abs(col * pitch - a.x) + Math.abs(col * pitch - b.x);
+            if (cost < best) {
+                best = cost;
+                column = col;
+            }
+        }
+        const via = gutters.get(column)?.find(slot => slot.order < low) ?? reserve(gutters, column);
+        via.order = Math.max(start.gap, end.gap);
+        const last = reserve(tracks, end.gap, end.y);
+        return { edge, start, end, first, via, last };
+    });
+    function distribute(slots, center, span, spacing = 6) {
+        slots.sort((a, b) => a.order - b.order);
+        let total = 0;
+        for (let i = 1; i < slots.length; i++) {
+            const arrows = Number(!!slots[i - 1].arrow) + Number(!!slots[i].arrow);
+            total += spacing + arrows * 3;
+            slots[i].position = total;
+        }
+        const scale = Math.min(1, span / Math.max(1, total));
+        for (const slot of slots)
+            slot.position = center + (slot.position - total / 2) * scale;
     }
-    const track = y1 + sign * (dy ? 8 : 12);
-    const bypass = dy ? ` H${width + sign * 4} V${y2 - sign * 9}` : "";
-    return `M${x1} ${y1} V${track}${bypass} H${x2} V${y2}`;
+    const highlightedBlockWidth = 2.35;
+    const margins = Array(cols + 1).fill(inset);
+    for (const [col, slots] of gutters) {
+        const outer = col === 0 || col === cols;
+        const span = Math.ceil((slots.length - 1) * highlightedBlockWidth);
+        const margin = Math.max(inset, Math.min(pitch / 4, outer ? span + 3 : span / 2 + 3));
+        margins[col] = margin;
+        const center = outer ? (col ? width - margin / 2 : margin / 2) : col * pitch;
+        distribute(slots, center, outer ? margin - 3 : 2 * margin - 6);
+    }
+    for (const columns of ports.values()) {
+        for (const [col, slots] of columns) {
+            const left = col * pitch + margins[col], right = (col + 1) * pitch - margins[col + 1];
+            const padding = slots.some(slot => slot.arrow) ? 5 : 10;
+            distribute(slots, (left + right) / 2, right - left - 2 * padding, 3);
+        }
+    }
+    const extra = new Map();
+    for (const [gap, slots] of tracks) {
+        const growth = Math.ceil((slots.length - 1) * highlightedBlockWidth) - 2 * (halfGap - 11);
+        if (growth > 0)
+            extra.set(gap, growth);
+    }
+    function shift(y) {
+        let result = y;
+        for (const [gap, growth] of extra)
+            if (gap < y)
+                result += growth;
+        return result;
+    }
+    for (const [gap, slots] of tracks) {
+        const growth = extra.get(gap) ?? 0;
+        distribute(slots, shift(gap) + growth / 2, 2 * (halfGap - 11) + growth);
+    }
+    for (const box of positions.values()) {
+        const col = Math.floor(box.x / pitch);
+        const left = margins[box.w > pitch ? 0 : col] - inset;
+        const right = margins[box.w > pitch ? cols : col + 1] - inset;
+        box.x += (left - right) / 2;
+        box.w -= left + right;
+        box.y = shift(box.y);
+    }
+    for (const lane of lanes) {
+        lane.h = shift(lane.y + lane.h) - shift(lane.y);
+        lane.y = shift(lane.y);
+    }
+    for (const caption of captions)
+        caption.y = shift(caption.y);
+    const routes = new Map(paths.map(({ edge, start, end, first, via, last }) => {
+        const detour = via && last ? ` H${via.position} V${last.position}` : "";
+        return [edge, `M${start.port.position} ${shift(start.y)} V${first.position}${detour} H${end.port.position} V${shift(end.y)}`];
+    }));
+    return { w: width, h: shift(height), routes };
 }
 // Reserve separate ports and bypass tracks before drawing. In the phone
 // layout the same routing problem is rotated by swapping x and y.
@@ -39,13 +131,6 @@ function routePath(edges, positions, bands, captions, vertical, width, height) {
     const ports = new Map();
     const tracks = new Map();
     const bypass = new Map();
-    function reserve(bank, key, order = 0) {
-        if (!bank.has(key))
-            bank.set(key, []);
-        const slot = { position: 0, order };
-        bank.get(key).push(slot);
-        return slot;
-    }
     const point = (x, y) => vertical ? y + " " + x : x + " " + y;
     const paths = new Map();
     for (const edge of edges) {
@@ -194,6 +279,17 @@ export function arrangeStars(project, width, mode, focus) {
     const extent = Math.max(320, width - 24);
     const cols = Math.max(2, Math.floor(extent / 152));
     const pitch = extent / cols;
+    const grid = { cols, halfGap: 22, inset: 13, groups: project.owner };
+    // A non-virtual grid draws all relations at once, even at the minimum 0.86 zoom.
+    if (mode === "issues" && project.byId.size <= 20) {
+        grid.halfGap = Math.max(grid.halfGap, 11 + Math.ceil(project.edges.length * 0.6));
+        grid.inset = Math.max(grid.inset, Math.min(26, Math.ceil(project.edges.length / (1.5 * cols))));
+    }
+    if (mode === "issues" && project.byId.size > 20) {
+        grid.halfGap = 32;
+        grid.inset = 24;
+    }
+    const { halfGap } = grid;
     const row = project.hits.size > 20 && (project.groups[0]?.members.length ?? 0) <= 4 * cols ? 94 : 86;
     const path = mode === "path" ? pathRows(project, focus) : null;
     let y = 0;
@@ -201,18 +297,19 @@ export function arrangeStars(project, width, mode, focus) {
     const compact = (items, left, span) => {
         if (!items.length)
             return 0;
+        const stride = path ? row : row - 22 + 2 * halfGap;
         const rows = Math.ceil(items.length / span);
         items.forEach((node, i) => {
             const column = i % span;
             const line = Math.floor(i / span);
             positions.set(node.iid, {
                 x: (left + column + 0.5) * pitch,
-                y: y + (line + 0.5) * row,
-                w: pitch - 26,
+                y: y + (line + 0.5) * stride,
+                w: pitch - 2 * grid.inset,
                 h: row - 22,
             });
         });
-        return rows;
+        return rows * stride;
     };
     const vertical = !!path && width < 560;
     if (path && vertical) {
@@ -281,7 +378,7 @@ export function arrangeStars(project, width, mode, focus) {
         if (path.members.length) {
             captions.push({ x: extent / 2, y: y + 10, text: `目标内命中 · ${path.members.length} 项` });
             y += 30;
-            y += compact(path.members, 0, cols) * row;
+            y += compact(path.members, 0, cols);
             const members = { top: main.bottom, bottom: y, pitch };
             for (const n of path.members)
                 bands.set(positions.get(n.iid), members);
@@ -307,28 +404,40 @@ export function arrangeStars(project, width, mode, focus) {
         for (const group of project.groups) {
             const start = y;
             positions.set(group.root.iid, {
-                x: extent / 2, y: y + 29, w: extent - 26, h: 36,
+                x: extent / 2, y: y + halfGap + 18, w: extent - 2 * grid.inset, h: 36,
             });
-            y += 58;
-            y += compact(group.members, 0, cols) * row;
+            y += 36 + 2 * halfGap;
+            y += compact(group.members, 0, cols);
             lanes.push({ x: 0, y: start + 2, w: extent, h: y - start - 4 });
         }
         if (project.independent.length) {
             if (project.groups.length) {
                 captions.push({
                     x: extent / 2,
-                    y: y + 13,
+                    y: y + halfGap + 13,
                     text: "未归入目标 · " + project.independent.length,
                 });
-                y += 25;
+                y += 25 + 2 * halfGap;
             }
-            y += compact(project.independent, 0, cols) * row;
+            y += compact(project.independent, 0, cols);
         }
+        y += halfGap;
     }
-    const routes = path ? routePath(project.edges.filter(edge => {
+    const positioned = project.edges.filter(edge => {
         const a = positions.get(edge.from), b = positions.get(edge.to);
-        return a && b && a !== b && (edge.kind === "blocks" || edge.from === focus.iid ||
+        return a && b && a !== b && (!path || edge.kind === "blocks" || edge.from === focus.iid ||
             edge.to === focus.iid || a.h === 40 && b.h === 40);
-    }), positions, bands, captions, vertical, w, y) : { w, h: y, routes: null };
+    });
+    if (mode === "issues" && positions.size > 20) {
+        const lastBottom = y - 2 * halfGap;
+        const onLastRow = (id) => {
+            const box = positions.get(id);
+            return box.y + box.h / 2 === lastBottom;
+        };
+        if (!positioned.some(e => onLastRow(e.from) && onLastRow(e.to)))
+            y = lastBottom + 9;
+    }
+    const routes = path ? routePath(positioned, positions, bands, captions, vertical, w, y)
+        : routeRows(positioned, positions, w, grid, y, lanes, captions);
     return { positions, tiles, lanes, captions, path, ...routes };
 }

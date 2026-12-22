@@ -62,6 +62,28 @@ export class ApiError extends Error {
   }
 }
 
+export function rejectedBeforeDispatch(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false;
+  switch (error.status) {
+    case 400: return error.code === "BAD_REQUEST";
+    case 403: return ["CAPABILITY_FORBIDDEN", "CAPABILITY_UNKNOWN"].includes(error.code);
+    case 409: return error.code === "TARGET_WRITE_BARRIER_UNKNOWN";
+    case 422: return ["CAPABILITY_UNIMPLEMENTED", "CAPABILITY_UNSUPPORTED_BY_PLATFORM",
+      "CAPABILITY_UNSUPPORTED_BY_PLAN", "CAPABILITY_UNSUPPORTED"].includes(error.code);
+    case 503: return error.code === "OFFLINE_CANNOT_SUBMIT_DRAFT";
+    default: return false;
+  }
+}
+
+export function isAuthFailure(error: { status?: number; code: string }): boolean {
+  return error.status === 401 || ["IDENTITY_CHANGED", "IDENTITY_MISMATCH", "AUTH_GENERATION_CHANGED",
+    "AUTH_EXPIRED", "AUTH_REQUIRED"].includes(error.code);
+}
+
+function projectAccessRevoked(error: ApiError): boolean {
+  return ["PROJECT_NOT_MEMBER", "ISSUE_ACCESS_DENIED"].includes(error.code);
+}
+
 interface CallOptions {
   method?: "GET" | "POST" | "DELETE";
   body?: unknown;
@@ -157,12 +179,12 @@ function sharedFilterQuery(params: SharedIssueFilterInput & { analysis?:boolean 
 }
 
 const transport: Omit<Api, "submitCommand" | "submitDraft" | "verifyOperation"> = {
-  backend: () => call<BackendInfo>("/api/backend"),
+  backend: () => call<BackendInfo>("/api/backend", { signal: AbortSignal.timeout(5000) }),
   authCheck: () => call<AuthCheckResponse>("/api/auth/check", { method: "POST" }),
   diagnostics: () => call<Record<string, unknown>>("/api/diagnostics"),
   diagnosticsPackage: () =>
     call<DiagnosticsPackageResponse>("/api/diagnostics/package", { method: "POST" }),
-  projects: () => call<ProjectsResponse>("/api/projects"),
+  projects: () => call<ProjectsResponse>("/api/projects", { signal: AbortSignal.timeout(5000) }),
   addProject: (address) =>
     call<AddProjectResponse>("/api/projects", { method: "POST", body: { address } }),
   removeProject: (projectId) =>
@@ -240,20 +262,40 @@ export function createApi(
   current: () => { epoch: number; access?: AccessContextRef },
   denied: (error: ApiError) => void,
 ): Api {
-  async function checked<T extends ProjectQuery | OperationsListResponse>(
-    projectId: ProjectRef, request: Promise<T>, target?: QueryTarget,
-  ): Promise<T> {
-    const { epoch, access } = current();
+  async function forAccess<T>(request: Promise<T>): Promise<T> {
+    const { access, epoch } = current();
+    const key = accessKey(access);
+    function assertAccess() {
+      if (key !== accessKey(current().access)) throw new DOMException("授权已切换", "AbortError");
+    }
     let result: T;
     try {
       result = await request;
     } catch (error) {
-      if (current().epoch === epoch && error instanceof ApiError &&
-          (error.status === 401 || error.status === 403 || (typeof target !== "number" && error.status === 404))) denied(error);
+      assertAccess();
+      if (key && current().epoch !== epoch && error instanceof ApiError && isAuthFailure(error)) denied(error);
       throw error;
     }
-    if (current().epoch !== epoch) throw new DOMException("项目已切换", "AbortError");
+    assertAccess();
+    return result;
+  }
+  async function checked<T extends ProjectQuery | OperationsListResponse>(
+    projectId: ProjectRef, request: Promise<T>, target?: QueryTarget,
+  ): Promise<T> {
+    const { epoch, access } = current();
     const key = accessKey(access);
+    let result: T;
+    try {
+      result = await request;
+    } catch (error) {
+      const active = current();
+      if (error instanceof ApiError && key === accessKey(active.access) &&
+          (isAuthFailure(error) ? Boolean(key) : active.epoch === epoch &&
+            (projectAccessRevoked(error) || error.status === 403 || (typeof target !== "number" && error.status === 404)))) denied(error);
+      throw error;
+    }
+    const active = current();
+    if (active.epoch !== epoch || key !== accessKey(active.access)) throw new DOMException("项目已切换", "AbortError");
     if (!key || key !== accessKey(result?.accessContext) ||
         !matchesIdentity(result, projectId, result.accessContext) ||
         (target != null && (!("data" in result) || !matchesQuery(result, projectId, target)))) {
@@ -284,13 +326,16 @@ export function createApi(
       }
       return result;
     } catch (error) {
-      if (current().epoch === epoch && error instanceof ApiError &&
-          (error.status === 401 || error.code === "AUTH_GENERATION_CHANGED")) denied(error);
+      const active = current();
+      if (error instanceof ApiError && key === accessKey(active.access) &&
+          (isAuthFailure(error) || (active.epoch === epoch && projectAccessRevoked(error)))) denied(error);
       throw error;
     }
   }
   return {
     ...transport,
+    sync: (id, reason) => forAccess(transport.sync(id, reason)),
+    projects: () => forAccess(transport.projects()),
     billboard: (id, filters, signal) => checked(id, transport.billboard(id, filters, signal), "billboard"),
     starMap: (id, filters, signal) => checked(id, transport.starMap(id, filters, signal), "star-map"),
     issueReader: (id, iid, options) => checked(id, transport.issueReader(id, iid, options), iid),

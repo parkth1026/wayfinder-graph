@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
+  lstatSync,
   readFileSync,
   readdirSync,
   renameSync,
@@ -17,14 +18,16 @@ import { controlSignature, type ControlRequest, type ControlResponse } from "../
 import net from "node:net";
 import { listCredentialSlots, parseCredentialTarget } from "../../server/lib/credentials.ts";
 import type { CredentialSlot } from "../../server/lib/credentials.ts";
+import { acquireDataDir, configDigest, matchesBackend } from "../../server/lib/data-dir-owner.ts";
 import { PRODUCT_VERSION } from "../../server/lib/product.ts";
 import { pidAlive, readRuntime } from "../../server/lib/runtime.ts";
-import { readLocalProjects } from "../../server/lib/project-list.ts";
+import { canonicalApiBase, readLocalProjects } from "../../server/lib/project-list.ts";
 import { TraySupervisor, type SupervisedInstanceHandle } from "./tray-supervisor.ts";
 import {
   cachedOrigin,
   identityDirName,
   identitiesDirPath,
+  readHubRuntime,
   readIdentityCache,
   readLastUsed,
   readRegistry,
@@ -101,6 +104,8 @@ function writeJsonAtomic(file: string, value: unknown): void {
   renameSync(tmp, file);
 }
 
+type BackendTarget = Pick<RegistryEntry, "backendId" | "pid" | "port" | "dataDir">;
+
 async function fetchJson<T>(
   url: string,
   init: RequestInit = {},
@@ -109,6 +114,7 @@ async function fetchJson<T>(
   try {
     const response = await fetch(url, {
       ...init,
+      redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) return null;
@@ -129,6 +135,7 @@ export class ConnectionManager {
   private spawns = new Map<string, SpawnState>();
   private guards = new Map<string, TraySupervisor>();
   private launching = new Map<string, ReturnType<ConnectionManager["launch"]>>();
+  private pendingOwnership = new Set<number>();
   private shuttingDown = false;
   private authority: AdmissionAuthority;
   private leases = new Map<PermitId, { owner: string; permit: AdmissionPermit; timer: NodeJS.Timeout }>();
@@ -144,12 +151,23 @@ export class ConnectionManager {
     this.deps = deps;
     this.authority = new AdmissionAuthority({ dataRoot: deps.dataRoot });
     for (const entry of this.registry().backends) {
-      if (pidAlive(entry.pid) && dirname(entry.dataDir) === identitiesDirPath(deps.dataRoot) &&
+      if (pidAlive(entry.pid) && this.localDir(entry.dataDir) &&
           this.isProxiable(entry.backendId)) {
         if (recordedStop(entry)) this.shutdownAccepted({ id: entry.backendId, pid: entry.pid, port: entry.port });
-        else if (entry.productVersion === PRODUCT_VERSION) this.supervise(entry.backendId, entry.dataDir, entry);
+        else if (entry.productVersion === PRODUCT_VERSION) {
+          void this.owns(entry).then(owned => {
+            if (owned && !this.spawns.has(entry.backendId)) this.supervise(entry.backendId, entry.dataDir, entry);
+          });
+        }
       }
     }
+  }
+
+  private directoryConflict(connectionId: string) {
+    const error = hubError(409, "STALE_BACKEND", "无法独占数据目录，请确认原后端已退出。", { retryable: true });
+    this.guards.delete(connectionId);
+    this.spawns.set(connectionId, { status: "start-failed", at: Date.now(), pid: null, port: null, error });
+    return { ok: false as const, error };
   }
 
   private supervise(id: string, dir: string, first: { pid: number; port: number }) {
@@ -172,10 +190,14 @@ export class ConnectionManager {
       },
       verifyOldInstanceReleased: async previous => {
         if (!previous) return true;
-        const runtime = readRuntime(dir);
-        return !this.shuttingDown && !pidAlive(previous.pid) && !pidAlive(runtime?.pid);
+        if (this.shuttingDown || pidAlive(previous.pid)) return false;
+        if (!pidAlive(readRuntime(dir)?.pid)) return true;
+        if (this.guards.get(id) === guard) this.directoryConflict(id);
+        return false;
       },
-      probeLocalHealth: async instance => ({ healthy: await this.backendHealthy(instance) }),
+      probeLocalHealth: async instance => ({
+        healthy: Boolean(await this.backendHealthy({ ...instance, backendId: id, dataDir: dir })),
+      }),
     });
     this.guards.set(id, guard);
     let nextProbe = 0;
@@ -184,7 +206,7 @@ export class ConnectionManager {
       try {
         const active = guard.activeInstance;
         const observed = active ?? guard.previousExitedInstance;
-        const exited = observed && !pidAlive(observed.pid);
+        const exited = observed && !this.pendingOwnership.has(observed.pid) && !pidAlive(observed.pid);
         if (observed && (!active || exited || Date.now() >= nextProbe)) {
           const state = this.spawns.get(id);
           if (state?.status === "auth-failed" || recordedStop({ dataDir: dir, backendId: id, ...observed })) {
@@ -208,6 +230,7 @@ export class ConnectionManager {
           nextProbe = Date.now() + 5000;
           await guard.tick();
         }
+        if (this.guards.get(id) !== guard) return;
         if (guard.state === "failed-awaiting-user") {
           this.spawns.set(id, { status: "start-failed", at: Date.now(), pid: null, port: null,
             error: hubError(502, "RESTART_LIMIT", "后端反复退出，已暂停自动重启。请检查日志后手动重试。", { retryable: true }) });
@@ -299,6 +322,16 @@ export class ConnectionManager {
     return readRegistry(this.deps.dataRoot);
   }
 
+  private localDir(dir: string) {
+    const parent = identitiesDirPath(this.deps.dataRoot);
+    try {
+      return dirname(dir) === parent && resolve(dir) === dir &&
+        lstatSync(parent).isDirectory() && lstatSync(dir).isDirectory();
+    } catch {
+      return false;
+    }
+  }
+
   private resolveConnection(
     connectionId: string,
   ):
@@ -307,12 +340,14 @@ export class ConnectionManager {
     const identitiesDir = identitiesDirPath(this.deps.dataRoot);
     const entry = this.registry().backends.find((b) => b.backendId === connectionId) ?? null;
     if (entry) {
+      if (!this.localDir(entry.dataDir)) return { found: false, entry: null, config: null, dataDir: null };
       const config = readJsonSafe<BackendConfig | null>(join(entry.dataDir, "backend.json"), null);
       return { found: true, entry, config, dataDir: entry.dataDir };
     }
-    if (!existsSync(identitiesDir)) return { found: false, entry: null, config: null, dataDir: null };
+    if (!lstatSync(identitiesDir, { throwIfNoEntry: false })?.isDirectory()) return { found: false, entry: null, config: null, dataDir: null };
     for (const name of readdirSync(identitiesDir)) {
       const dataDir = join(identitiesDir, name);
+      if (!this.localDir(dataDir)) continue;
       const config = readJsonSafe<BackendConfig | null>(join(dataDir, "backend.json"), null);
       if (config?.backendId === connectionId) return { found: true, entry: null, config, dataDir };
     }
@@ -323,11 +358,18 @@ export class ConnectionManager {
     return !config?.trustProxy?.proxyToken;
   }
 
-  private backendHealthy(entry: { pid: number; port: number }): Promise<boolean> {
-    if (!pidAlive(entry.pid)) return Promise.resolve(false);
-    return fetchJson<{ ok: boolean; pid: number }>(
-      `http://127.0.0.1:${entry.port}/api/health`,
-    ).then((health) => Boolean(health?.ok && health.pid === entry.pid));
+  private async owns({ dataDir, backendId, pid, port }: BackendTarget) {
+    if (!this.localDir(dataDir) || !pidAlive(pid) || !Number.isInteger(port) || port < 1 || port > 65535)
+      return false;
+    return matchesBackend(dataDir, backendId, pid, port).catch(() => false);
+  }
+
+  async backendHealthy(entry: BackendTarget, timeout = 5000) {
+    if (!(await this.owns(entry))) return null;
+    const health = await fetchJson<{ ok: boolean; pid: number; identityVerified: boolean }>(
+      `http://127.0.0.1:${entry.port}/api/health`, {}, timeout,
+    );
+    return health?.ok && health.pid === entry.pid && pidAlive(entry.pid) ? health : null;
   }
 
   // ── 连接列表（api-mock §1） ──
@@ -365,8 +407,9 @@ export class ConnectionManager {
     };
 
     const seenDirs = new Set<string>();
-    for (const entry of registry.backends) {
-      if (entry.dataDir && dirname(entry.dataDir) !== identitiesDirPath(this.deps.dataRoot))
+    const running = await Promise.all(registry.backends.map(entry => this.owns(entry)));
+    for (const [index, entry] of registry.backends.entries()) {
+      if (!this.localDir(entry.dataDir))
         continue; // 只列身份目录下的后端（旧包遗留条目不算连接）
       seenDirs.add(resolve(entry.dataDir));
       const config = readJsonSafe<BackendConfig | null>(join(entry.dataDir, "backend.json"), null);
@@ -380,14 +423,14 @@ export class ConnectionManager {
         identityId: entry.identityId,
         identityUsername: entry.identityUsername,
         credentialAccount: entry.account,
-        running: spawn?.status === "starting" || pidAlive(entry.pid),
+        running: spawn?.status === "starting" || running[index],
         lastUsed: lastUsed?.platform === entry.platform && lastUsed.host === entry.host &&
           lastUsed.identityId === entry.identityId && lastUsed.account === entry.account,
         autoEnter: false,
         credentialState: cred.credentialState,
         credentialVerifiedAt: cred.credentialVerifiedAt,
         directOnly,
-        entry: directOnly ? `http://127.0.0.1:${entry.port}/` : null,
+        entry: directOnly && running[index] ? `http://127.0.0.1:${entry.port}/` : null,
         productVersion: entry.productVersion ?? null,
         starting: spawn?.status === "starting",
         localProjects: config ? readLocalProjects(entry.dataDir, config, entry.identityId) : [],
@@ -396,10 +439,10 @@ export class ConnectionManager {
 
     // 身份目录里登记过但 registry 无条目的连接（上次认证失败被摘牌 / 登记后未起过）。
     const identitiesDir = identitiesDirPath(this.deps.dataRoot);
-    if (existsSync(identitiesDir)) {
+    if (lstatSync(identitiesDir, { throwIfNoEntry: false })?.isDirectory()) {
       for (const name of readdirSync(identitiesDir)) {
         const dataDir = join(identitiesDir, name);
-        if (seenDirs.has(resolve(dataDir))) continue;
+        if (!this.localDir(dataDir) || seenDirs.has(resolve(dataDir))) continue;
         const config = readJsonSafe<BackendConfig | null>(join(dataDir, "backend.json"), null);
         if (!config?.backendId || !config.source?.baseUrl) continue;
         const host =
@@ -483,8 +526,9 @@ export class ConnectionManager {
     const guard = this.guards.get(connectionId);
     if (!recovering && guard?.state === "backing-off") {
       const previous = guard.previousExitedInstance;
-      if ((previous && pidAlive(previous.pid)) || pidAlive(readRuntime(dir)?.pid))
+      if (previous && pidAlive(previous.pid))
         return { ok: true, connectionId, status: "starting", entry: `/c/${connectionId}/` };
+      if (pidAlive(readRuntime(dir)?.pid)) return this.directoryConflict(connectionId);
       // 用户显式重试且旧实例已退出：结束退避周期并立即拉起（同 userRetry 语义），新监督随 spawn 建立。
       this.guards.delete(connectionId);
     }
@@ -538,8 +582,19 @@ export class ConnectionManager {
         ?.port as number | undefined) ?? entry?.port;
     const port = await this.pickPort(previousPort);
     if (this.shuttingDown) return { ok: false, error: hubError(503, "STOPPING", "Hub 正在退出") };
-    const proxyToken = randomBytes(32).toString("base64url");
-    this.stampTrustProxy({ dataDir: dir, proxyToken });
+    const owner = await acquireDataDir(dir).catch(() => null);
+    if (!owner) return this.directoryConflict(connectionId);
+    let digest: string;
+    try {
+      if (this.shuttingDown) return { ok: false, error: hubError(503, "STOPPING", "Hub 正在退出") };
+      const file = join(dir, "backend.json");
+      const current = readJsonSafe<BackendConfig | null>(file, null);
+      if (current?.backendId !== connectionId || !current.trustProxy?.proxyToken) return this.directoryConflict(connectionId);
+      writeJsonAtomic(file, { ...current, trustProxy: { proxyToken: randomBytes(32).toString("base64url") } });
+      digest = configDigest(dir);
+    } finally {
+      await owner.release();
+    }
     const child = spawn(
       process.execPath,
       [
@@ -551,7 +606,8 @@ export class ConnectionManager {
         "--web-root",
         join(this.deps.packageRoot, "web"),
       ],
-      { cwd: this.deps.dataRoot, stdio: "ignore", windowsHide: true, detached: true },
+      { cwd: this.deps.dataRoot, stdio: ["ignore", "ignore", "ignore", "ipc"], windowsHide: true, detached: true,
+        env: { ...process.env, WAYFINDER_START_CONFIG_SHA256: digest } },
     );
     child.unref();
     const pid = child.pid ?? null;
@@ -564,7 +620,15 @@ export class ConnectionManager {
     });
     this.deps.log("info", `spawn backend connection=${connectionId} pid=${pid} port=${port}`);
     child.on("error", () => this.deps.log("error", "backend spawn error", { connectionId }));
-    if (pid) this.supervise(connectionId, dir, { pid, port });
+    if (pid) {
+      this.pendingOwnership.add(pid);
+      child.once("message", message => {
+        if (message === "directory-conflict" && this.spawns.get(connectionId)?.pid === pid)
+          this.directoryConflict(connectionId);
+      });
+      child.once("disconnect", () => this.pendingOwnership.delete(pid));
+      this.supervise(connectionId, dir, { pid, port });
+    }
     void this.watchStartup({ connectionId, dataDir: dir, port, pid, entry, recovering });
     return {
       ok: true,
@@ -590,12 +654,8 @@ export class ConnectionManager {
       let healthyPid: number | null = null;
       for (let i = 0; i < 120; i += 1) {
         if (!stillStarting()) return;
-        const health = await fetchJson<{ ok: boolean; pid: number }>(
-          `http://127.0.0.1:${port}/api/health`,
-          {},
-          1500,
-        );
-        if (health?.ok && health.pid === pid) {
+        const health = pid && await this.backendHealthy({ backendId: connectionId, dataDir, pid, port }, 1500);
+        if (health) {
           healthyPid = health.pid;
           break;
         }
@@ -633,7 +693,7 @@ export class ConnectionManager {
           this.guards.delete(connectionId);
           await guard.userStop();
         }
-        if (!(await this.requestYield({ pid: healthyPid, port }))) {
+        if (!(await this.requestYield({ pid: healthyPid, port, backendId: connectionId, dataDir }))) {
           const error = hubError(409, "STALE_BACKEND",
             `认证失败的后端尚未退出（pid ${healthyPid}），请在进程退出后重试。`, { retryable: true });
           this.spawns.set(connectionId, { status: "start-failed", at: Date.now(), pid, port, error });
@@ -641,7 +701,7 @@ export class ConnectionManager {
         }
         await updateRegistry(this.deps.dataRoot, (registry) => ({
           ...registry,
-          backends: registry.backends.filter((b) => b.port !== port),
+          backends: registry.backends.filter((b) => b.pid !== healthyPid || b.port !== port),
         }));
         const error = hubError(
           200,
@@ -735,11 +795,12 @@ export class ConnectionManager {
   }
 
   /** 请求一个在跑后端让位：POST /api/backend/shutdown，等 ≤3s；true=已让位。 */
-  private async requestYield(entry: { pid: number; port: number }): Promise<boolean> {
+  private async requestYield(entry: BackendTarget): Promise<boolean> {
     if (!pidAlive(entry.pid)) return true;
-    if (!(await this.backendHealthy(entry))) return !pidAlive(entry.pid);
+    if (!(await this.backendHealthy(entry)) || !(await this.owns(entry))) return !pidAlive(entry.pid);
     await fetch(`http://127.0.0.1:${entry.port}/api/backend/shutdown`, {
       method: "POST",
+      redirect: "error",
       signal: AbortSignal.timeout(3000),
     }).catch(() => {});
     return waitForExit(entry.pid);
@@ -760,28 +821,21 @@ export class ConnectionManager {
     });
   }
 
-  private stampTrustProxy(params: { dataDir: string; proxyToken: string }): void {
-    const { dataDir, proxyToken } = params;
-    const file = join(dataDir, "backend.json");
-    const config = readJsonSafe<BackendConfig | null>(file, null);
-    writeJsonAtomic(file, { ...config, trustProxy: { proxyToken } });
-  }
-
   /** 供反代读取某连接当前的代理 token。 */
-  proxyTokenOf(connectionId: string): string | null {
-    const { config } = this.resolveConnection(connectionId);
-    return config?.trustProxy?.proxyToken ?? null;
+  proxyTokenOf(target: BackendTarget): string | null {
+    const { entry, dataDir, config } = this.resolveConnection(target.backendId);
+    const current = entry ?? this.spawns.get(target.backendId);
+    if (current?.pid !== target.pid || current.port !== target.port || dataDir !== target.dataDir ||
+        config?.backendId !== target.backendId || !pidAlive(target.pid)) return null;
+    return config.trustProxy?.proxyToken ?? null;
   }
 
   /** 反代目标（registry 条目优先，内存 spawn 次之）；附数据目录供死因摘要读取 runtime.json。 */
-  proxyTargetOf(
-    connectionId: string,
-  ): { port: number; pid: number | null; dataDir: string | null } | null {
-    const entry = this.registry().backends.find((b) => b.backendId === connectionId);
-    if (entry) return { port: entry.port, pid: entry.pid, dataDir: entry.dataDir };
-    const spawn = this.spawns.get(connectionId);
-    if (spawn?.port) return { port: spawn.port, pid: spawn.pid, dataDir: null };
-    return null;
+  proxyTargetOf(backendId: string): BackendTarget | null {
+    const { entry, dataDir } = this.resolveConnection(backendId);
+    if (entry) return entry;
+    const spawn = this.spawns.get(backendId);
+    return spawn?.port && spawn.pid && dataDir ? { backendId, pid: spawn.pid, port: spawn.port, dataDir } : null;
   }
 
   /** 是否允许代理该连接（K13：只代理 backend.json 带 trustProxy 的后端）。 */
@@ -813,11 +867,11 @@ export class ConnectionManager {
       return { ok: true, connectionId, status: spawn.status, error: spawn.error ?? undefined };
     }
     const worker = spawn ?? entry;
-    if (worker && worker.port && pidAlive(worker.pid)) {
-      const health = await fetchJson<{ ok: boolean; pid: number; identityVerified: boolean }>(
-        `http://127.0.0.1:${worker.port}/api/health`, {}, 1500,
-      );
-      if (health?.ok && health.pid === worker.pid)
+    if (worker?.port && worker.pid && pidAlive(worker.pid)) {
+      const health = await this.backendHealthy({
+        backendId: connectionId, dataDir: resolved.dataDir, pid: worker.pid, port: worker.port,
+      }, 1500);
+      if (health)
         return { ok: true, connectionId, status: "ready", identityVerified: health.identityVerified === true };
       if (pidAlive(worker.pid)) {
         this.refreshStop(entry);
@@ -986,36 +1040,92 @@ export class ConnectionManager {
       identity = probed.identity;
       verifiedNow = true;
     }
+    const conflict = { ok: false as const, error: hubError(409, "STALE_BACKEND",
+      "无法确认连接归属，请检查原后端。", { retryable: true }) };
+    const parent = identitiesDirPath(this.deps.dataRoot);
+    mkdirSync(parent, { recursive: true });
+    if (!lstatSync(parent).isDirectory()) return conflict;
     const primary = identityDirName(platform, host, identity.id);
-    const bound = readJsonSafe<BackendConfig | null>(
-      join(identitiesDirPath(this.deps.dataRoot), primary, "backend.json"), null,
-    );
+    const primaryDir = join(parent, primary);
+    if (existsSync(primaryDir) && !this.localDir(primaryDir)) return conflict;
+    const bound = readJsonSafe<BackendConfig | null>(join(primaryDir, "backend.json"), null);
     // 保留首个凭据的旧目录；同主体新增凭据槽必须获得独立的绑定、验证器和操作日志。
-    const dirName = bound && (bound.auth.account !== slot.account || bound.auth.adapter !== slot.sourceKind)
+    const dirName = bound && (bound.auth?.account !== slot.account || bound.auth?.adapter !== slot.sourceKind)
       ? primary + "-slot-" + createHash("sha256").update(slotTarget).digest("hex").slice(0, 20)
       : primary;
-    const dataDir = join(identitiesDirPath(this.deps.dataRoot), dirName);
+    const dataDir = join(parent, dirName);
     mkdirSync(dataDir, { recursive: true });
     const file = join(dataDir, "backend.json");
-    const existing = readJsonSafe<BackendConfig | null>(file, null);
     const backendId = `wayfinder-graph-${dirName}`;
-    // 只写需要落定的段；既有 expectedIdentity/projects 等原样保留。
-    // trustProxy 自登记起即写入（连接由 hub 托管；start 时按次轮换新值）。
-    const initialToken = existing?.trustProxy?.proxyToken ?? randomBytes(32).toString("base64url");
-    writeJsonAtomic(file, {
-      ...existing,
-      schemaVersion: 2,
-      backendId,
-      source: { platform, baseUrl, ...(apiBase ? { apiBase } : {}) },
-      auth: {
-        adapter: slot.sourceKind,
-        host,
-        account: slot.account,
-        expectedIdentity: existing?.auth?.expectedIdentity ?? { id: identity.id, username: identity.username },
-      },
-      listen: { host: "127.0.0.1", port: existing?.listen?.port ?? 0 },
-      trustProxy: { proxyToken: initialToken },
-    });
+    const identityId = String(identity.id);
+    if (!this.localDir(dataDir)) return conflict;
+    const existing = readJsonSafe<BackendConfig | null>(file, null);
+    if (!existing && existsSync(file)) return conflict;
+    const entry = this.registry().backends.find(b => b.backendId === backendId);
+    if (entry && (entry.dataDir !== dataDir || entry.platform !== platform || entry.host !== host ||
+        entry.account !== slot.account || entry.identityId !== identityId)) return conflict;
+    if (existing && (existing.backendId !== backendId || existing.source?.platform !== platform ||
+        existing.source.baseUrl !== baseUrl || canonicalApiBase(existing) !== apiBase ||
+        existing.auth?.host !== host || existing.auth.adapter !== slot.sourceKind ||
+        existing.auth.account !== slot.account || String(existing.auth.expectedIdentity?.id) !== identityId))
+      return conflict;
+
+    if (entry && pidAlive(entry.pid)) {
+      const ownsInstance = () => {
+        const hub = readHubRuntime(this.deps.dataRoot);
+        if (hub?.phase !== "ready" || hub.pid !== process.pid || hub.productVersion !== PRODUCT_VERSION) return false;
+        const active = this.guards.get(backendId)?.activeInstance;
+        const runtime = readRuntime(dataDir);
+        const current = this.registry().backends.find(b => b.backendId === backendId);
+        return current?.pid === entry.pid && current.port === entry.port && current.dataDir === dataDir &&
+          current.identityId === identityId && current.account === slot.account && current.host === host &&
+          current.platform === platform && current.productVersion === PRODUCT_VERSION &&
+          !this.shuttingDown && active?.pid === entry.pid && active.port === entry.port &&
+          runtime?.backendId === backendId && runtime.pid === entry.pid && runtime.port === entry.port &&
+          !runtime.shutdownRequestedAt && !runtime.exitedAt;
+      };
+      if (!existing?.trustProxy?.proxyToken ||
+          !ownsInstance() || !(await this.backendHealthy(entry))) return conflict;
+      const api = `http://127.0.0.1:${entry.port}/api/`;
+      const info = await fetchJson<BackendInfo>(api + "backend");
+      if (info?.backendId !== backendId || info.source?.platform !== platform || info.source.baseUrl !== baseUrl ||
+          info.source.apiBase !== apiBase || info.auth?.account !== slot.account ||
+          info.auth.provider !== slot.sourceKind || String(info.auth.expectedIdentity?.id) !== identityId ||
+          String(info.identity?.id) !== identityId || !ownsInstance()) return conflict;
+      const checked = await fetchJson<BackendAuthInfo & { error?: { code: string } }>(
+        api + "auth/check", { method: "POST" }, 3000);
+      if (checked?.error) return { ok: false, error: hubError(409, checked.error.code, "凭据核验失败") };
+      if (checked?.auth?.status !== "ready" || String(checked.identity?.id) !== identityId ||
+          !ownsInstance() || !pidAlive(entry.pid)) return conflict;
+      await this.markLastUsed(backendId, entry);
+      return { ok: true, connectionId: backendId,
+        start: { ok: true, connectionId: backendId, status: "ready", entry: `/c/${backendId}/` } };
+    }
+
+    if (!existing?.trustProxy?.proxyToken) {
+      const owner = await acquireDataDir(dataDir).catch(() => null);
+      if (!owner) return conflict;
+      try {
+        if (existing ? JSON.stringify(readJsonSafe(file, null)) !== JSON.stringify(existing) : existsSync(file))
+          return conflict;
+        writeJsonAtomic(file, {
+          ...existing,
+          schemaVersion: 2,
+          backendId,
+          source: { platform, baseUrl, apiBase },
+          auth: {
+            adapter: slot.sourceKind,
+            host,
+            account: slot.account,
+            expectedIdentity: existing?.auth.expectedIdentity ?? { id: identity.id, username: identity.username },
+          },
+          listen: { host: "127.0.0.1", port: existing?.listen?.port ?? 0 },
+          trustProxy: { proxyToken: randomBytes(32).toString("base64url") },
+        });
+      } finally {
+        await owner.release();
+      }
+    }
     if (verifiedNow) {
       const updated = readIdentityCache(this.deps.dataRoot);
       updated.slots ??= {};
@@ -1117,11 +1227,13 @@ export class ConnectionManager {
   }> {
     this.shuttingDown = true;
     const registry = this.registry();
-    const targets = new Map(registry.backends.map(({ backendId, pid, port }) => [backendId, { backendId, pid, port }]));
+    const targets = new Map<string, BackendTarget>(registry.backends.map(entry => [entry.backendId, entry]));
     for (const [backendId, state] of this.spawns) {
       if ((state.status === "starting" || state.status === "stopping" || state.error?.code === "STALE_BACKEND" && state.status === "start-failed") &&
-          state.pid && state.port)
-        targets.set(backendId, { backendId, pid: state.pid, port: state.port });
+          state.pid && state.port) {
+        const { dataDir } = this.resolveConnection(backendId);
+        if (dataDir) targets.set(backendId, { backendId, dataDir, pid: state.pid, port: state.port });
+      }
     }
     const stopping: string[] = [];
     const refused: { backendId: string; pid: number; port: number }[] = [];

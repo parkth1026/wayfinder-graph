@@ -227,6 +227,20 @@ test("从连接页登记同一主体的两个凭据槽，分开授权目录并�
     const { connectionId, error } = await w.get("/api/hub/connections", { origin, slotTarget });
     assert.ok(connectionId, error?.code);
     await until(async () => (await w.status(connectionId)).status === "ready");
+    const pid = (await w.api(connectionId, "health")).pid;
+    const file = join(w.root, "identities", connectionId.slice("wayfinder-graph-".length), "backend.json");
+    const before = readFileSync(file, "utf8");
+    const repeat = () => w.get("/api/hub/connections", { origin, slotTarget });
+    for (const result of await Promise.all([repeat(), repeat()])) {
+      assert.equal(result.connectionId, connectionId, result.error?.code);
+      assert.equal(result.status, "ready");
+    }
+    const after = readFileSync(file, "utf8");
+    assert.ok(JSON.parse(before).trustProxy.proxyToken === JSON.parse(after).trustProxy.proxyToken);
+    assert.ok(before === after);
+    assert.equal((await w.status(connectionId)).supervision.activeInstance.pid, pid);
+    assert.equal((await w.api(connectionId, "health")).pid, pid);
+    assert.equal((await w.api(connectionId, "auth/check", {})).auth.status, "ready");
     connections.push(connectionId);
   }
   const [a, b] = connections;
@@ -241,6 +255,54 @@ test("从连接页登记同一主体的两个凭据槽，分开授权目录并�
   const count = w.platform.count;
   assert.equal((await w.api(b, "auth/check", {})).error?.code, "RATE_LIMITED");
   assert.equal(w.platform.count, count);
+});
+
+test("并发登记保留两槽绑定，拒绝错误槽和已换身份", async t => {
+  const w = await workspace(t, { slots: true });
+  const origin = w.baseUrl;
+  const [{ slotTarget: first }, { slotTarget: second }] =
+    (await w.get("/api/hub/connections/detect", { origin })).slots;
+  const add = slotTarget => w.get("/api/hub/connections", { origin, slotTarget });
+  const [a, b, again] = await Promise.all([add(first), add(second), add(first)]);
+  for (const result of [a, b, again]) assert.ok(result.connectionId, result.error?.code);
+  assert.equal(again.connectionId, a.connectionId);
+  assert.notEqual(a.connectionId, b.connectionId);
+  for (const { connectionId } of [a, b])
+    await until(async () => (await w.status(connectionId)).status === "ready");
+  const firstPid = (await w.api(a.connectionId, "health")).pid;
+  const pid = (await w.api(b.connectionId, "health")).pid;
+  assert.equal((await add(first + "-absent")).error?.code, "SLOT_ORIGIN_MISMATCH");
+  const hubFile = join(w.root, "runtime/hub.json");
+  const hub = readFileSync(hubFile, "utf8");
+  try {
+    writeFileSync(hubFile, JSON.stringify({ ...JSON.parse(hub), pid: process.pid }));
+    assert.equal((await add(first)).error?.code, "STALE_BACKEND");
+  } finally {
+    writeFileSync(hubFile, hub);
+  }
+  const registryPath = join(w.root, "backends.json");
+  const registry = JSON.parse(readFileSync(registryPath));
+  const original = JSON.stringify(registry);
+  registry.backends.find(entry => entry.backendId === a.connectionId).account = "second";
+  try {
+    writeFileSync(registryPath, JSON.stringify(registry));
+    assert.equal((await add(first)).error?.code, "STALE_BACKEND");
+  } finally {
+    writeFileSync(registryPath, original);
+  }
+  writeFileSync(join(w.root, "slots.json"), JSON.stringify({ [first]: other.token, [second]: owner.token }));
+  assert.equal((await add(first)).error?.code, "IDENTITY_CHANGED");
+  assert.equal((await w.api(b.connectionId, "health")).pid, pid);
+  assert.equal((await w.api(b.connectionId, "auth/check", {})).auth.status, "ready");
+  writeFileSync(join(w.root, "slots.json"), JSON.stringify({ [first]: owner.token, [second]: owner.token }));
+  const restored = await add(first);
+  assert.equal(restored.connectionId, a.connectionId, restored.error?.code);
+  assert.equal(restored.status, "ready");
+  assert.equal((await w.api(a.connectionId, "health")).pid, firstPid);
+  const cards = (await w.get("/api/hub/connections")).connections;
+  assert.equal(cards.length, 2);
+  for (const [slot, result] of [["first", a], ["second", b]])
+    assert.equal(cards.find(card => card.credentialAccount === slot)?.connectionId, result.connectionId);
 });
 
 for (const code of ["EPERM", "EBUSY"]) {

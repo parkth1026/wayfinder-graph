@@ -78,6 +78,7 @@ function digestTree(dirs) {
   const walk = (dir) => {
     if (!existsSync(dir)) return;
     if (!statSync(dir).isDirectory()) {
+      if (dirname(dir) === here) hash.update(relative(PRODUCT_ROOT, dir).replaceAll("\\", "/")).update("\0");
       hash.update(readFileSync(dir)).update("\0");
       return;
     }
@@ -101,6 +102,9 @@ const hasWebSource = existsSync(webSourceDir);
 const sourceDigest = digestTree([
   join(PRODUCT_ROOT, "server"),
   join(PRODUCT_ROOT, "launcher"),
+  join(PRODUCT_ROOT, "hub"),
+  join(PRODUCT_ROOT, "shared"),
+  join(PRODUCT_ROOT, "integrations"),
   join(PRODUCT_ROOT, "release"),
   ...(hasWebSource ? [webSourceDir] : [join(PRODUCT_ROOT, "web")]),
   join(PRODUCT_ROOT, "package.json"),
@@ -112,9 +116,7 @@ const testCodeDigest = digestTree([
   join(PRODUCT_ROOT, "acceptance", "suites"),
   join(PRODUCT_ROOT, "acceptance", "fixtures"),
   join(PRODUCT_ROOT, "acceptance", "real-checks"),
-  join(PRODUCT_ROOT, "acceptance", "run.mjs"),
-  join(PRODUCT_ROOT, "acceptance", "launcher-check.mjs"),
-  join(PRODUCT_ROOT, "acceptance", "regressions.mjs"),
+  ...readdirSync(here).filter((name) => name.endsWith(".mjs")).sort().map((name) => join(here, name)),
 ]);
 
 const revision = spawnSync("git", ["rev-parse", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" });

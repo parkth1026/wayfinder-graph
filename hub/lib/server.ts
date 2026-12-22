@@ -6,7 +6,8 @@ import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, normalize } from "node:path";
-import { readRuntime } from "../../server/lib/runtime.ts";
+import { pidAlive, readRuntime } from "../../server/lib/runtime.ts";
+import { matchesHubRoot } from "../../server/lib/data-dir-owner.ts";
 import { readHubRuntime } from "../../server/lib/registry.ts";
 import { hubError, HUB_BASE_PORT, HUB_PORT_SPAN, isHubError, type HubError } from "./errors.ts";
 import { errorStack, isPlainObject, parseJsonUnknown } from "../../server/lib/parse.ts";
@@ -169,7 +170,7 @@ export class HubServer {
     report: (
       phase: "starting" | "yielding" | "ready" | "reused" | "failed",
       message: string,
-    ) => void = () => {},
+    ) => void | Promise<void> = () => {},
   ): Promise<{ port: number; reused: boolean }> {
     if (this.opts.fixedConnections) {
       await this.listen(0);
@@ -200,31 +201,27 @@ export class HubServer {
       // 接管/顺延只发生在端口被占时；ConnectionManager 同样按需加载。
       const { ConnectionManager } = await import("./manager.ts");
       const probed = await ConnectionManager.probeHub(port);
-      if (this.opts.ownedOnly) {
-        const owned = probed.healthy && await this.ownedBy(probed.pid, port);
-        if (owned && probed.sameVersion) {
-          report("reused", `hub 已在运行 http://127.0.0.1:${port}/（复用，不二启）`);
-          return { port, reused: true };
-        }
-        if (owned && await ConnectionManager.requestHubYield(port)) {
+      const owned = probed.healthy && await this.ownedBy(probed.pid, port);
+      if (owned && probed.sameVersion) {
+        await report("reused", `hub 已在运行 http://127.0.0.1:${port}/（复用，不二启）`);
+        return { port, reused: true };
+      }
+      // 旧 Hub 可能先释放端口，后退出。发布新记录前必须等原 PID 退出。
+      const yieldPort = async () => {
+        const deadline = Date.now() + 3000;
+        if (!await ConnectionManager.requestHubYield(port)) return false;
+        while (pidAlive(probed.pid) && Date.now() < deadline)
+          await new Promise(resolve => setTimeout(resolve, 30));
+        return !pidAlive(probed.pid);
+      };
+      if (owned && this.opts.ownedOnly) {
+        if (await yieldPort()) {
           this.opts.log("info", `本数据根旧版 hub 已让位，回收 ${port}`);
           await this.listen(port);
           return { port: this.port!, reused: false };
         }
-        if (port === candidates[candidates.length - 1])
-          throw Object.assign(
-            new Error(`hub 端口 ${candidates[0]}–${candidates[candidates.length - 1]} 全部被占用；无可监听端口`),
-            { code: "PORTS_EXHAUSTED" },
-          );
-        this.opts.log("info", `端口 ${port} 被其他实例占用，顺延…`);
-        continue;
-      }
-      if (probed.healthy && probed.sameVersion) {
-        report("reused", `hub 已在运行 http://127.0.0.1:${port}/（复用，不二启）`);
-        return { port, reused: true };
-      }
-      if (probed.healthy && !probed.sameVersion) {
-        report(
+      } else if (owned) {
+        await report(
           "yielding",
           `检测到 ${probed.productVersion} 的 hub（pid ${probed.pid}）占用 ${port}，正在请求让位…`,
         );
@@ -232,14 +229,14 @@ export class HubServer {
           "info",
           `检测到 ${probed.productVersion} 的 hub（pid ${probed.pid}）占用 ${port}，正在请求让位…`,
         );
-        const yielded = await ConnectionManager.requestHubYield(port);
+        const yielded = await yieldPort();
         if (yielded) {
-          report("yielding", `已让位，回收 ${port}。数据根沿用，全部连接直接可见。`);
+          await report("yielding", `已让位，回收 ${port}。数据根沿用，全部连接直接可见。`);
           this.opts.log("info", `已让位，回收 ${port}`);
           await this.listen(port);
           return { port: this.port!, reused: false };
         }
-        report(
+        await report(
           "failed",
           `端口 ${port} 上的旧 hub（pid ${probed.pid}）未让位；请手动结束该进程后重试（taskkill /PID ${probed.pid}）`,
         );
@@ -249,15 +246,16 @@ export class HubServer {
       }
       // 外部进程占用 → 顺延（最后一个候选仍占用时报错退出）。
       if (port === candidates[candidates.length - 1]) {
-        report(
+        await report(
           "failed",
           `hub 端口 ${candidates[0]}–${candidates[candidates.length - 1]} 全部被占用；无可监听端口`,
         );
-        throw new Error(
-          `hub 端口 ${candidates[0]}–${candidates[candidates.length - 1]} 全部被占用；无可监听端口`,
+        throw Object.assign(
+          new Error(`hub 端口 ${candidates[0]}–${candidates[candidates.length - 1]} 全部被占用；无可监听端口`),
+          { code: "PORTS_EXHAUSTED" },
         );
       }
-      report("starting", `端口 ${port} 被外部进程占用，顺延…`);
+      await report("starting", `端口 ${port} 被外部进程占用，顺延…`);
       this.opts.log("info", `端口 ${port} 被外部进程占用，顺延…`);
     }
     throw new Error("no hub port available");
@@ -265,11 +263,11 @@ export class HubServer {
 
   /** 归属证明：本数据根 hub.json 记录的 pid 与端口和占用者健康回执一致。并发冷启时记录可能稍晚落盘，有界重读。 */
   private async ownedBy(pid: number | null, port: number): Promise<boolean> {
-    if (pid == null) return false;
+    if (pid == null || !pidAlive(pid)) return false;
     const deadline = Date.now() + 300;
     for (;;) {
       const recorded = readHubRuntime(this.opts.dataRoot);
-      if (recorded?.pid === pid && recorded.port === port) return true;
+      if (recorded?.pid === pid && recorded.port === port) return matchesHubRoot(this.opts.dataRoot, pid, port);
       if (Date.now() >= deadline) return false;
       await new Promise((r) => setTimeout(r, 50));
     }
@@ -478,45 +476,6 @@ export class HubServer {
       await this.serveTransition(response, connectionId, "stopped");
       return;
     }
-    // 健康探测只打本机 health（零上游）。不通则交转场壳（API 请求除外 → 502）。
-    let healthy = false;
-    try {
-      const health = await fetch(`http://127.0.0.1:${target.port}/api/health`, {
-        signal: AbortSignal.timeout(1500),
-      });
-      const body = (await health.json()) as { ok?: boolean; pid?: number };
-      healthy = Boolean(body.ok && body.pid === target.pid);
-    } catch {
-      healthy = false;
-    }
-    const isApi = suffix.startsWith("/api/");
-    if (!healthy) {
-      if (isApi) {
-        sendBackendUnreachable(response, this.backendExitCause(target.dataDir));
-      } else {
-        await this.serveTransition(response, connectionId, "stopped");
-      }
-      return;
-    }
-    const token = manager.proxyTokenOf(connectionId);
-    if (!token) {
-      sendHubError(
-        response,
-        hubError(409, "DIRECT_ONLY", "该连接非 hub 启动，请从连接卡片直连打开"),
-      );
-      return;
-    }
-
-    // 头处理：剥离浏览器侧 X-Wayfinder-Proxy（H9），剥 hop-by-hop，Host 重写为后端端口。
-    const headers: Record<string, string> = {};
-    for (const [key, value] of Object.entries(request.headers)) {
-      if (HOP_BY_HOP.has(key.toLowerCase())) continue;
-      if (key.toLowerCase() === "x-wayfinder-proxy") continue;
-      headers[key] = Array.isArray(value) ? value.join(", ") : String(value);
-    }
-    headers["host"] = `127.0.0.1:${target.port}`;
-    headers["x-wayfinder-proxy"] = token;
-
     const controller = new AbortController();
     // 生命周期镜像（A11/§9）：只在「响应未写完连接就关闭」（浏览器真断开）时中止上游；
     // 不能挂 request 的 close——keep-alive 请求流正常结束也会触发，会把正常代理误杀。
@@ -555,6 +514,31 @@ export class HubServer {
       });
       return;
     }
+    const isApi = suffix.startsWith("/api/");
+    if (!(await manager.backendHealthy(target, 1500))) {
+      if (isApi) sendBackendUnreachable(response, this.backendExitCause(target.dataDir));
+      else await this.serveTransition(response, connectionId, "stopped");
+      return;
+    }
+    const token = manager.proxyTokenOf(target);
+    if (!token) {
+      sendHubError(
+        response,
+        hubError(409, "DIRECT_ONLY", "该连接非 hub 启动，请从连接卡片直连打开"),
+      );
+      return;
+    }
+
+    // 头处理：剥离浏览器侧 X-Wayfinder-Proxy（H9），剥 hop-by-hop，Host 重写为后端端口。
+    const headers: Record<string, string> = {};
+    for (const [key, value] of Object.entries(request.headers)) {
+      if (HOP_BY_HOP.has(key.toLowerCase())) continue;
+      if (key.toLowerCase() === "x-wayfinder-proxy") continue;
+      headers[key] = Array.isArray(value) ? value.join(", ") : String(value);
+    }
+    headers["host"] = `127.0.0.1:${target.port}`;
+    headers["x-wayfinder-proxy"] = token;
+
     let upstream: Response;
     try {
       upstream = await fetch(`http://127.0.0.1:${target.port}${suffix}`, {
