@@ -13,7 +13,6 @@ import type {
   DiscoveryProgressResponse,
   DiscoveryResponse,
   ErrorAction,
-  GraphResponse,
   IssueDetail,
   IssueDetailResponse,
   IssueQueryParams,
@@ -76,7 +75,6 @@ export interface Api {
   synclog(projectId: ProjectRef): Promise<SynclogResponse>;
   issues(projectId: ProjectRef, params: IssueQueryParams): Promise<IssuesResponse>;
   issueDetail(projectId: ProjectRef, iid: number, refresh?: boolean): Promise<IssueDetailResponse>;
-  graph(projectId: ProjectRef, focus: number | null): Promise<GraphResponse>;
   maps(projectId: ProjectRef): Promise<MapsResponse>;
   billboard(
     projectId: ProjectRef,
@@ -215,7 +213,6 @@ export interface LoadedData {
   billboard?: QueryEnvelope<BillboardQueryData>;
   starMap?: QueryEnvelope<ProjectStarMapData>;
   operations?: OperationRecord[];
-  graph?: GraphResponse;
   issues?: IssuesResponse;
   maps?: MapsResponse | null;
 }

@@ -4,7 +4,6 @@ import type { AccessContextRef, ProjectRecord, SnapshotSyncState } from "../../s
 import type { PersistedOperationEntry } from "./command-service.ts";
 import { AccessContextPartitionStore, evictOrdinaryPartitions } from "./partition-store.ts";
 import type { IssueEntry } from "./model.ts";
-import { blockingEdges } from "./relations.ts";
 import { ApiError } from "./errors.ts";
 
 export interface SnapshotFailure {
@@ -89,24 +88,6 @@ export class ProjectStore {
   lastWriteBytes = 0;
   /** 本轮同步累计写盘次数（sync round / 图补齐开始时清零，由 SyncEngine 维护）。 */
   roundWriteCount = 0;
-  /** 阻塞索引缓存（F2）：同一 revision 内重复查询不重建；任何变更后失效。 */
-  private blockerIndexCache: Map<number, number[]> | null = null;
-
-  blockerIndex(): Map<number, number[]> {
-    if (!this.blockerIndexCache) {
-      const index = new Map<number, number[]>();
-      for (const edge of blockingEdges(this)) {
-        if (!index.has(edge.to)) index.set(edge.to, []);
-        index.get(edge.to)!.push(edge.from);
-      }
-      this.blockerIndexCache = index;
-    }
-    return this.blockerIndexCache;
-  }
-
-  private invalidateBlockerIndex(): void {
-    this.blockerIndexCache = null;
-  }
 
   constructor(dataDir: string, projectId: string, context: AccessContextRef | ProjectStore) {
     this.projectId = projectId;
@@ -150,7 +131,6 @@ export class ProjectStore {
       else if (manifest.resources.snapshot || (manifest.revision === 0 && existsSync(this.partition.manifestPath)))
         this.markFailure("SNAPSHOT_CORRUPT", "本地快照校验失败，请重新同步", "idle");
     }
-    this.invalidateBlockerIndex();
   }
 
   persist(): void {
@@ -172,7 +152,6 @@ export class ProjectStore {
       coverage: data.lastError ? "partial" : data.syncCount ? "complete" : "none",
     });
     this.data = data;
-    this.invalidateBlockerIndex();
     this.serial++;
     this.dirty = false;
     this.lastWriteCount += 1;
@@ -259,7 +238,6 @@ export class ProjectStore {
     if (!prev) return null;
     delete this.data.issues[iid];
     this.data.relates = this.data.relates.filter(([a, b]) => a !== iid && b !== iid);
-    this.invalidateBlockerIndex();
     return { kind: "removed", prev };
   }
 

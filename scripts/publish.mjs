@@ -5,11 +5,13 @@ import { join } from "node:path";
 
 // Stage on the target volume. Backups survive an unsuccessful rollback.
 async function move(src, dest) {
+  // Windows can deny a directory rename while a reader still holds a staged file.
+  const retries = process.platform === "win32" ? 20 : 10;
   for (let tries = 0; ; tries++) {
     try {
       return await rename(src, dest);
     } catch (error) {
-      if (tries >= 10 || !["EPERM", "EBUSY", "EACCES"].includes(error.code)) throw error;
+      if (tries >= retries || !["EPERM", "EBUSY", "EACCES"].includes(error.code)) throw error;
       await delay(50 * (tries + 1));
     }
   }

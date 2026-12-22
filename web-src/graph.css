@@ -492,8 +492,8 @@
   .star-map-shell .atlas-issue[data-kind="detail"] {
     padding-inline: 5px;
   }
-  .star-map-shell[data-mode="path"] .star-title {
-    word-break: break-all;
+  .star-map-shell[data-mode="path"] .atlas-issue[data-kind="detail"] {
+    padding-inline: 3px;
   }
   .star-map-shell .star-guide {
     font-size: 11px;

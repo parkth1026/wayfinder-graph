@@ -354,9 +354,12 @@ function applyRoute() {
     }
     if (sort)
         updateFilter(state.filters, "sort", sort);
+    const fullIssueIid = Number(route.get("issue"));
+    const restoringReader = resume && state.reader?.mode === "full" && state.reader.id === fullIssueIid;
     if (explicitView) {
         state.view = normalizeView(explicitView);
-        const focus = Number(route.get("focus") || route.get("simulate"));
+        // 恢复阅读时，地址中的单号只标识正在读的事项。保留原星图和推演。
+        const focus = Number(route.get("focus") || route.get("simulate") || (restoringReader ? 0 : fullIssueIid));
         if (state.view === "graph" && Number.isSafeInteger(focus) && focus > 0) {
             graphView.locate(state, focus);
             state.starSelection = route.has("simulate") ? [focus] : [];
@@ -367,13 +370,12 @@ function applyRoute() {
             state.reader = null;
         }
     }
-    const fullIssueIid = Number(route.get("issue"));
     const previewShowIid = Number(route.get("show"));
     if (Number.isInteger(fullIssueIid) && fullIssueIid > 0) {
         state.selected = fullIssueIid;
         if (state.view === "graph")
             routeIssueCheck = fullIssueIid;
-        if (navigation?.type === "reload" && state.reader?.mode === "full" && state.reader.id === fullIssueIid)
+        if (navigation?.type === "reload" && restoringReader)
             return;
         state.pendingReaderOpen = fullIssueIid;
         state.pendingReaderMode = state.returnToSearch && route.get("reading") !== "focus" ? "preview" : "full";
@@ -502,7 +504,7 @@ async function openJoinedProject(projectId, t) {
     state.allProjects = false;
     state.routeQuery = url.search;
     if (t.issue != null) {
-        state.selected = t.issue;
+        graphView.locate(state, t.issue);
         state.pendingReaderOpen = t.issue;
         state.pendingReaderMode = "full";
         routeIssueCheck = t.issue;
@@ -587,6 +589,10 @@ function renderMissingIssue(iid) {
     const url = new URL(location.href);
     url.searchParams.delete("issue");
     state.selected = null;
+    if (state.starFocusIid === iid) {
+        state.starFocusIid = state.activeStarIid = null;
+        state.starMode = undefined;
+    }
     state.routeQuery = url.search;
     history.replaceState(snapshotState(), "", url);
     stay.focus({ preventScroll: true });
@@ -806,7 +812,8 @@ async function refreshData(reason = "refresh", historyReturn = false) {
         let starMap = reusable?.starMap;
         let billboard = reusable?.billboard;
         if (graph && (!starMap || starMap.data.focusIid !== (focus ?? null))) {
-            const compact = state.starMode !== "issues" && state.starMode !== "path";
+            // 服务端会优先返回已找到的焦点路径。深链编号缺失时保留紧凑概览。
+            const compact = state.starMode !== "issues" && (state.starMode !== "path" || focus === routeIssueCheck);
             [starMap] = await Promise.all([
                 api.starMap(projectId, { ...sharedParams, focus, compact, analysis: true }, signal),
                 work.restoreSequence(signal)
@@ -998,7 +1005,7 @@ function mountDynamicFilterControls(data) {
 }
 const billboardHost = {
     get state() { return state; },
-    get checkedAt() { return ctx.data?.billboard?.resourceState.lastCheckedAt ?? ctx.syncedAt; },
+    get checkedAt() { return work.displayedAt; },
     get projectPath() { return currentProject()?.path; },
     dom: ctx.dom,
     openReader: ctx.openReader,
@@ -1476,11 +1483,13 @@ function renderSyncButton() {
         b.textContent = "同步中…";
         return;
     }
-    const time = ctx.syncedAt
-        ? new Date(ctx.syncedAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    const offline = !navigator.onLine || ctx.offline || ctx.backendDropped || ctx.offlineSnapshot;
+    const at = offline ? work.displayedAt : ctx.syncedAt;
+    const time = at
+        ? new Date(at).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
         : "";
-    if (!navigator.onLine || ctx.offline || ctx.backendDropped || ctx.offlineSnapshot) {
-        b.title = "上次同步（本地时间）" + (ctx.syncedAt ? new Date(ctx.syncedAt).toLocaleString() : "未知");
+    if (offline) {
+        b.title = "当前仓库快照（本地时间）" + (at ? new Date(at).toLocaleString() : "未知");
         b.textContent = `离线快照 · ${time || "--:--"}`;
     }
     else if (ctx.syncedAt) {
@@ -1519,8 +1528,8 @@ function renderUpdates() {
         bar.textContent = `离线数据 · 本地时间 ${shortTime(ctx.syncedAt) || "--:--"} 快照 · 正在连接本机后端…`;
     }
     else if (!navigator.onLine) {
-        bar.textContent = "浏览器已离线 · 上次同步（本地时间）" +
-            (ctx.syncedAt ? new Date(ctx.syncedAt).toLocaleString() : "未知") +
+        bar.textContent = "浏览器已离线 · 当前仓库快照（本地时间）" +
+            (work.displayedAt ? new Date(work.displayedAt).toLocaleString() : "未知") +
             " · 当前内容可能过期，恢复网络后请核对更新。";
     }
     else if (ctx.backendDropped) {
@@ -2396,7 +2405,7 @@ function cacheOfflineBillboard(data) {
             return;
         cache.billboards[projectId] = {
             data,
-            syncedAt: ctx.syncedAt,
+            syncedAt: work.displayedAt,
             cachedAt: new Date().toISOString(),
         };
     });

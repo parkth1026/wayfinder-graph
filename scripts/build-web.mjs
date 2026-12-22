@@ -62,7 +62,7 @@ export function buildWeb(stage) {
   const modules = join(compiled, "web-src");
   const scripts = readdirSync(modules).filter(n => n.endsWith(".js") && n !== "types.js").sort();
   for (const name of scripts) {
-    if (name === "reader-markdown.js") {
+    if (name === "reader-markdown.js" || name === "graph-simulation.js") {
       buildSync({ entryPoints: [join(modules, name)], outfile: join(output, name),
         format: "esm", bundle: true, packages: "bundle", target: "es2022", legalComments: "eof",
         minify: true, nodePaths: [join(root, "node_modules")] });

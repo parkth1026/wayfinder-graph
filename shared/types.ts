@@ -326,21 +326,6 @@ export interface GraphLinksInfo {
   reconciling: boolean;
 }
 
-export interface GraphResponse {
-  project: { path: string; name: string; webUrl: string } | null;
-  snapshot: { revision: number; lastSuccessAt: string | null; syncState: SnapshotSyncState };
-  scope?: {
-    complete?: boolean;
-    shownNodes?: number;
-    unresolved?: { iid: number; reason: string }[];
-    externalRelations?: { projectId: string; iid: number; title: string | null }[];
-  };
-  focus: { iid: number; title: string; state: string; isMap: boolean; mapIid: number | null };
-  nodes: GraphNode[];
-  edges: GraphEdge[];
-  links?: GraphLinksInfo;
-}
-
 export interface SyncChanges {
   added: number[];
   updated: number[];

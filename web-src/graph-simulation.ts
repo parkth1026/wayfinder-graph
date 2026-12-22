@@ -1,3 +1,4 @@
+import { blockingTriageTags, isIssueReady } from "../shared/readiness.ts";
 import type { BillboardNodeDto, IssueDecisionFields, StarMapNodeDto } from "./types.js";
 
 type Item = BillboardNodeDto | StarMapNodeDto;
@@ -61,9 +62,28 @@ export function simulate(nodes: ReadonlyMap<number, Item>, selection: Iterable<n
       if (count > 0) why.push(count + " 个下级事项未完成");
     }
     if (n.wayfinderKind === "map") why.push("目标用于跟踪进度");
-    for (const tag of ["needs-info", "needs-triage", "wontfix"]) if (n.tags.includes(tag)) why.push(tag);
+    for (const tag of blockingTriageTags(n.tags)) why.push(tag);
     reasons.set(id, why);
-    if (d?.ready === false && !why.length) ready.push(id);
+    const remainingChildren = d?.progress ? Math.max(0, d.progress.total - d.progress.closed - (closedBelow.get(id) ?? 0)) : 0;
+    const simulatedReady =
+      !!d &&
+      d.ready === false &&
+      d.human != null &&
+      d.uncertain != null &&
+      !d.relationsIncomplete &&
+      !d.cycle &&
+      !n.conflicts?.length &&
+      unknown === 0 &&
+      isIssueReady({
+        open: n.status === "open",
+        uncertain: d.uncertain,
+        human: d.human,
+        openBlockerCount: missing.length,
+        remainingChildCount: remainingChildren,
+        isMap: n.wayfinderKind === "map",
+        triageLabels: n.tags,
+      });
+    if (simulatedReady) ready.push(id);
     if (!reached.has(id)) continue;
     if (missing.length || unknown) still.push(id);
     else if (n.openBlockerIids.length) freed.push(id);

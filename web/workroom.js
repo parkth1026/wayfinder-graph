@@ -369,6 +369,23 @@ export class Workroom {
             unmount(this.overviewHost);
         this.overviewHost = undefined;
     }
+    get currentQuery() {
+        const { data, state } = this.ctx;
+        return state.view === "graph" ? data?.starMap : data?.billboard;
+    }
+    get displayedAt() {
+        const { offlineSnapshot, syncedAt, state } = this.ctx;
+        if (offlineSnapshot)
+            return syncedAt;
+        const query = this.currentQuery;
+        if (query && query.data.projectId === String(state.projectId) &&
+            accessKey(query.accessContext) === accessKey(this.ctx.backendInfo?.accessContext))
+            return query.resourceState.lastCheckedAt;
+        const repo = this.selected;
+        if (!repo)
+            return syncedAt;
+        return repo.data?.available ? repo.syncedAt : null;
+    }
     navigation() {
         const { state, projects } = this.ctx;
         const entries = [...this.repos];
@@ -379,7 +396,7 @@ export class Workroom {
                 baseUrl: "", syncedAt: p.snapshot?.lastSuccessAt ?? null, nodes: new Map() });
         }
         const visible = state.allProjects ? entries : entries.filter(r => !r.foreign && String(r.projectId) === String(state.projectId));
-        const dates = visible.map(p => p.syncedAt).filter((d) => !!d).sort();
+        const dates = (state.allProjects ? visible.map(p => p.syncedAt) : [this.displayedAt]).filter((d) => !!d).sort();
         const snapshot = dates.length ? (dates.at(-1).slice(0, 10) !== dates[0].slice(0, 10) ? "最早同步 " : "同步于 ") + dates[0].slice(0, 10) : "尚未同步";
         return { projects: entries, selected: state.allProjects ? undefined : visible[0],
             view: state.section === "home" || state.section === "recent" ? state.section : state.view === "graph" ? "graph" : "list",

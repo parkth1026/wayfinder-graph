@@ -13,7 +13,6 @@ import type {
   DiscoveryResponse,
   ErrorAction,
   ErrorEnvelope,
-  GraphResponse,
   HubConnectionsResponse,
   HubStartResponse,
   IssueDetailResponse,
@@ -203,8 +202,6 @@ const transport: Omit<Api, "submitCommand" | "submitDraft" | "verifyOperation"> 
     call<IssueDetailResponse>(
       `/api/projects/${enc(projectId)}/issues/${iid}${refresh ? "?refresh=notes" : ""}`,
     ),
-  graph: (projectId, focus) =>
-    call<GraphResponse>(`/api/projects/${enc(projectId)}/graph${queryString({ focus })}`),
   maps: (projectId) => call<MapsResponse>(`/api/projects/${enc(projectId)}/maps`),
   billboard: (projectId, params = {}, signal) =>
     call<QueryEnvelope<BillboardQueryData>>(

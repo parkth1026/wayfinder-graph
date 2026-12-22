@@ -20,7 +20,6 @@ import { searchResponse, toRow, filterIssues } from "./search.ts";
 import type { SearchParams } from "./search.ts";
 import { deriveIssue } from "./model.ts";
 import { serveStatic } from "./static.ts";
-import { blockingEdges } from "./relations.ts";
 import { PRODUCT_NAME, PRODUCT_VERSION } from "./product.ts";
 import { UpstreamGateway } from "./gateway.ts";
 import { hubAdmission } from "./hub-admission.ts";
@@ -1983,33 +1982,46 @@ export class Backend {
         });
       }
     }
-    const blocks = blockingEdges(store, this.platform);
-    for (const edge of blocks.filter((edge2) => edge2.to === entry.iid)) {
-      const blockerIid = edge.from;
-      const blocker = store.issue(blockerIid);
+    const nativeEvidence = this.platform === "github"
+      ? "GitHub 原生依赖（dependencies）"
+      : "GitLab 原生阻塞关系";
+    const evidence = (from: number, to: number, source: string) =>
+      source === "body-blocked-by" ? `#${to} 正文 Blocked by #${from}` : nativeEvidence;
+    for (const edge of resolved.blockedByEdges) {
+      const blocker = store.issue(edge.from)!;
       relations.push({
         kind: "blocked-by",
-        iid: blockerIid,
-        title: blocker?.title ?? null,
-        state: blocker?.state ?? null,
-        missing: !blocker,
-        external: blocker ? decisions.get(blockerIid)!.map !== mapIid : null,
-        evidence: edge.source.text,
+        iid: edge.from,
+        title: blocker.title,
+        state: blocker.state,
+        missing: false,
+        external: decisions.get(edge.from)!.map !== mapIid,
+        evidence: evidence(edge.from, edge.to, edge.source),
       });
     }
-    const blockedByIndex = new Map<number, ReturnType<ProjectStore["issue"]>>();
-    for (const other of store.issues()) {
-      if (blocks.some((edge2) => edge2.from === entry.iid && edge2.to === other.iid))
-        blockedByIndex.set(other.iid, other);
+    for (const locator of resolved.unknownBlockers) {
+      if (locator.reason !== "not-loaded") continue;
+      const iid = locator.displayNumber;
+      const native = entry.nativeLinks?.some(link =>
+        link.iid === iid && (link.linkType === "blocked_by" || link.linkType === "is_blocked_by"));
+      relations.push({
+        kind: "blocked-by",
+        iid,
+        title: null,
+        state: null,
+        missing: true,
+        external: null,
+        evidence: native ? nativeEvidence : `#${entry.iid} 正文 Blocked by #${iid}`,
+      });
     }
-    for (const other of blockedByIndex.values()) {
+    for (const edge of resolved.blocksEdges) {
+      const other = store.issue(edge.to)!;
       relations.push({
         kind: "blocks",
-        iid: other!.iid,
-        title: other!.title,
-        state: other!.state,
-        evidence: blocks.find((edge2) => edge2.from === entry.iid && edge2.to === other!.iid)!
-          .source.text,
+        iid: other.iid,
+        title: other.title,
+        state: other.state,
+        evidence: evidence(edge.from, edge.to, edge.source),
       });
     }
     for (const neighbor of store.relatesNeighbors(entry.iid)) {

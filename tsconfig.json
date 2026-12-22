@@ -8,10 +8,11 @@
     "noImplicitAny": true,
     "noEmitOnError": true,
     "verbatimModuleSyntax": true,
+    "rewriteRelativeImportExtensions": true,
     "declaration": false,
     "sourceMap": false,
     "rootDir": ".",
     "outDir": "dist-web"
   },
-  "include": ["web-src/**/*.ts", "shared/types.ts"]
+  "include": ["web-src/**/*.ts", "shared/types.ts", "shared/readiness.ts"]
 }

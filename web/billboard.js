@@ -526,7 +526,7 @@ function buildBillboardRow(params) {
         const unkBadge = document.createElement("span");
         unkBadge.className = "rel-iid-unknown";
         unkBadge.title = unk.evidence;
-        unkBadge.textContent = `受阻于 #${unk.displayNumber}（未收录 / 状态未知）· ${unk.projectLocator}`;
+        unkBadge.textContent = `前置待核实 ${unk.projectLocator}#${unk.displayNumber}（未收录 / 状态未知）`;
         meta.append(unkBadge);
     }
     if (node.conflicts.length > 0) {

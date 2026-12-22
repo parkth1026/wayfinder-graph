@@ -144,7 +144,6 @@ const transport = {
     synclog: (projectId) => call(`/api/projects/${enc(projectId)}/synclog`),
     issues: (projectId, params) => call(`/api/projects/${enc(projectId)}/issues${queryString(params)}`),
     issueDetail: (projectId, iid, refresh = false) => call(`/api/projects/${enc(projectId)}/issues/${iid}${refresh ? "?refresh=notes" : ""}`),
-    graph: (projectId, focus) => call(`/api/projects/${enc(projectId)}/graph${queryString({ focus })}`),
     maps: (projectId) => call(`/api/projects/${enc(projectId)}/maps`),
     billboard: (projectId, params = {}, signal) => call(`/api/v2/projects/${enc(projectId)}/billboard${sharedFilterQuery(params)}`, { signal }),
     starMap: (projectId, params = {}, signal) => call(`/api/v2/projects/${enc(projectId)}/star-map${sharedFilterQuery(params)}`, { signal }),

@@ -1,5 +1,6 @@
 // 纯领域内核（ADR-0001 / ADR-0002）：零文件 I/O、零网络、零进程依赖。
 // 同时供 server/ HTTP Query 服务与 Map #8 Agent CLI 直接调用。
+import { isIssueReady } from "../../shared/readiness.ts";
 import type {
   BillboardNodeDto,
   BillboardQueryData,
@@ -869,9 +870,15 @@ function projectDecisions(graph: DomainGraph) {
     const d = decisions.get(item.input.iid)!;
     const p = d.progress;
     const open = item.input.status === "open";
-    d.ready = open && !d.uncertain && !d.human && !item.openBlockerIids.length &&
-      (!p || p.total === p.closed) && item.wayfinderKind !== "map" &&
-      !item.triageLabels.some(tag => tag === "needs-info" || tag === "needs-triage" || tag === "wontfix");
+    d.ready = isIssueReady({
+      open,
+      uncertain: d.uncertain,
+      human: d.human,
+      openBlockerCount: item.openBlockerIids.length,
+      remainingChildCount: p ? p.total - p.closed : 0,
+      isMap: item.wayfinderKind === "map",
+      triageLabels: item.triageLabels,
+    });
     if (isAiReady(item, d)) aiReady++;
     if (isAtRisk(item, d)) atRisk++;
     for (const action of Object.keys(overview.actions) as DecisionView[]) {

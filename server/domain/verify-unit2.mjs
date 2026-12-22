@@ -447,12 +447,12 @@ try {
         `expected distinct colors for wayfinder:map + 5 triage tags, got ${JSON.stringify(paletteColors)}`,
       );
 
-      // 未收录跨仓阻塞必须显示为「未收录 / 状态未知」，绝不被当作已关闭隐藏
+      const firstRow = page.locator(`.record[data-iid="${firstIid}"]`);
+      const unknownLabels = await firstRow.locator(".rel-iid-unknown").allTextContents();
       check(
-        (await page.locator(`.record[data-iid="${firstIid}"]`).textContent()).includes(
-          "受阻于 #9999（未收录 / 状态未知）",
-        ),
-        "unresolved blocker #9999 must be explicitly rendered as unknown",
+        unknownLabels.includes("前置待核实 parkth1026/external-core#9999（未收录 / 状态未知）") &&
+          !/受阻于\s*(?:parkth1026\/external-core)?#9999(?!\d)/.test(await firstRow.textContent()),
+        "parkth1026/external-core#9999 must appear as an unverified prerequisite, never a confirmed blocker",
       );
 
       // 打开存在原生 vs 正文父项冲突的 secondIid，验证冲突提示与四维 ResourceState、草稿保存/人工提交及 unknown 屏障

@@ -10,6 +10,29 @@
 #reader button:disabled{cursor:default;color:var(--muted);opacity:.5}
 #reader button:not(:disabled):hover {background:var(--accent-soft);color:var(--accent)}
 #reader button.primary {background:var(--accent);color:#fff}
+
+body.mode-fullpage #readerTitle {
+  font-size: 1.65rem;
+  line-height: 1.3;
+  font-weight: 600;
+}
+
+.reader-header {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  position: sticky;
+  top: 0;
+  z-index: 6;
+}
+
+#readerTitle {
+  font-size: 1.36rem;
+  line-height: 1.3;
+  font-weight: 600;
+  word-break: break-word;
+}
+
 #reader .reader-header {padding:0;gap:0;border:0;flex:none}
 #reader .reader-header .notice{margin:0;padding:6px 16px}
 #reader .readerId{display:inline-flex;align-items:center;gap:4px;color:var(--ink)}
@@ -18,6 +41,91 @@
 #reader .reader-body {display:block;padding:0;min-width:0}
 #reader .rhead #readerTitle {margin:0;white-space:normal;overflow-wrap:anywhere;display:block}
 #reader .reader-title-iid{font-weight:400;color:#6a7876;white-space:nowrap}
+
+/* ── GitHub 风格正文卡片、讨论与右侧属性栏 ── */
+.p-issue-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+body.mode-fullpage .p-issue-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 250px;
+  align-items: start;
+  gap: 24px;
+}
+
+@media (max-width: 900px) {
+  body.mode-fullpage .p-issue-layout {
+    display: flex;
+    flex-direction: column;
+  }
+}
+
+.p-issue-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.p-body-card,
+.p-comment {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: clip;
+}
+
+.p-reader-copy {
+  padding: 14px 16px;
+  font-size: 1rem;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.p-reader-copy > :first-child {
+  margin-top: 0;
+}
+
+.p-reader-copy > :last-child {
+  margin-bottom: 0;
+}
+
+.p-body-source {
+  border-top: 1px solid var(--line);
+  padding: 6px 12px;
+  font-size: .86rem;
+  color: var(--muted);
+}
+
+.p-body-source summary {
+  cursor: pointer;
+}
+
+.p-comments-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.reader-writeback {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.reader-prompt-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--subtle);
+}
+
 #reader .readpage .p-issue-layout{display:block}
 #reader .readpage .p-issue-main{display:block}
 #reader .p-body-card{border:none;border-radius:0;min-width:0}
