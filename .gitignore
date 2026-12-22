@@ -6,8 +6,10 @@ fixtures/issues/v1/representative/gitlab.json
 fixtures/issues/captures/
 dist-release/
 .aes-agents/
-.aes-workflow/
+.aes-workflow/*
+!.aes-workflow/grilling/
 artifacts/workflow-interview/
+.audit/
 *.log
 !release/
 !release/**

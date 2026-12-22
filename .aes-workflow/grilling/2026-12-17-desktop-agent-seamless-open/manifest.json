@@ -1,0 +1,197 @@
+{
+  "schema_version": 1,
+  "slug": "2026-12-17-desktop-agent-seamless-open",
+  "created_at": "2026-12-16T16:48:19Z",
+  "updated_at": "2026-12-16T19:51:25Z",
+  "original_request": "我们来讨论 详细方案 。",
+  "goal_oneline": "Orca 聊天经原页两次点击打开事项，当前工作树一次操作打开星图。选账号、加入和重试均保持目标一致。",
+  "target": null,
+  "stage": "3-contract",
+  "next_action": "V2 契约与原型已复审，可以交接实现。产品验收待实施。",
+  "stage_gates": {
+    "1-interview": {
+      "status": "done",
+      "closed_at": "2026-12-16T17:10:59Z",
+      "self_assessment": {
+        "意图": "已定",
+        "结果": "已定",
+        "边界": "已定",
+        "约束": "已定",
+        "现状": "已定"
+      }
+    },
+    "2-prototype": {
+      "status": "done",
+      "artifacts_confirmed": [
+        "behavior",
+        "api-mock",
+        "example-run",
+        "mock",
+        "diagram"
+      ],
+      "closed_at": "2026-12-16T19:49:24Z"
+    },
+    "3-contract": {
+      "status": "done",
+      "closed_at": "2026-12-16T19:51:24Z"
+    }
+  },
+  "validation": {
+    "status": "valid",
+    "ac_count": 7,
+    "warnings": [],
+    "ran_at": "2026-12-16T19:51:23Z",
+    "verify_tiers": {
+      "A": 8,
+      "B": 0,
+      "C": 0,
+      "D": 0
+    }
+  },
+  "blocked": [],
+  "residual_risk": null,
+  "status": "ready",
+  "delivery": {
+    "schema_version": 1,
+    "files": [
+      {
+        "path": "1-interview/context.md",
+        "role": "requirement",
+        "sha256": "11a409461577df85a36cde961499025af7c911687c6037b4bc64d957197e808a"
+      },
+      {
+        "path": "1-interview/facts/desktop-v2.md",
+        "role": "verification",
+        "sha256": "519f71c4bdcdcbb95b43d4a9ea7fd2feb4121121d2ee663a3e6f15ef71c87146"
+      },
+      {
+        "path": "1-interview/facts/hub-and-launcher.md",
+        "role": "verification",
+        "sha256": "2bbbc07ed078960b6462ae8948367ddce3e801015366923cb1f5d18ec7176181"
+      },
+      {
+        "path": "1-interview/facts/orca-and-os-host-probe.md",
+        "role": "verification",
+        "sha256": "7373461af419cc48f108b86eb40928b23123a7295bbe140bee1d75f4980bd1d4"
+      },
+      {
+        "path": "1-interview/facts/spa-routing-and-url-parsing.md",
+        "role": "verification",
+        "sha256": "60483f46bdbac887b94f2f04887b11756b6369004b311dafacfc7397e021cbcb"
+      },
+      {
+        "path": "1-interview/facts/verification-infra-and-repo-rules.md",
+        "role": "verification",
+        "sha256": "57f05099222387fa7599d1c2b5278451d1baa30cf11373b61919f21d0c91f63a"
+      },
+      {
+        "path": "1-interview/rounds.jsonl",
+        "role": "decision",
+        "sha256": "701469d114868331258591051b2d11aa03bc330852d01cf5888dc3b90190ee10"
+      },
+      {
+        "path": "2-prototype/api-mock.md",
+        "role": "prototype",
+        "sha256": "c9638f45f59b439de4d5f3246d7e5d78f56317ee1ad8f3bcfa7352d92d1bd5f8"
+      },
+      {
+        "path": "2-prototype/behavior.md",
+        "role": "prototype",
+        "sha256": "fd9e62ed1f4499586f1e23488b1ff521b804daf64347cd7c47979dced59ac256"
+      },
+      {
+        "path": "2-prototype/diagram.html",
+        "role": "prototype",
+        "sha256": "4c6b91e00c24e3923d1abcd12cbf9c70b1edb158ea27acc6f8fd5e7fb7860d75"
+      },
+      {
+        "path": "2-prototype/example-run.md",
+        "role": "prototype",
+        "sha256": "cd75766ac23e3c3536e562af9b49b6fe1eb8717f85a64e991ae369fa8cc1253c"
+      },
+      {
+        "path": "2-prototype/impact-surface.md",
+        "role": "decision",
+        "sha256": "1c2c213952b092becb4ce32d58387490d3019e85c341d300cfb29e898545c1c0"
+      },
+      {
+        "path": "2-prototype/mock.html",
+        "role": "prototype",
+        "sha256": "5f6afe42644c323c2e5de55e0e104fc31a82981df2da93bb3f731dd12653fc9f"
+      },
+      {
+        "path": "3-contract/contract.md",
+        "role": "contract",
+        "sha256": "fc60c20ff0be30cda07946d30cad0852437b417cc5a4d4bd53f49050c255650d"
+      },
+      {
+        "path": "dossier.html",
+        "role": "derived"
+      },
+      {
+        "path": "manifest.json",
+        "role": "state"
+      }
+    ],
+    "excluded": [
+      {
+        "path": "2-prototype/drafts/v1-api-mock.md",
+        "reason": "已被确认版 2-prototype/api-mock.md 替代的过程草稿"
+      },
+      {
+        "path": "2-prototype/drafts/v1-behavior.md",
+        "reason": "已被确认版 2-prototype/behavior.md 替代的过程草稿"
+      },
+      {
+        "path": "2-prototype/drafts/v1-diagram.html",
+        "reason": "已被确认版 2-prototype/diagram.html 替代的过程草稿"
+      },
+      {
+        "path": "2-prototype/drafts/v1-example-run.md",
+        "reason": "已被确认版 2-prototype/example-run.md 替代的过程草稿"
+      },
+      {
+        "path": "2-prototype/drafts/v1-mock.html",
+        "reason": "已被确认版 2-prototype/mock.html 替代的过程草稿"
+      }
+    ],
+    "repository_inputs": [
+      {
+        "source": "3-contract/contract.md",
+        "path": "docs/adr/0002-layered-node-architecture-and-domain-kernel.md",
+        "sha256": "06fcb1ec6de62f620a37a2ad914be1e01d3cd3dcc21cbc5b45c19fc3c4c53632",
+        "commit": "31e7b0d87d878d3db37cd9687f37d64de17c86dc",
+        "gitPath": "docs/adr/0002-layered-node-architecture-and-domain-kernel.md",
+        "blob_sha256": "06fcb1ec6de62f620a37a2ad914be1e01d3cd3dcc21cbc5b45c19fc3c4c53632",
+        "checkout_eol": "identity"
+      },
+      {
+        "source": "3-contract/contract.md",
+        "path": "docs/adr/0003-workspace-and-issue-reading.md",
+        "sha256": "f0bde4d660857cecf97408e192dab139358a3dd3766b4ceec703ade689fc42f8",
+        "commit": "31e7b0d87d878d3db37cd9687f37d64de17c86dc",
+        "gitPath": "docs/adr/0003-workspace-and-issue-reading.md",
+        "blob_sha256": "f0bde4d660857cecf97408e192dab139358a3dd3766b4ceec703ade689fc42f8",
+        "checkout_eol": "identity"
+      },
+      {
+        "source": "3-contract/contract.md",
+        "path": "docs/agents/fixtures.md",
+        "sha256": "34c077602a82ca9c459e3308119618dba4a0e889c132fd22f279ea677bbe9a76",
+        "commit": "31e7b0d87d878d3db37cd9687f37d64de17c86dc",
+        "gitPath": "docs/agents/fixtures.md",
+        "blob_sha256": "34c077602a82ca9c459e3308119618dba4a0e889c132fd22f279ea677bbe9a76",
+        "checkout_eol": "identity"
+      },
+      {
+        "source": "3-contract/contract.md",
+        "path": "docs/product/2026-12-13-wayfinder-99.md",
+        "sha256": "18a879ef19b12d69f026248360d15f27f67b66d729e1caaf03ab2223c1bb1224",
+        "commit": "31e7b0d87d878d3db37cd9687f37d64de17c86dc",
+        "gitPath": "docs/product/2026-12-13-wayfinder-99.md",
+        "blob_sha256": "18a879ef19b12d69f026248360d15f27f67b66d729e1caaf03ab2223c1bb1224",
+        "checkout_eol": "identity"
+      }
+    ]
+  }
+}

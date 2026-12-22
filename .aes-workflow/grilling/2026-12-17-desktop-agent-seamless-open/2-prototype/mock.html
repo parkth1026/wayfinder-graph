@@ -1,0 +1,162 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wayfinder · 桌面打开体验</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eff2f5;color:#192e39;font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;--teal:#00695c;--line:#d9e1e5;--muted:#536a78}button,select,input{font:inherit;color:inherit;background:white;border:1px solid #c8d4da;border-radius:8px;padding:8px 14px;cursor:pointer}button:hover{border-color:#007567;color:#00584e;background:#ecfaf7}button:focus-visible,select:focus-visible{outline:3px solid #e48242;outline-offset:2px}button:disabled{opacity:.45;cursor:default}.primary{background:var(--teal);color:white;border-color:var(--teal);font-weight:600}.primary:hover{background:#004c43;color:white}h1,h2,h3,p{margin:0 0 12px}h1{font-size:23px;letter-spacing:-.5px}h2{font-size:20px}h3{font-size:16px}small,.muted{color:var(--muted)}small{font-size:12px}code,.mono{font:13px/1.6 Consolas,monospace;overflow-wrap:anywhere}.row,header,footer,nav{display:flex;flex-wrap:wrap;align-items:center;gap:10px}.spread,header,footer{justify-content:space-between}header{padding:20px 3vw 14px}header strong{font-size:18px}.mark{color:var(--teal);font-size:22px}select{font-weight:600;max-width:100%}.shell{margin:0 3vw 15px;box-shadow:0 14px 36px #24395012;border-radius:15px;overflow:hidden;background:white;border:1px solid #cbd5da}.desk{display:grid;grid-template-columns:300px minmax(0,1fr);min-height:565px}aside,footer{background:#182632;color:#e6eff6;padding:22px}aside small,footer small{color:#adbfcd}aside h3{margin-top:12px}.message{background:#263948;border:1px solid #354a5c;border-radius:12px;padding:16px;margin:22px 0 35px}.link{display:block;font-size:13px;background:none;border:none;text-align:left;color:#81d8cf;padding:0;text-decoration:underline;overflow-wrap:anywhere}aside nav{display:grid;gap:6px;margin-top:10px}aside nav button{background:#213341;color:#e0e9ef;border:1px solid #354756;text-align:left;font-size:13px}footer{border-top:1px solid #384d5b;padding:10px 18px}footer button{background:#c3f3e8;color:#0c5049;font-weight:700;border:0}.changed{box-shadow:0 0 0 2px #dc7b3c}#browser{min-width:0;background:#f9fbfb}#bar{background:white;border-bottom:1px solid var(--line);padding:12px 16px}#url{display:block;flex:1;min-width:140px;background:#f2f5f7;padding:6px 12px;border-radius:6px;font-size:12px}#tabs{padding:10px 16px 0;background:#e5eaef;display:flex;gap:5px;flex-wrap:wrap}#tabs span{background:white;border-radius:8px 8px 0 0;padding:6px 14px;font-size:13px}#tabs span.old{background:transparent;color:var(--muted)}main{max-width:1020px;margin:auto;padding:28px;overflow-wrap:anywhere}main>section{margin-top:22px}.card,dialog{background:white;border:1px solid var(--line);padding:22px;border-radius:14px}.card+.card,details{margin-top:14px}summary{cursor:pointer}dialog{color:inherit;width:min(480px,92vw);overscroll-behavior:contain;box-shadow:0 22px 70px #17263438}dialog::backdrop{background:#0c253970}dialog form{justify-content:flex-end;margin-top:18px}.tag,.focus{color:var(--teal);background:#e4f5ef;border-radius:6px;padding:4px 10px;font-size:13px}.focus{margin:14px 0;padding:14px}.focus b{display:block;font-size:16px}.note{margin:0 3vw 20px;color:var(--muted);font-size:13px}.graph{background:radial-gradient(#cddcde 1px, transparent 1px) 0 0/16px 16px,#f7fafb;border:1px solid #d5e1e6;border-radius:10px;margin-top:16px}.graph svg{display:block;width:100%;max-height:260px}.reader{margin-top:15px;border-top:4px solid var(--teal)}.reader p{color:var(--muted)}.solo .desk{grid-template-columns:1fr}.solo aside,.solo footer{display:none}input{width:100%;cursor:text;margin-bottom:15px}#info{margin:8px 0 0}#info:empty{display:none}.warn{color:#914411}aside button{white-space:normal}button{overflow-wrap:anywhere}header label{display:flex;align-items:center;gap:8px}#mode{min-width:120px}
+@media(max-width:1020px){.desk{display:flex;flex-direction:column;min-height:0}aside{padding:12px 16px}aside h3,aside>small,.message p{display:none}aside nav{display:flex;flex-wrap:wrap;margin-top:8px}.message{margin:0;padding:8px}main{padding:20px}aside nav button{padding:6px 10px}footer{position:static}.graph svg{max-height:184px}header{padding:12px 3vw}header strong{font-size:16px}.shell{overflow:clip}}@media(max-width:540px){header label{width:100%}select{flex:1;min-width:0}.card{padding:14px}h1{font-size:19px}footer small{display:none}}
+</style>
+<header><strong><span class="mark">✦</span> Wayfinder　<small>桌面打开 · 交互原型 V2</small></strong>
+<nav><label>场景 <select id="scene" aria-label="切换场景"></select></label><button id="restart">重置</button><button id="mode">只看产品页</button></nav></header>
+<div class="shell"><div class="desk"><aside><small>ORCA　/　工作树 · main</small><h3>parkth1026/wayfinder-graph</h3>
+<div class="message"><p>打开这条事项，查看项目星图和依赖关系。</p><button class="link" id="chat"></button></div>
+<small>命令面板　·　无默认快捷键</small>
+<nav><button id="smart" title="Wayfinder: Open Current Issue or Workspace">智能打开</button><button id="workspace" title="Wayfinder: Open Active Workspace Project">打开工作区项目</button><button id="current" title="Wayfinder: Open Current Browser Tab in Wayfinder">仅接管当前平台页</button></nav><p id="info" role="status"></p></aside>
+<div id="browser"><div id="tabs"></div><div class="row" id="bar"><button id="back" aria-label="浏览器后退">← 后退</button><code id="url"></code></div><main tabindex="-1"></main></div></div>
+<footer><small>Orca　/　<span id="branch"></span></small><button id="status" class="changed"></button></footer></div>
+<div class="note row spread"><span>橙框标注新增交互。地址、身份和请求均为本地演示，重置会清空本场景。</span><span id="audit" class="mono"></span></div>
+<dialog aria-labelledby="title"><h2 id="title"></h2><div id="detail"></div><form method="dialog" class="row"><button value="cancel" autofocus>暂不加入</button><button value="confirm" class="primary" id="yes">加入并打开</button></form></dialog>
+<script>
+const $=s=>document.querySelector(s),dlg=$('dialog'),main=$('main')
+const scenarios={raw:'01　聊天链接 · 已收录',home:'02　当前工作区',join:'03　未收录 · GitHub #7',pick:'04　多账号 · 均已收录',both:'05　选账号后加入',zero:'06　首次添加连接',auth:'07　凭据失效',deny:'08　项目无权限',missing:'09　事项不存在',race:'10　焦点冲突',remote:'11　多个远程仓库',nogit:'12　非 Git 工作区',pr:'13　不支持合并请求',setup:'14　安装与卸载',repo:'15　加入项目主页',sync:'16　首次同步失败'}
+for(const [id,label] of Object.entries(scenarios))$('#scene').add(new Option(label,id))
+const gh={host:'github.com',path:'octocat/hello-world',id:7007,iid:7},home={...gh,path:'parkth1026/wayfinder-graph',id:1001,iid:null},gl={host:'git.51vr.local',path:'group/proj',id:2390,iid:42}
+const original=t=>'https://'+t.host+'/'+t.path+(t.pr?'/pull/106':t.iid?(t.host==='github.com'?'/issues/':'/-/issues/')+t.iid+(t===gl||t.host===gl.host&&t.iid===42?'#note_9':''):'')
+let s,timer,epoch=0
+const action=(key,label,primary=false)=>`<button data-action="${key}" class="${primary?'primary':''}">${label}</button>`
+function reset(k){
+ clearTimeout(timer);epoch++;$('#scene').value=k
+ const t=['join','deny','sync'].includes(k)?gh:k==='repo'?{...gh,iid:null}:k==='zero'?{...gl,host:'gitlab.corp.local',path:'a/b',iid:3,id:3003}:k==='pr'?{...home,pr:true}:k==='missing'?{...gl,iid:404}:gl
+ s={k,t,step:'raw',port:['pick','both','zero'].includes(k)?17601:17600,account:null,adds:0,starts:0,origin:false,separate:false,repaired:false,joined:false,notice:''}
+ if(['home','remote','nogit'].includes(k)){s.t=home;s.step='empty'}
+ if(['join','pick','both','zero','auth','deny','missing','sync','repo'].includes(k)){s.origin=true;openTarget();return}
+ if(k==='setup')s.step=k
+ draw()
+}
+function openTarget(){
+ if(s.t.pr){s.notice='Pull Request 不在阅读范围。原页已保留。';draw();return}
+ if(s.t.host===gl.host&&['pick','both'].includes(s.k)&&!s.account){s.step='pick';draw();return}
+ if(s.t.host==='gitlab.corp.local'&&s.registered)s.account='chen'
+ if(s.t.host==='gitlab.corp.local'&&!s.account){s.step='zero';draw();return}
+ s.account??=s.t.host==='github.com'?'parkth1026':'alice'
+ start()
+}
+function start(){
+ s.joined=!!s.joinedAccount&&s.joinedAccount===s.account&&s.t.path!==home.path;s.step='starting';if(s.account!=='bob-ops')s.starts++;draw();const stamp=epoch
+ timer=setTimeout(()=>{if(stamp!==epoch)return
+ if(s.k==='auth'&&!s.repaired)s.step='auth'
+ else if(!s.joined&&(s.t.path===gh.path||s.t.host==='gitlab.corp.local'||s.k==='both'&&s.t.host===gl.host))s.step='join'
+ else finish()
+ draw()
+ },320)
+}
+function finish(){s.step=s.t.iid?(s.k==='missing'?'missing':'reader'):'graph'}
+function goHome(){
+ if(s.k==='nogit'){s.notice='当前目录不是 Git 仓库。请选择仓库工作区。';draw();return}
+ if(s.k==='remote'&&!s.remote){s.step='remote';draw();return}
+ s.separate=s.separate||s.step==='raw'||s.step==='conflict';s.origin=false;s.t=home;s.account=null;s.notice='';s.joined=false;s.k='home';openTarget()
+}
+function invoke(mode){
+ if(s.step==='starting')return
+ if(mode==='workspace')return goHome()
+ if(s.step==='raw'){
+ if(s.k==='race'){s.step='conflict';draw();return}
+ s.origin=true;openTarget();return
+ }
+ if(mode==='current'){s.notice='当前没有可接管的平台页。已保留当前内容。';draw();return}
+ if(s.step==='conflict')return
+ goHome()
+}
+function graph(t){
+ const title=t.iid?'#'+t.iid:'项目星图'
+ return `<div class="graph"><svg viewBox="0 0 620 190" role="img" aria-label="${t.path} 星图"><g fill="none" stroke="#7ba59f" stroke-width="2"><path d="M117 56 C214 56 190 95 310 95 S417 46 508 46 M117 143 C224 143 203 95 310 95 S412 145 508 145"/></g><g fill="#fff" stroke="#82b2ac" stroke-width="2"><circle cx="117" cy="56" r="13"/><circle cx="117" cy="143" r="10"/><circle cx="508" cy="46" r="10"/><circle cx="508" cy="145" r="14"/></g><circle cx="310" cy="95" r="52" fill="#d7efe7"/><circle cx="310" cy="95" r="43" fill="#00695c"/><g text-anchor="middle" font-size="15" fill="#314e5d"><text x="117" y="31">上游</text><text x="508" y="102">下游</text><text fill="white" x="310" y="100" font-weight="600">${title}</text></g></svg></div>`
+}
+function draw(){
+ const {t,k,step:v,account:a}=s,ref=t.path+(t.iid?' #'+t.iid:''),base='http://127.0.0.1:'+s.port+'/',host=t.host
+ const id=a==='alice'?7:a==='bob-ops'?8:a==='chen'?9:42109
+ const conn='wayfinder-graph-'+(host==='github.com'?'github':'gitlab')+'-'+host.replaceAll('.','_')+'-'+id
+ const root=base+'c/'+conn+'/',query='?openHost='+host+'&openProject='+encodeURIComponent(t.path)+(t.iid?'&openIssue='+t.iid:'')+'&openView=graph'
+ const registered=s.joined||(!['join','both','zero','deny','repo','sync'].includes(k))
+ let addr=root+'?project='+(registered?t.id:encodeURIComponent(t.path))+'&view=graph'+(t.iid&&v!=='graph'?'&issue='+t.iid:'')
+ let tab='Wayfinder · '+(v==='graph'?t.path:ref),content=''
+ const card=(title,body,buttons='')=>`<section class="card"><h2>${title}</h2><p class="muted">${body}</p><div class="row">${buttons}</div></section>`
+ const brand=`<div class="row spread"><strong><span class="mark">✦</span> Wayfinder Graph</strong><span class="tag">${host}　@${a}</span></div>`
+ const target=`<div class="focus changed"><small>待打开目标 · ${host}</small><b>${ref}</b></div>`
+ const cancel=action('clear','清除目标')
+ if(v==='raw'||v==='conflict'){
+ addr=original(t);tab=host+' · '+ref
+ content=`<div class="row spread"><b>${host}　/　${t.path}</b><span class="tag">平台原页</span></div>`+card(t.pr?'Pull Request #106':ref,'标准链接保持不变。点击状态栏进入 Wayfinder。')
+ if(v==='conflict')content+=card('当前页已变化','无法确认原标签页。以下操作都保留当前页。',action('separate','在新标签页打开 #42',true)+action('home','打开工作区项目')+action('abort','取消'))
+ }else if(v==='empty'||v==='remote'){
+ addr='about:blank';tab='工作区'
+ content=card(v==='remote'?'请选择远程仓库':'当前工作区',v==='remote'?'未配置 origin，请指定仓库。':k==='nogit'?'临时目录 · 未关联 Git':home.path,v==='remote'?action('fork','fork · 个人副本')+action('upstream','upstream · 主仓库',true)+action('abort','取消'):action('home','打开工作区项目',true))
+ }else if(['pick','zero','connections'].includes(v)){
+ addr=v==='connections'?base:base+query+(v==='zero'?'&add=1':'');tab='Wayfinder Hub'
+ content='<h1>Wayfinder Hub</h1>'
+ if(v==='connections')content+=card('连接列表','已清除目标。不会自动进入任何连接。')+(k==='zero'?'':card(host,'@alice　·　@bob-ops'))
+ else if(v==='zero')content+=target+card('添加第一个连接','仅预填地址。检测后由你选择是否登记。',`<input readonly aria-label="实例地址" value="https://${host}">`+(s.detected?action('register','添加 @chen 并启动',true):action('detect','检测账号',true))+cancel)
+ else content+=target+`<div class="row spread"><h2>选择账号</h2>${cancel}</div>`+['alice','bob-ops'].map(name=>`<div class="card row spread"><div><b>@${name}</b><br><small>${name==='alice'?'已停止 · 上次使用':'运行中'}　·　${k==='both'?'未收录':'已收录'}</small></div>${action(name,'用 @'+name+' 打开 #42')}</div>`).join('')+'<details><summary>其他实例连接 · 1</summary><p>github.com · @parkth1026　域名不匹配，不参与打开。</p></details>'
+ }else if(v==='setup'){
+ addr='terminal · wayfinder setup orca';tab='插件管理'
+ content=card('Orca 插件安装指引','检查插件目录、版本、权限与内容哈希。这里不会执行安装或修改配置。',action('guide','查看安装步骤')+action('uninstall','查看卸载步骤'))
+ if(s.guide)content+=s.guide==='guide'?card('由 Orca 发出授权请求','在 PowerShell 手动执行安装命令。核对发布者和权限后使用宿主返回的原命令及授权指纹。','<code>&amp; $env:ORCA_CLI_COMMAND plugin install $pluginDir --json</code>'):card('仅移除这个插件','先核对已安装的插件标识。','<code>&amp; $env:ORCA_CLI_COMMAND plugin uninstall local.wayfinder-orca</code>')
+ }else{
+ content=brand
+ if(v==='starting')content+=target+card('正在打开…','正在核验连接和身份。')
+ if(v==='auth')content+=target+card('凭据已失效','请在原账号恢复凭据。重试将继续打开同一事项。',action('retry','恢复后重试',true)+action('return','返回原页'))
+ if(v==='join'||v==='list'){
+ if(v==='list'){addr=root;tab='Wayfinder · 项目列表'}
+ content+=card('项目列表',v==='join'?'当前连接尚未收录这个项目。':'未加入项目。请选择已有项目或返回原页。',v==='list'?action('return','返回原页'):'')
+ }
+ if(v==='deny')content+=target+card('没有项目访问权限','项目未加入。请在原账号取得权限后重试。',action('again','重新确认')+action('return','返回原页'))
+ if(v==='sync')content+=target+card('首次同步失败','项目已加入。重试只同步数据。',action('resync','重试同步',true)+action('return','返回原页'))
+ if(['graph','reader','missing'].includes(v)){
+ content+=`<section><div class="row spread"><h1>${t.path}</h1><span class="tag">项目星图</span></div>${graph(v==='reader'?t:{...t,iid:null})}</section>`
+ if(v==='reader')content+=`<article class="card reader" aria-label="事项阅读器"><div class="row spread"><b>事项阅读器　/　#${t.iid}</b>${action('close','返回星图')}</div><h2>${ref}</h2><p>正文区域 · ${host} / ${t.path} / #${t.iid} · @${a}</p>${action('reveal',t.path+' ↗')}${s.reveal?'<p class="mono">'+original(t)+'</p>'+action('return','打开平台原页'):''}</article>`
+ if(v==='missing')content+=card('未找到事项 #'+t.iid,'已保留项目星图。未打开其他事项。',action('close','留在星图')+action('return','返回原页'))
+ }
+ }
+ $('#tabs').innerHTML=(s.separate?'<span class="old">原页已保留</span>':'')+'<span>'+tab+'</span>'
+ $('#url').textContent=addr;main.innerHTML=content
+ $('#chat').textContent=original(gl);$('#branch').textContent=k==='nogit'?'临时目录':home.path
+ $('#status').textContent='✦ Wayfinder · '+(v==='starting'?'正在打开…':v==='conflict'||k==='race'&&v==='raw'?'选择打开目标':v==='raw'?(t.pr?'检查当前页':'#'+t.iid):'当前项目 · wayfinder-graph')
+ $('#info').textContent=s.notice;$('#audit').textContent='模拟请求　启动 '+s.starts+'　加入 '+s.adds
+ $('#back').disabled=!s.origin||v==='raw'||v==='starting'
+ if(v==='zero'&&!s.detected)$('[data-action=detect]').focus()
+ if(v==='join'&&!dlg.open){
+ $('#title').textContent=t.iid?'加入项目并打开事项':'加入并打开项目星图'
+ $('#detail').innerHTML=target+`<p>使用 ${host} 的 <b>@${a}</b> 核验访问权限。通过后保存至该账号的本地项目列表，并同步项目。</p>`
+ $('#yes').textContent='加入并打开'+(t.iid?' #'+t.iid:'星图');dlg.showModal()
+ }
+}
+dlg.addEventListener('close',()=>{if(s.step!=='join')return
+ if(dlg.returnValue==='confirm'){s.adds++;if(s.k==='deny'&&!s.repaired)s.step='deny'
+ else{s.joined=true;s.joinedAccount=s.account;if(s.k==='sync')s.step='sync';else finish()}}
+ else s.step='list'
+ dlg.returnValue='';draw();main.focus()
+})
+$('#scene').onchange=e=>reset(e.target.value);$('#restart').onclick=()=>reset($('#scene').value)
+$('#mode').onclick=e=>{e.target.textContent=document.body.classList.toggle('solo')?'显示桌面端':'只看产品页'}
+$('#chat').onclick=()=>reset('raw')
+for(const id of ['smart','status','workspace','current'])$('#'+id).onclick=()=>invoke(id)
+function back(){clearTimeout(timer);epoch++;s.step='raw';s.origin=false;s.account=null;s.separate=false;s.notice='';draw()}
+$('#back').onclick=back
+main.onclick=e=>{
+ const key=e.target.dataset.action;if(!key)return
+ if(key==='return')return back()
+ if(key==='home')return goHome()
+ if(key==='abort')return reset(s.k)
+ if(key==='separate'){s.separate=true;return openTarget()}
+ if(key==='clear'){s.step='connections';s.origin=false;s.t=home;s.account=null}
+ if(key==='detect')s.detected=true
+ if(['alice','bob-ops','register'].includes(key)){if(key==='register')s.registered=true;s.account=key==='register'?'chen':key;return start()}
+ if(key==='retry'){s.repaired=true;return start()}
+ if(key==='again'){s.repaired=true;s.step='join'}
+ if(key==='resync')finish()
+ if(key==='close')s.step='graph'
+ if(key==='reveal')s.reveal=!s.reveal
+ if(['guide','uninstall'].includes(key))s.guide=key
+ if(['fork','upstream'].includes(key)){s.t=key==='fork'?{...home,path:'fork/wayfinder-graph',id:1002}:home;s.remote=key;return openTarget()}
+ draw()
+}
+reset('raw')
+</script></html>
+<!-- 新增状态栏、连接裁决、加入确认与恢复。模拟的浏览器外壳、地址、星图和正文区域只指示目标，不替代现有产品布局、历史栈、权限与写回逻辑。 -->
